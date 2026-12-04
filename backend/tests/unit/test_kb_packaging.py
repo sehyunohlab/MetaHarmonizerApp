@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts import package_kb, seed_kb
+from scripts import graft_efo, package_kb, seed_kb
 
 
 def test_package_fails_closed_when_assets_are_incomplete(tmp_path, monkeypatch) -> None:
@@ -219,3 +219,30 @@ def test_package_dereferences_hf_snapshot_symlinks_and_skips_blobs(
     )
     assert restored.is_file()
     assert restored.read_bytes() == b"weights-bytes"
+
+
+def test_graft_efo_preserves_fresh_hf_snapshot_and_dereferences_when_empty(tmp_path) -> None:
+    """graft_efo must never clobber a freshly warmed schema snapshot with an
+    older bundle's hf_hub, and must dereference files (skipping blobs) when
+    grafting into an empty HF hub."""
+    src = tmp_path / "old_hf"
+    old_model = src / package_kb._SCHEMA_HF_DIR
+    (old_model / "blobs").mkdir(parents=True)
+    (old_model / "blobs" / "abc").write_bytes(b"old-weights")
+    (old_model / "snapshots" / "oldrev").mkdir(parents=True)
+    (old_model / "snapshots" / "oldrev" / "model.safetensors").write_bytes(b"old-weights")
+
+    # 1. Existing fresh snapshot is preserved untouched.
+    fresh_dst = tmp_path / "fresh_hf"
+    fresh_snap = fresh_dst / package_kb._SCHEMA_HF_DIR / "snapshots" / "newrev" / "model.safetensors"
+    fresh_snap.parent.mkdir(parents=True)
+    fresh_snap.write_bytes(b"fresh-weights")
+    assert graft_efo._copy_hf_hub(src, fresh_dst) == 0
+    assert fresh_snap.read_bytes() == b"fresh-weights"
+    assert not (fresh_dst / package_kb._SCHEMA_HF_DIR / "snapshots" / "oldrev").exists()
+
+    # 2. Empty destination gets dereferenced snapshot files without blobs/.
+    empty_dst = tmp_path / "empty_hf"
+    assert graft_efo._copy_hf_hub(src, empty_dst) == 1
+    assert (empty_dst / package_kb._SCHEMA_HF_DIR / "snapshots" / "oldrev" / "model.safetensors").read_bytes() == b"old-weights"
+    assert not (empty_dst / package_kb._SCHEMA_HF_DIR / "blobs").exists()

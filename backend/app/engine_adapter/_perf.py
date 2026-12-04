@@ -30,9 +30,19 @@ import threading
 from pathlib import Path
 from typing import Any, Iterator
 
-from app.core.settings import settings
-
 logger = logging.getLogger(__name__)
+
+
+def _settings_optional():
+    """Lazily load app settings; returns ``None`` in standalone offline scripts
+    (``build_kb``, ``warm_schema_cache``, ``kb_probe``, ``real-engine.yml``)
+    that invoke the engine adapter without web-server auth env vars."""
+    try:
+        from app.core.settings import settings
+
+        return settings
+    except Exception:  # noqa: BLE001 — standalone engine scripts omit JWT_SECRET
+        return None
 
 # ---------------------------------------------------------------------------
 # Module state (process-wide, guarded by locks)
@@ -65,11 +75,15 @@ _NEG = "\x00"  # sentinel for a cached negative lookup (term -> no code)
 
 def _redis_sync():
     """Best-effort sync Redis client from settings; ``None`` if unavailable."""
+    cfg = _settings_optional()
+    redis_url = cfg.redis_url if cfg is not None else os.getenv("REDIS_URL")
+    if not redis_url:
+        return None
     try:
         import redis  # redis-py ships a sync client alongside redis.asyncio
 
         return redis.Redis.from_url(
-            settings.redis_url, decode_responses=True,
+            redis_url, decode_responses=True,
             socket_connect_timeout=2, socket_timeout=2,
         )
     except Exception as exc:  # noqa: BLE001
@@ -195,7 +209,8 @@ def is_nci_offline() -> bool:
     env_flag = os.getenv("NCI_OFFLINE_ONLY")
     if env_flag is not None and env_flag.strip().lower() in {"1", "true", "yes", "on"}:
         return True
-    return bool(settings.nci_offline_only)
+    cfg = _settings_optional()
+    return bool(cfg.nci_offline_only) if cfg is not None else False
 
 
 @contextmanager
