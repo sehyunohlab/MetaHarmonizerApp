@@ -1,5 +1,5 @@
 import { Routes, Route, NavLink, Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { Upload, Table2, BarChart3, Download, Shield, Activity } from 'lucide-react';
+import { Upload, Table2, BarChart3, Download, Shield, Activity, BookOpen, ShieldCheck } from 'lucide-react';
 import { lazy, Suspense, type ComponentType, type ReactNode } from 'react';
 import Brand from './components/Brand';
 import UserMenu from './components/UserMenu';
@@ -27,6 +27,7 @@ const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 const AdminPage = lazy(() => import('./pages/AdminPage'));
 const ActivityPage = lazy(() => import('./pages/ActivityPage'));
 const AboutPage = lazy(() => import('./pages/AboutPage'));
+const GuidePage = lazy(() => import('./pages/GuidePage'));
 
 const NAV_ITEMS: {
   to: string;
@@ -40,6 +41,7 @@ const NAV_ITEMS: {
   { to: '/ontology', icon: OntologyIcon, label: 'Ontology', end: false },
   { to: '/quality', icon: BarChart3, label: 'Quality', end: false },
   { to: '/export', icon: Download, label: 'Export', end: false },
+  { to: '/guide', icon: BookOpen, label: 'Guide', end: false },
 ];
 
 function TopNav() {
@@ -108,6 +110,20 @@ function TopNav() {
         </nav>
 
         <div className="flex items-center gap-2">
+          <NavLink
+            to="/about"
+            title="Privacy & data handling"
+            className={({ isActive }) =>
+              `hidden items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-medium transition sm:inline-flex ${
+                isActive
+                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                  : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+              }`
+            }
+          >
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden lg:inline">Privacy</span>
+          </NavLink>
           <ThemeToggle />
           {isGuest ? (
             <>
@@ -201,26 +217,21 @@ function AppLayout({ children }: { children: ReactNode }) {
           <span> to keep studies and personal curation rules.</span>
         </div>
       )}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
         <Suspense fallback={<LoadingBlock />}>
           <div className="animate-fade-in">{children}</div>
         </Suspense>
       </main>
       <footer className="border-t border-slate-200/70 bg-white/60 backdrop-blur-xs dark:border-slate-800/80 dark:bg-slate-900/50">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3.5 text-xs text-slate-500 sm:px-6 lg:px-8 dark:text-slate-400">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 text-xs text-slate-500 sm:px-6 lg:px-8 dark:text-slate-400">
           <span>MetaHarmonizer · De-identified metadata only · Local server processing</span>
           <nav className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <Link to="/guide" className="font-medium transition hover:text-slate-900 dark:hover:text-slate-100">
+              How to use
+            </Link>
             <Link to="/about" className="font-medium transition hover:text-slate-900 dark:hover:text-slate-100">
               About &amp; Privacy
             </Link>
-            <a
-              href="https://github.com/sehyunohlab/MetaHarmonizerApp/blob/main/docs/curator-guide.md"
-              target="_blank"
-              rel="noreferrer"
-              className="transition hover:text-slate-900 dark:hover:text-slate-100"
-            >
-              Curator Guide
-            </a>
             <a
               href="https://github.com/sehyunohlab/MetaHarmonizerApp/blob/main/LICENSE"
               target="_blank"
@@ -276,6 +287,8 @@ export default function App() {
       <Route path="/reset" element={<ResetPasswordPage />} />
       <Route path="/about" element={<MaybeShell><AboutPage /></MaybeShell>} />
       <Route path="/privacy" element={<Navigate to="/about" replace />} />
+      <Route path="/guide" element={<MaybeShell><GuidePage /></MaybeShell>} />
+      <Route path="/help" element={<Navigate to="/guide" replace />} />
 
       <Route path="/" element={<Navigate to="/upload" replace />} />
       <Route path="/upload" element={<Shell role="curator"><UploadPage /></Shell>} />

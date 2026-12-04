@@ -78,6 +78,10 @@ export default function AuthLayout({
           {footer && <div className="mt-6 text-center text-sm text-slate-500">{footer}</div>}
 
           <div className="mt-8 flex items-center justify-center gap-3 text-xs text-slate-400 dark:text-slate-500">
+            <Link to="/guide" className="transition hover:text-slate-600 dark:hover:text-slate-300">
+              How to use
+            </Link>
+            <span aria-hidden>·</span>
             <Link to="/about" className="transition hover:text-slate-600 dark:hover:text-slate-300">
               About &amp; Privacy
             </Link>

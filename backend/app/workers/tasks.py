@@ -268,6 +268,7 @@ async def run_harmonize(
                 ontology_snapshot_id=study.get("ontology_snapshot_id"),
                 target_schema=target_schema,
                 engine_version=health.version,
+                engine_ref=getattr(health, "engine_ref", None),
                 nci_offline=effective_no_egress,
             )
             schema_key_map = proposal_cache.schema_keys(columns, value_fingerprints)

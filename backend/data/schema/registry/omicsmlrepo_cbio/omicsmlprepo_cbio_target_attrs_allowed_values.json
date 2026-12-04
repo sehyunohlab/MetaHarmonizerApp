@@ -5,8 +5,7 @@
     "Child",
     "Adolescent",
     "Adult",
-    "Elderly",
-    "Children 2-11 Years Old"
+    "Elderly"
   ],
   "ancestry": [
     "African American or Afro-Caribbean Ancestry",
@@ -115,11 +114,10 @@
     "Metastatic Neoplasm",
     "Recurrent Neoplasm",
     "Neoplasm",
-    "Benigh Neoplasm",
+    "Benign Neoplasm",
     "Locally Recurrent Disease",
     "Clinical Relapse",
-    "Distant Metastasis",
-    "Benign Neoplasm"
+    "Distant Metastasis"
   ],
   "sex": [
     "Female",
@@ -316,10 +314,6 @@
   "vital_status": [
     "Dead",
     "Alive",
-    "Unknown",
-    "DEAD WITH TUMOR",
-    "DEAD OF MELANOMA",
-    "ALIVE OR DEAD TUMOR FREE",
-    "ALIVE OR SENSORED"
+    "Unknown"
   ]
 }

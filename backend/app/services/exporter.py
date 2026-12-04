@@ -725,6 +725,41 @@ def _terms(lookup: Mapping[str, str], values: pd.Series, text: pd.Series) -> pd.
     return _term_keys(lookup, values, text).map(lambda key: None if key is None else lookup[key])
 
 
+def resolved_ontology_term_and_id(row: Mapping[str, Any]) -> tuple[str | None, str]:
+    """Return ``(term, ontology_id)`` for an ontology mapping row consistently.
+
+    - Prefers ``curator_term`` over ``ontology_term``.
+    - Always honors ``curator_id`` when explicitly provided (even if
+      ``curator_term`` was unchanged).
+    - When a curator overrides ``curator_term`` to a different label without
+      supplying ``curator_id``, does *not* silently carry forward the old term's
+      now-mismatched ``ontology_id``.
+    - Strips fake placeholder IDs such as ``NCIT:unknown``.
+    """
+    raw_cur = row.get("curator_term")
+    raw_eng = row.get("ontology_term")
+    cur_term = str(raw_cur).strip() if raw_cur is not None and str(raw_cur).strip() else None
+    eng_term = str(raw_eng).strip() if raw_eng is not None and str(raw_eng).strip() else None
+    term = cur_term or eng_term
+    if not term:
+        return None, ""
+
+    cur_id = str(row.get("curator_id") or "").strip()
+    eng_id = str(row.get("ontology_id") or "").strip()
+    if cur_id:
+        chosen = cur_id
+    elif cur_term and eng_term and cur_term.lower() != eng_term.lower():
+        chosen = ""
+    elif cur_term and not eng_term:
+        chosen = ""
+    else:
+        chosen = eng_id
+
+    if chosen and chosen.split(":", 1)[-1].strip().lower() == "unknown":
+        chosen = ""
+    return term, chosen
+
+
 async def _build_value_rewrites(
     db: AsyncSession, study_id: str
 ) -> dict[str, FieldRewrites]:
@@ -736,14 +771,14 @@ async def _build_value_rewrites(
         lookup = rewrites.setdefault(o["field_name"], FieldRewrites())
         if o["status"] != "accepted":
             continue
-        term = o.get("curator_term") or o.get("ontology_term")
+        term, term_id = resolved_ontology_term_and_id(o)
         if not term:
             continue
         raw, reviewed = str(o["raw_value"]), bool(o.get("reviewed_at"))
         if raw in lookup.reviewed and not reviewed:
             continue  # a curator's term beats an engine row for the same value
-        lookup[raw] = str(term)
-        lookup.ids[raw] = str((o.get("curator_id") if o.get("curator_term") else o.get("ontology_id")) or "")
+        lookup[raw] = term
+        lookup.ids[raw] = term_id
         if reviewed:
             lookup.reviewed.add(raw)
     return rewrites
@@ -1313,10 +1348,9 @@ async def _labeled_rows(
         source = _infer_decision_source(o)
         if human_only and source != "human":
             continue
-        term = o.get("curator_term") or o.get("ontology_term")
+        term, resolved_id = resolved_ontology_term_and_id(o)
         if not term:
             continue
-        resolved_id = o.get("curator_id") or o.get("ontology_id") or ""
         rows.append(
             {
                 "record_type": "ontology_mapping",
@@ -1488,7 +1522,11 @@ def _normalize_curie(raw_id: str | None) -> str | None:
         return None
     if ":" in text:
         prefix, local = text.split(":", 1)
-        if _CURIE_PREFIX_RE.fullmatch(prefix) and _CURIE_LOCAL_RE.fullmatch(local):
+        if (
+            _CURIE_PREFIX_RE.fullmatch(prefix)
+            and _CURIE_LOCAL_RE.fullmatch(local)
+            and local.lower() != "unknown"
+        ):
             return f"{prefix}:{local}"
         return None
     if "_" in text:
@@ -1497,6 +1535,7 @@ def _normalize_curie(raw_id: str | None) -> str | None:
             prefix.isalpha()
             and _CURIE_PREFIX_RE.fullmatch(prefix)
             and _CURIE_LOCAL_RE.fullmatch(local)
+            and local.lower() != "unknown"
         ):
             return f"{prefix}:{local}"
     return None
@@ -1614,12 +1653,12 @@ def build_sssom_tsv(
         source = _infer_decision_source(o)
         if human_only and source != "human":
             continue
-        term = o.get("curator_term") or o.get("ontology_term")
+        term, resolved_id = resolved_ontology_term_and_id(o)
         field_name = o.get("field_name")
         raw_val = o.get("raw_value")
         if not term or not field_name or raw_val is None:
             continue
-        curie = _normalize_curie(o.get("curator_id") or o.get("ontology_id"))
+        curie = _normalize_curie(resolved_id)
         if curie:
             prefix = curie.split(":", 1)[0]
             if prefix not in _DEFAULT_SSSOM_CURIE_MAP:

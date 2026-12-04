@@ -123,13 +123,12 @@ async def rerun_column_ontology(
                 ontology_snapshot_id=study.get("ontology_snapshot_id") if study else None,
                 target_schema=target_schema,
                 engine_version=health.version,
+                engine_ref=getattr(health, "engine_ref", None),
             )
-            inputs = {
-                learned_repo.ontology_key(str(new_field), value): (
-                    str(new_field), value
-                )
-                for value in values
-            }
+            inputs: dict[str, list[tuple[str, str]]] = {}
+            for value in values:
+                key = learned_repo.ontology_key(str(new_field), value)
+                inputs.setdefault(key, []).append((str(new_field), value))
             cached = await proposal_repo.lookup(
                 db,
                 scope_key=ontology_scope,

@@ -11,10 +11,13 @@ Exposes:
 
 from __future__ import annotations
 
+import csv
 import json as _json
 import logging
+import os
 import re
 import uuid
+from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
@@ -30,6 +33,125 @@ logger = logging.getLogger(__name__)
 _DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
 _SCHEMA_DIR = _DATA_DIR / "schema"
 _NCI_CACHE_PATH = _DATA_DIR / "nci_cache.json"
+
+_VALID_CURIE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,31}:[A-Za-z0-9._-]+$")
+
+
+def is_valid_ontology_curie(code: str | None) -> bool:
+    """True when ``code`` is a syntactically valid, non-placeholder ontology CURIE."""
+    if not code:
+        return False
+    text = str(code).strip()
+    if not _VALID_CURIE_RE.fullmatch(text):
+        return False
+    local = text.split(":", 1)[1].strip().lower()
+    return bool(local) and local != "unknown"
+
+
+def _corpus_root_dir() -> Path:
+    env = os.environ.get("METAHARMONIZER_DATA_DIR")
+    return (Path(env) if env else _DATA_DIR) / "corpus"
+
+
+def _corpus_csv_paths() -> tuple[Path, ...]:
+    root = _corpus_root_dir()
+    found: list[Path] = []
+    for sub in ("retrieved_ontologies", "fields"):
+        folder = root / sub
+        if folder.is_dir():
+            found.extend(sorted(folder.glob("*_corpus.csv")))
+    return tuple(found)
+
+
+def corpus_files_stamp() -> tuple[tuple[str, int, int], ...]:
+    """Lightweight fingerprint of on-disk ontology corpus CSVs for cache invalidation."""
+    stamp: list[tuple[str, int, int]] = []
+    for p in _corpus_csv_paths():
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        stamp.append((str(p), st.st_mtime_ns, st.st_size))
+    return tuple(stamp)
+
+
+@lru_cache(maxsize=2)
+def _load_corpus_terms_cached(
+    stamp: tuple[tuple[str, int, int], ...],
+) -> tuple[tuple[tuple[str, str], ...], dict[str, str]]:
+    """Read real ``(label, obo_id)`` pairs from on-disk KB corpus CSVs without
+    importing the engine/torch stack."""
+    terms: list[tuple[str, str]] = []
+    label_to_id: dict[str, str] = {}
+    for path_str, _mtime, _size in stamp:
+        try:
+            with open(path_str, encoding="utf-8", newline="") as fh:
+                reader = csv.DictReader(fh)
+                for row in reader:
+                    label = (row.get("label") or "").strip()
+                    obo_id = (row.get("obo_id") or "").strip()
+                    if not label or not obo_id:
+                        continue
+                    if label.lower().startswith("obsolete"):
+                        continue
+                    if "_" in obo_id and ":" not in obo_id:
+                        prefix, local = obo_id.split("_", 1)
+                        if prefix.isalpha():
+                            obo_id = f"{prefix}:{local}"
+                    if not is_valid_ontology_curie(obo_id):
+                        continue
+                    key = label.lower()
+                    if key not in label_to_id:
+                        label_to_id[key] = obo_id
+                        terms.append((label, obo_id))
+        except OSError as exc:
+            logger.debug("Could not read ontology corpus CSV %s: %s", path_str, exc)
+    return tuple(terms), label_to_id
+
+
+def load_corpus_terms() -> tuple[tuple[str, str], ...]:
+    """Return deduplicated ``(label, obo_id)`` pairs from installed on-disk corpora."""
+    terms, _ = _load_corpus_terms_cached(corpus_files_stamp())
+    return terms
+
+
+def resolve_term_curie(term: str, field: str | None = None) -> str | None:
+    """Resolve a canonical ontology term to a real verified CURIE.
+
+    Lookup order:
+      1. Verified static table (``_STATIC_NCIT``).
+      2. Installed on-disk ontology corpora (NCIt/UBERON/MONDO/EFO/per-field).
+      3. Verified ``ONTOLOGY_MAP`` entries (same field first, then any field).
+    Never invents placeholder codes such as ``NCIT:unknown``.
+    """
+    key = (term or "").strip().lower()
+    if not key:
+        return None
+
+    code = _STATIC_NCIT.get(key)
+    if code:
+        prefix = "UBERON" if code.startswith("UBERON") else "NCIT"
+        resolved = code if ":" in code else f"{prefix}:{code}"
+        if is_valid_ontology_curie(resolved):
+            return resolved
+
+    _, corpus_map = _load_corpus_terms_cached(corpus_files_stamp())
+    corpus_id = corpus_map.get(key)
+    if corpus_id and is_valid_ontology_curie(corpus_id):
+        return corpus_id
+
+    if field:
+        vmap = ONTOLOGY_MAP.get(field.strip().lower(), {})
+        for _raw, (mapped_term, mapped_id) in vmap.items():
+            if mapped_term.lower() == key and is_valid_ontology_curie(mapped_id):
+                return mapped_id
+
+    for vmap in ONTOLOGY_MAP.values():
+        for _raw, (mapped_term, mapped_id) in vmap.items():
+            if mapped_term.lower() == key and is_valid_ontology_curie(mapped_id):
+                return mapped_id
+
+    return None
 
 
 # Static term → ontology code table: the first lookup for a canonical value's
@@ -262,8 +384,17 @@ ONTOLOGY_MAP: dict[str, dict[str, tuple[str, str]]] = {
 }
 
 
-# Confidence thresholds (used by run_ontology_mapping)
+# Default confidence threshold (fallback when app settings are unavailable).
 THRESHOLD_AUTO_ACCEPT = 0.90
+
+
+def _auto_accept_threshold() -> float:
+    try:
+        from app.core.settings import settings
+
+        return float(settings.auto_accept_threshold)
+    except Exception:  # noqa: BLE001 — never fail fallback mapping over a config read
+        return THRESHOLD_AUTO_ACCEPT
 
 
 # ---------------------------------------------------------------------------
@@ -324,13 +455,19 @@ def supports_ontology_mapping(field: str | None, target_schema: str | None = Non
     return is_ontology_field(field, target_schema)
 
 
-def _resolve_ncit_id(term: str, nci_term2code: dict, field: str) -> str | None:
+def _resolve_ncit_id(
+    term: str,
+    nci_term2code: dict,
+    field: str,
+    corpus_map: dict[str, str] | None = None,
+) -> str | None:
     """
-    Resolve a canonical term name to a NCIT/UBERON ID.
+    Resolve a canonical term name to a real verified ontology CURIE.
     Lookup order:
       1. Static _STATIC_NCIT table (term lowercase key)
-      2. Persisted NCI API cache (nci_term2code, term lowercase key)
-      3. ONTOLOGY_MAP for the same field.
+      2. Installed on-disk ontology corpora (NCIt/UBERON/MONDO/EFO/fields)
+      3. Persisted NCI API cache (nci_term2code, term lowercase key)
+      4. ONTOLOGY_MAP for the same field.
     """
     key = term.strip().lower()
 
@@ -338,19 +475,30 @@ def _resolve_ncit_id(term: str, nci_term2code: dict, field: str) -> str | None:
     code = _STATIC_NCIT.get(key)
     if code:
         prefix = "UBERON" if code.startswith("UBERON") else "NCIT"
-        return code if ":" in code else f"{prefix}:{code}"
+        resolved = code if ":" in code else f"{prefix}:{code}"
+        if is_valid_ontology_curie(resolved):
+            return resolved
 
-    # 2. NCI API cache (populated by previous live API runs)
+    # 2. Installed on-disk ontology corpora
+    if corpus_map:
+        corpus_id = corpus_map.get(key)
+        if corpus_id and is_valid_ontology_curie(corpus_id):
+            return corpus_id
+
+    # 3. NCI API cache (populated by previous live API runs)
     code = nci_term2code.get(key)
     if code:
-        return f"NCIT:{code}"
+        resolved = code if ":" in code else f"NCIT:{code}"
+        if is_valid_ontology_curie(resolved):
+            return resolved
 
-    # 3. Check ONTOLOGY_MAP legacy entries for this term
+    # 4. Check ONTOLOGY_MAP legacy entries for this term
+    field_key = field.strip().lower()
     for _field, vmap in ONTOLOGY_MAP.items():
-        if _field != field:
+        if _field != field_key:
             continue
         for _raw, (mapped_term, mapped_id) in vmap.items():
-            if mapped_term.lower() == key and mapped_id:
+            if mapped_term.lower() == key and is_valid_ontology_curie(mapped_id):
                 return mapped_id
 
     return None
@@ -376,11 +524,14 @@ def run_ontology_mapping(
       - RapidFuzz token_sort_ratio ≥ 70 → score proportional to ratio
       - Below 70 → term=None, id=None, score=0.0 (recorded for audit)
 
-    NCIT IDs are resolved via _STATIC_NCIT → NCI API cache → ONTOLOGY_MAP fallback.
+    Ontology CURIEs are resolved via _STATIC_NCIT → installed on-disk corpora →
+    NCI API cache → ONTOLOGY_MAP fallback.
     """
     onto_results: list[dict] = []
+    auto_accept = _auto_accept_threshold()
 
     field_value_dict = _load_field_value_dict()
+    _, corpus_map = _load_corpus_terms_cached(corpus_files_stamp())
 
     nci_term2code: dict[str, str] = {}
     try:
@@ -393,44 +544,55 @@ def run_ontology_mapping(
     except Exception as e:
         logger.debug("Could not read NCI cache for ontology lookup: %s", e)
 
-    # Merge: primary value_dict + ONTOLOGY_MAP (keyed by lowercase canonical value).
-    # Structure: combined_map[field][raw_lower] = (canonical_term, resolved_id_or_None)
+    # Merge: primary value_dict + ONTOLOGY_MAP (keyed by lowercase field + value).
+    # Structure: combined_map[field_lower][raw_lower] = (canonical_term, resolved_id_or_None)
     def _build_combined_map() -> dict[str, dict[str, tuple[str, str | None]]]:
         combined: dict[str, dict[str, tuple[str, str | None]]] = {}
 
         for field, values in field_value_dict.items():
-            combined.setdefault(field, {})
+            fkey = field.strip().lower()
+            combined.setdefault(fkey, {})
             for v in values:
                 v_lower = v.strip().lower()
-                resolved_id = _resolve_ncit_id(v, nci_term2code, field)
-                combined[field][v_lower] = (v, resolved_id)
+                resolved_id = _resolve_ncit_id(v, nci_term2code, fkey, corpus_map)
+                combined[fkey][v_lower] = (v, resolved_id)
 
         for field, vmap in ONTOLOGY_MAP.items():
-            combined.setdefault(field, {})
+            fkey = field.strip().lower()
+            combined.setdefault(fkey, {})
             for raw_lower, (term, ont_id) in vmap.items():
-                existing = combined[field].get(raw_lower)
+                existing = combined[fkey].get(raw_lower)
                 if existing is None or (existing[1] is None and ont_id):
-                    combined[field][raw_lower] = (term, ont_id if ont_id else None)
+                    combined[fkey][raw_lower] = (term, ont_id if ont_id else None)
 
         return combined
 
     combined_map = _build_combined_map()
 
     for mapping in schema_mappings:
-        matched = mapping.get("matched_field")
-        if not matched or matched not in combined_map:
+        if (mapping.get("status") or "").strip().lower() == "rejected":
+            continue
+        raw_target = mapping.get("curator_field") or mapping.get("matched_field")
+        if not raw_target:
+            continue
+        matched_label = str(raw_target).strip()
+        matched_key = matched_label.lower()
+        if matched_key not in combined_map:
             continue
 
         raw_col = mapping["raw_column"]
         if raw_col not in raw_df.columns:
             continue
 
-        value_map = combined_map[matched]
+        value_map = combined_map[matched_key]
         known_lower_list = list(value_map.keys())
         unique_vals = raw_df[raw_col].dropna().unique()
 
         for val in unique_vals:
-            val_lower = str(val).strip().lower()
+            val_str = str(val)
+            if not val_str.strip():
+                continue
+            val_lower = val_str.strip().lower()
 
             if val_lower in value_map:
                 term, ont_id = value_map[val_lower]
@@ -440,8 +602,8 @@ def run_ontology_mapping(
                     val_lower, known_lower_list, scorer=fuzz.token_sort_ratio
                 )
                 if fuzzy_result and fuzzy_result[1] >= 70:
-                    matched_key = fuzzy_result[0]
-                    term, ont_id = value_map[matched_key]
+                    matched_dict_key = fuzzy_result[0]
+                    term, ont_id = value_map[matched_dict_key]
                     score = round(fuzzy_result[1] / 100, 3)
                 else:
                     term = None
@@ -449,12 +611,12 @@ def run_ontology_mapping(
                     score = 0.0
 
             onto_results.append({
-                "field_name": matched,
-                "raw_value": str(val),
+                "field_name": matched_label,
+                "raw_value": val_str,
                 "ontology_term": term,
                 "ontology_id": ont_id,
                 "confidence_score": score,
-                "status": "accepted" if score >= THRESHOLD_AUTO_ACCEPT else "pending",
+                "status": "accepted" if score >= auto_accept else "pending",
             })
 
     return onto_results

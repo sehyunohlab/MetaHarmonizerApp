@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  BookOpen,
   CheckCircle2,
   AlertCircle,
   FileSpreadsheet,
@@ -17,6 +18,7 @@ import {
   Database,
   FolderOpen,
   Lock,
+  ShieldCheck,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import FileUploader from '../components/FileUploader';
@@ -200,11 +202,29 @@ export default function UploadPage() {
   }, [previewOpen]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
         title="Harmonize study metadata"
         description="Upload a clinical metadata table to map columns to curated target standards and biomedical ontologies."
         icon={<Upload className="h-6 w-6" />}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to="/guide"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-primary-300 hover:text-primary-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-primary-500/40 dark:hover:text-primary-300"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-primary-600 dark:text-primary-400" />
+              How to use
+            </Link>
+            <Link
+              to="/about"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3 py-1.5 text-xs font-medium text-emerald-800 transition hover:bg-emerald-100/70 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              {externalNciEnabled ? 'Privacy & lookups' : 'Local-only · Privacy'}
+            </Link>
+          </div>
+        }
       />
 
       <PhiUploadConsentDialog
@@ -405,87 +425,200 @@ export default function UploadPage() {
           </div>
         </div>
       ) : (
-        /* Default workspace: balanced 12-column layout using the full desktop canvas */
-        <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
-          {/* Primary workspace (left 7 columns): upload, active jobs, completion, recent studies */}
-          <div className="space-y-5 lg:col-span-7">
-            <FileUploader
-              onFileSelected={handleFileSelected}
-              disabled={state === 'uploading'}
-              selectedName={null}
-              hint={uploadHint}
-            />
+        /* Default workspace: balanced full-width grid that fits cleanly inside a desktop viewport */
+        <div className="space-y-4">
+          {/* Row 1: Equal-height upload dropzone (7 cols) + installed target standards (5 cols) */}
+          <div className="grid gap-4 lg:grid-cols-12 lg:items-stretch">
+            <div className="lg:col-span-7">
+              <FileUploader
+                onFileSelected={handleFileSelected}
+                disabled={state === 'uploading'}
+                selectedName={null}
+                hint={uploadHint}
+              />
+            </div>
 
-            <JobsPanel />
-
-            {done && followed && (
-              <Card className="border-emerald-200 bg-emerald-50/40 dark:border-emerald-500/30 dark:bg-emerald-500/10">
-                <CardBody className="space-y-4">
-                  <div className="flex items-start gap-3">
-                    <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                    <div>
-                      <h3 className="text-base font-semibold text-emerald-900 dark:text-emerald-200">Harmonization complete</h3>
-                      <p className="mt-0.5 text-xs text-emerald-700 dark:text-emerald-300">{followed.message || 'Ready for review.'}</p>
+            {engineSchemas && engineSchemas.length > 0 && (
+              <Card className="lg:col-span-5">
+                <CardBody className="flex h-full flex-col justify-between gap-2.5 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Database className="h-4 w-4 text-primary-600 dark:text-primary-400" />
+                      <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Installed target schemas
+                      </h2>
                     </div>
+                    <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                      Selectable after upload
+                    </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-3">
-                    <Stat label="Study" value={followed.studyName} />
-                    <Stat label="Rows" value={followed.rowCount != null ? followed.rowCount.toLocaleString() : '—'} />
-                    <Stat label="Columns" value={followed.columnCount != null ? followed.columnCount.toLocaleString() : '—'} />
-                  </div>
-                  <div className="flex flex-wrap gap-2.5">
-                    <Button onClick={() => navigate(`/review/${followed.studyId}`)} icon={<ArrowRight className="h-4 w-4" />}>
-                      Review mappings
-                    </Button>
-                    <Button variant="secondary" onClick={() => navigate(`/export/${followed.studyId}`)}>
-                      Preview &amp; export
-                    </Button>
-                    <Button variant="ghost" onClick={() => setCurrentStudyId(null)}>
-                      Dismiss
-                    </Button>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {engineSchemas.map((schema, idx) => (
+                      <div
+                        key={schema.key}
+                        className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/40"
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100" title={schema.label}>
+                            {schema.label}
+                          </span>
+                          {idx === 0 && (
+                            <span className="shrink-0 rounded bg-primary-50 px-1.5 py-0.5 text-[10px] font-semibold text-primary-700 dark:bg-primary-500/15 dark:text-primary-300">
+                              Default
+                            </span>
+                          )}
+                        </div>
+                        <span className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          {schema.fields} fields
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 </CardBody>
               </Card>
             )}
+          </div>
 
-            {state === 'error' && error && (
-              <Card className="border-rose-200 bg-rose-50/50 dark:border-rose-500/30 dark:bg-rose-500/10">
-                <CardBody className="flex items-start gap-3">
-                  <AlertCircle className="mt-0.5 h-5 w-5 text-rose-600 dark:text-rose-400" />
+          <JobsPanel />
+
+          {done && followed && (
+            <Card className="border-emerald-200 bg-emerald-50/40 dark:border-emerald-500/30 dark:bg-emerald-500/10">
+              <CardBody className="flex flex-wrap items-center justify-between gap-4 p-4">
+                <div className="flex items-start gap-3">
+                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                   <div>
-                    <h3 className="text-sm font-semibold text-rose-900 dark:text-rose-200">Harmonization failed</h3>
-                    <p className="mt-0.5 text-sm text-rose-700 dark:text-rose-300">{error}</p>
+                    <h3 className="text-sm font-semibold text-emerald-900 dark:text-emerald-200">
+                      Harmonization complete — {followed.studyName}
+                    </h3>
+                    <p className="mt-0.5 text-xs text-emerald-700 dark:text-emerald-300">
+                      {followed.rowCount != null ? `${followed.rowCount.toLocaleString()} rows` : ''}
+                      {followed.columnCount != null ? ` · ${followed.columnCount.toLocaleString()} columns` : ''}
+                      {followed.message ? ` · ${followed.message}` : ' · Ready for review.'}
+                    </p>
                   </div>
-                </CardBody>
-              </Card>
-            )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button size="sm" onClick={() => navigate(`/review/${followed.studyId}`)} icon={<ArrowRight className="h-4 w-4" />}>
+                    Review mappings
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => navigate(`/export/${followed.studyId}`)}>
+                    Preview &amp; export
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setCurrentStudyId(null)}>
+                    Dismiss
+                  </Button>
+                </div>
+              </CardBody>
+            </Card>
+          )}
 
-            {/* Active / recent studies worklist */}
-            <Card>
-              <CardBody className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+          {state === 'error' && error && (
+            <Card className="border-rose-200 bg-rose-50/50 dark:border-rose-500/30 dark:bg-rose-500/10">
+              <CardBody className="flex items-start gap-3 p-4">
+                <AlertCircle className="mt-0.5 h-5 w-5 text-rose-600 dark:text-rose-400" />
+                <div>
+                  <h3 className="text-sm font-semibold text-rose-900 dark:text-rose-200">Harmonization failed</h3>
+                  <p className="mt-0.5 text-sm text-rose-700 dark:text-rose-300">{error}</p>
+                </div>
+              </CardBody>
+            </Card>
+          )}
+
+          {/* Row 2: Compact full-width side-by-side public sample datasets */}
+          {publicSamples && publicSamples.length > 0 && (
+            <section aria-label="Executable public samples" className="space-y-2.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Try an executable public sample
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Run a bundled de-identified dataset through the live pipeline, or download the raw CSV.
+                </p>
+              </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                {publicSamples.map((sample) => (
+                  <Card key={sample.id}>
+                    <CardBody className="flex h-full flex-col justify-between gap-3 p-4">
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{sample.name}</p>
+                          <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                            {sample.description}
+                          </p>
+                        </div>
+                        <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          {sample.target_schema}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {sample.rows} rows · {sample.columns} cols · {sample.license}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <a
+                            href={sample.download_url}
+                            download={sample.filename}
+                            title={`Download ${sample.filename}`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            CSV
+                          </a>
+                          <Button
+                            size="sm"
+                            loading={runningSampleId === sample.id}
+                            disabled={runningSampleId !== null}
+                            onClick={() => handleRunSample(sample)}
+                            icon={runningSampleId === sample.id ? undefined : <Play className="h-3.5 w-3.5" />}
+                          >
+                            Run sample
+                          </Button>
+                        </div>
+                      </div>
+                    </CardBody>
+                  </Card>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Row 3: Full-width compact Active studies worklist */}
+          <Card>
+            <CardBody className="p-4">
+              {recentStudies.length === 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
                     <FolderOpen className="h-4 w-4 text-slate-400" />
-                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Active studies</h2>
+                    <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">Active studies</span>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      No studies yet — upload a CSV/TSV above or run a sample dataset.
+                    </span>
                   </div>
-                  {(studies?.length ?? 0) > 0 && (
+                  <Link
+                    to="/guide"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-primary-600 hover:underline dark:text-primary-400"
+                  >
+                    See step-by-step walkthrough
+                    <ArrowRight className="h-3 w-3" />
+                  </Link>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <FolderOpen className="h-4 w-4 text-slate-400" />
+                      <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Active studies</h2>
+                    </div>
                     <Link
                       to="/review"
                       className="text-xs font-medium text-primary-600 hover:underline dark:text-primary-400"
                     >
                       View all ({studies?.length})
                     </Link>
-                  )}
-                </div>
-
-                {recentStudies.length === 0 ? (
-                  <p className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
-                    No active studies yet — upload a CSV/TSV above or run a sample dataset on the right.
-                  </p>
-                ) : (
+                  </div>
                   <ul className="divide-y divide-slate-100 dark:divide-slate-800">
                     {recentStudies.map((study) => (
-                      <li key={study.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-0">
+                      <li key={study.id} className="flex flex-wrap items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
                         <div className="min-w-0 flex-1">
                           <Link
                             to={`/review/${study.id}`}
@@ -515,100 +648,10 @@ export default function UploadPage() {
                       </li>
                     ))}
                   </ul>
-                )}
-              </CardBody>
-            </Card>
-          </div>
-
-          {/* Right reference rail (5 columns): executable samples + installed target standards */}
-          <div className="space-y-5 lg:col-span-5">
-            {publicSamples && publicSamples.length > 0 && (
-              <Card>
-                <CardBody className="space-y-3.5">
-                  <div>
-                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Try an executable public sample
-                    </h2>
-                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                      Run a bundled de-identified table through the real pipeline, or download the raw CSV.
-                    </p>
-                  </div>
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {publicSamples.map((sample) => (
-                      <div key={sample.id} className="space-y-2.5 py-3 first:pt-0 last:pb-0">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">{sample.name}</p>
-                            <p className="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                              {sample.description}
-                            </p>
-                          </div>
-                          <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                            {sample.target_schema}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                            {sample.rows} rows · {sample.columns} cols · {sample.license}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <a
-                              href={sample.download_url}
-                              download={sample.filename}
-                              title={`Download ${sample.filename}`}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                              CSV
-                            </a>
-                            <Button
-                              size="sm"
-                              loading={runningSampleId === sample.id}
-                              disabled={runningSampleId !== null}
-                              onClick={() => handleRunSample(sample)}
-                              icon={runningSampleId === sample.id ? undefined : <Play className="h-3.5 w-3.5" />}
-                            >
-                              Run sample
-                            </Button>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </CardBody>
-              </Card>
-            )}
-
-            {engineSchemas && engineSchemas.length > 0 && (
-              <Card>
-                <CardBody className="space-y-3">
-                  <div className="flex items-center gap-2">
-                    <Database className="h-4 w-4 text-slate-400" />
-                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Installed target schemas
-                    </h2>
-                  </div>
-                  <ul className="divide-y divide-slate-100 text-xs dark:divide-slate-800">
-                    {engineSchemas.map((schema, idx) => (
-                      <li key={schema.key} className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
-                        <div className="min-w-0">
-                          <span className="font-medium text-slate-800 dark:text-slate-200">{schema.label}</span>
-                          {idx === 0 && (
-                            <span className="ml-1.5 rounded bg-primary-50 px-1.5 py-0.5 text-[10px] font-semibold text-primary-700 dark:bg-primary-500/15 dark:text-primary-300">
-                              Default
-                            </span>
-                          )}
-                        </div>
-                        <span className="shrink-0 font-mono text-slate-500 dark:text-slate-400">
-                          {schema.fields} fields
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </CardBody>
-              </Card>
-            )}
-          </div>
+                </div>
+              )}
+            </CardBody>
+          </Card>
         </div>
       )}
 
@@ -646,17 +689,6 @@ export default function UploadPage() {
           </div>,
           document.body,
         )}
-    </div>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-xl border border-emerald-200 bg-white p-3 text-center dark:border-emerald-500/30 dark:bg-slate-900">
-      <div className="text-xs text-slate-500 dark:text-slate-400">{label}</div>
-      <div className="mt-0.5 truncate text-lg font-bold text-slate-900 dark:text-slate-100" title={value}>
-        {value}
-      </div>
     </div>
   );
 }

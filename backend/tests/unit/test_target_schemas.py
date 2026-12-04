@@ -1,9 +1,9 @@
 """Target schemas: the default is the lab's curated cBioPortal vocabulary.
 
-``data/schema/registry/omicsmlrepo_cbio`` is generated from OmicsMLRepoData's
-``inst/extdata/cBioPortal_data_dictionary.csv`` by
-``scripts/refresh_lab_dictionary.py``; these tests pin the committed files to
-that generation, so they cannot drift from the lab's dictionary by hand.
+``data/schema/registry/`` is synchronized from ``shbrief/MetaHarmonizerSchemaRegistry``
+by ``scripts/sync_schema_registry.py`` (pinned in ``REGISTRY_REF.json``); these
+tests verify the committed files stay internally consistent and cannot drift
+from the synced schema dictionaries by hand.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import json
 
 from app.engine_adapter import _schema_registry
 from scripts import refresh_lab_dictionary as refresh
+from scripts import sync_schema_registry as sync_mod
 
 REG = refresh.REGISTRY
 PREFIX = refresh.PREFIX
@@ -41,15 +42,20 @@ def test_an_operator_default_is_listed_first(monkeypatch):
 
 def test_the_registry_is_generated_from_the_lab_dictionary():
     rows = _dictionary()
-    meta = json.loads((REG / f"{PREFIX}_dictionary.meta.json").read_text(encoding="utf-8"))
-    # The lab's file byte for byte (a Windows checkout may have CRLF line ends).
-    data = (REG / f"{PREFIX}_schema.csv").read_bytes().replace(b"\r\n", b"\n")
-    assert refresh._blob_sha(data) == meta["blob"]
-    assert meta["fields"] == len(rows) == 44
+    ref = json.loads(sync_mod.REF_FILE.read_text(encoding="utf-8"))
+    assert ref["repo"] == sync_mod.DEFAULT_REPO
+    assert len(ref["commit"]) == 40
+    assert ref["schemas"]["omicsmlrepo_cbio"]["fields"] == len(rows) == 44
+    assert (REG / "meta.yaml").is_file()
 
     assert (REG / f"{PREFIX}_target_attrs.csv").read_text(encoding="utf-8") == refresh.target_attrs(rows)
     values = json.loads((REG / f"{PREFIX}_target_attrs_allowed_values.json").read_text(encoding="utf-8"))
-    assert values == refresh.allowed_values(rows, refresh._engine_values())
+    # Upstream static enums are preserved verbatim (no stale engine values injected),
+    # and dynamic-enum fields are supplemented for Stage-2 ValueDictMatcher coverage.
+    assert values["age_group"] == ["Newborn", "Infant", "Child", "Adolescent", "Adult", "Elderly"]
+    assert values["sex"] == ["Female", "Male"]
+    assert "ancestry" in values and "country" in values
+    assert set(values) <= {row["col.name"] for row in rows}
 
 
 def test_allowed_values_are_the_lab_lists_and_never_patterns():
@@ -71,13 +77,16 @@ def test_every_alias_names_a_field_of_the_dictionary():
 
 def test_dictionary_lists_use_the_registry_delimiter():
     # The lab's schema registry delimits every list cell with "|"; the engine's
-    # corpus builder splits dynamic.enum roots on it.
+    # corpus builder splits dynamic.enum and dynamic.enum.exclude roots on it.
     by_field = {row["col.name"]: row for row in _dictionary()}
-    assert by_field["target_condition"]["dynamic.enum"] == "NCIT:C7057|EFO_0000408"
+    assert by_field["target_condition"]["dynamic.enum"] == (
+        "NCIT:C2991|NCIT:C100104|NCIT:C36278|MONDO:0000001"
+    )
+    assert by_field["body_site"]["dynamic.enum.exclude"] == "NCIT:C21599|NCIT:C34070"
     assert by_field["sex"]["allowedvalues"] == "Female|Male"
     for row in by_field.values():
-        for column in ("static.enum", "dynamic.enum", "corpus.type"):
-            assert ";" not in row[column], (row["col.name"], column)
+        for column in ("static.enum", "dynamic.enum", "dynamic.enum.exclude", "corpus.type"):
+            assert ";" not in (row.get(column) or ""), (row["col.name"], column)
     # A regex keeps its "|" alternation and is left as the lab wrote it.
     assert by_field["tumor_staging_tnm"]["allowedvalues"] == "T[X1-4]N[X0-3]M[X0-1]|pTis|Tis"
     assert refresh.standardize_lists([{"allowedvalues": "a;b", "static.enum": "NA"}]) == [
