@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 
 // End-to-end verification of real anonymous no-login access (Bioinformatics
@@ -60,7 +61,14 @@ test.describe('anonymous no-login workflow', () => {
     const sssomDownload = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Download SSSOM Mapping TSV' }).click();
     expect((await sssomResponse).status()).toBe(200);
-    expect((await sssomDownload).suggestedFilename()).toBe(`${studyId}.sssom.tsv`);
+    const dl = await sssomDownload;
+    expect(dl.suggestedFilename()).toBe(`${studyId}.sssom.tsv`);
+    const dlPath = await dl.path();
+    expect(dlPath).toBeTruthy();
+    const sssomText = fs.readFileSync(dlPath!, 'utf-8');
+    expect(sssomText).toContain('#curie_map:');
+    expect(sssomText).toContain('#license: https://opensource.org/licenses/MIT');
+    expect(sssomText).toContain('subject_id\tsubject_label\tpredicate_id\tobject_id');
   });
 
   test('two anonymous sessions are isolated and blocked from admin endpoints', async ({ request }) => {

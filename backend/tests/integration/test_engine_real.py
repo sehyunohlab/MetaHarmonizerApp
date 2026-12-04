@@ -41,7 +41,9 @@ def test_real_schema_mapping(real_engine, tmp_path):
     csv_path = tmp_path / "study.csv"
     raw.to_csv(csv_path, index=False)
 
-    rows = real_engine.harmonize_schema(raw, curated_df=None, csv_path=str(csv_path))
+    rows = real_engine.harmonize_schema(
+        raw, curated_df=None, csv_path=str(csv_path), no_egress=True
+    )
 
     # Every raw column comes back, each with a mapping decision from a real stage.
     assert {r["raw_column"] for r in rows} == set(raw.columns)
@@ -50,11 +52,37 @@ def test_real_schema_mapping(real_engine, tmp_path):
         assert r["stage"] in {"stage1", "stage2", "stage3", "stage4", "unmapped", "invalid"}
 
 
+def test_real_schema_mapping_handles_tab_separated_txt_and_multiple_schemas(
+    real_engine, tmp_path
+):
+    """Real engine must map tab-separated .txt uploads (cBioPortal clinical
+    files) cleanly via _engine_input_path and support alternate target schemas."""
+    raw = pd.DataFrame(
+        {
+            "PATIENT_ID": ["P1", "P2"],
+            "SEX": ["Male", "Female"],
+            "BODY_SITE": ["stool", "stool"],
+        }
+    )
+    txt_path = tmp_path / "data_clinical_patient.txt"
+    raw.to_csv(txt_path, sep="\t", index=False)
+
+    for target_schema in ("omicsmlprepo_cbio", "cmd"):
+        rows = real_engine.harmonize_schema(
+            raw,
+            curated_df=None,
+            csv_path=str(txt_path),
+            target_schema=target_schema,
+            no_egress=True,
+        )
+        assert {r["raw_column"] for r in rows} == set(raw.columns)
+
+
 @pytest.mark.skipif(
     os.getenv("RUN_REAL_ONTOLOGY") != "1",
     reason="real ontology test requires the published KB bundle",
 )
-def test_real_ontology_mapping_uses_prebuilt_bundle(real_engine):
+def test_real_ontology_mapping_uses_prebuilt_bundle(real_engine, monkeypatch):
     from app.engine_adapter import _ontology
     import metaharmonizer
 
@@ -81,3 +109,12 @@ def test_real_ontology_mapping_uses_prebuilt_bundle(real_engine):
     }
     assert all(row["ontology_term"] for row in rows)
     assert all(row["ontology_id"] for row in rows)
+
+    # Also verify the production adapter entrypoint end-to-end with ONTOLOGY_ENGINE=1.
+    monkeypatch.setenv("ONTOLOGY_ENGINE", "1")
+    adapter_rows = real_engine.map_values(raw, schema, target_schema="omicsmlprepo_cbio")
+    by_val = {r["raw_value"]: r for r in adapter_rows}
+    assert set(by_val) == {"glioblastma", "splen", "pembrolizumabb"}
+    assert str(by_val["glioblastma"]["ontology_id"]).startswith("NCIT:")
+    assert str(by_val["splen"]["ontology_id"]).startswith("UBERON:")
+    assert str(by_val["pembrolizumabb"]["ontology_id"]).startswith("NCIT:")

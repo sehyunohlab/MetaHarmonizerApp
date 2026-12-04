@@ -17,6 +17,7 @@ on:
       - "docker-compose.yml"
       - "backend/**"
       - "frontend/**"
+      - "scripts/install_backend_cpu.sh"
       - "scripts/deploy_revision.sh"
       - "scripts/rollback_revision.sh"
       - "scripts/deploy_kb_bundle.sh"
@@ -40,6 +41,7 @@ jobs:
 
       - name: Validate release and rollback scripts
         run: |
+          bash -n scripts/install_backend_cpu.sh
           bash -n scripts/deploy_revision.sh
           bash -n scripts/rollback_revision.sh
           bash -n scripts/deploy_kb_bundle.sh

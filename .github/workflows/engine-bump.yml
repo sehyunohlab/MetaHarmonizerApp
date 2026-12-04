@@ -170,11 +170,8 @@ jobs:
             "$NEW" > backend/vendor/ENGINE_REF
           echo "wheel=$BASE" >> "$GITHUB_OUTPUT"
 
-      - name: Install backend (with the new engine wheel)
-        working-directory: backend
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+      - name: Install backend (with the new engine wheel, CPU-only PyTorch)
+        run: bash scripts/install_backend_cpu.sh
 
       - name: Enforce the engine import boundary
         run: python scripts/check_engine_boundary.py

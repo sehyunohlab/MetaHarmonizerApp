@@ -206,11 +206,8 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
 
-      - name: Install backend + vendored engine wheel
-        working-directory: backend
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+      - name: Install backend + vendored engine wheel (CPU-only PyTorch)
+        run: bash scripts/install_backend_cpu.sh
 
       - name: Build the engine corpora (fetch ontologies + build FAISS indexes)
         working-directory: backend
@@ -260,11 +257,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install backend + vendored engine wheel
-        working-directory: backend
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+      - name: Install backend + vendored engine wheel (CPU-only PyTorch)
+        run: bash scripts/install_backend_cpu.sh
 
       - name: Free runner disk for the KB
         run: |
@@ -344,11 +338,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install backend + vendored engine wheel
-        working-directory: backend
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+      - name: Install backend + vendored engine wheel (CPU-only PyTorch)
+        run: bash scripts/install_backend_cpu.sh
 
       - name: Free runner disk for the KB
         run: |
@@ -408,11 +399,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install backend + vendored engine wheel
-        working-directory: backend
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+      - name: Install backend + vendored engine wheel (CPU-only PyTorch)
+        run: bash scripts/install_backend_cpu.sh
 
       - name: Free runner disk for the KB
         run: |
