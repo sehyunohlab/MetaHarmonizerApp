@@ -13,6 +13,7 @@ The merged view (built-in + admin) is what the schema mapper actually uses.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import logging
 import os
@@ -20,11 +21,40 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from . import _schema_registry
+
 logger = logging.getLogger(__name__)
 
-_ALIAS_DIR = Path(__file__).resolve().parents[2] / "data" / "schema" / "aliases"
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+_ALIAS_DIR = _BACKEND_DIR / "data" / "schema" / "aliases"
 _ADMIN_ALIAS = _ALIAS_DIR / "current.alias.csv"
 _MERGED_ALIAS = _ALIAS_DIR / "merged.alias.csv"
+_ENGINE_REF_PATH = _BACKEND_DIR / "vendor" / "ENGINE_REF"
+
+
+def custom_alias_fingerprint() -> str:
+    """Short SHA-256 fingerprint of admin custom aliases, or ``'none'``."""
+    if not _ADMIN_ALIAS.is_file():
+        return "none"
+    try:
+        return hashlib.sha256(_ADMIN_ALIAS.read_bytes()).hexdigest()[:12]
+    except OSError as exc:
+        logger.warning("Failed to hash admin alias file %s: %s", _ADMIN_ALIAS, exc)
+        return "none"
+
+
+def engine_ref_fingerprint() -> str:
+    """Short commit SHA from ``backend/vendor/ENGINE_REF``, or ``'local'``."""
+    if not _ENGINE_REF_PATH.is_file():
+        return "local"
+    try:
+        for line in _ENGINE_REF_PATH.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                return line[:12]
+    except OSError as exc:
+        logger.warning("Failed to read engine ref file %s: %s", _ENGINE_REF_PATH, exc)
+    return "local"
 
 
 def _schema_name() -> str:
@@ -52,6 +82,11 @@ def _bundled_schema_dir() -> Path | None:
 
 
 def _preset_target_schema_path() -> Path | None:
+    reg = _schema_registry.resolve(_schema_registry.default_key())
+    if reg and reg.get("target_schema_path"):
+        p = Path(reg["target_schema_path"])
+        if p.exists():
+            return p
     d = _bundled_schema_dir()
     if not d:
         return None
@@ -60,6 +95,11 @@ def _preset_target_schema_path() -> Path | None:
 
 
 def _preset_alias_path() -> Path | None:
+    reg = _schema_registry.resolve(_schema_registry.default_key())
+    if reg and reg.get("alias_dict_path"):
+        p = Path(reg["alias_dict_path"])
+        if p.exists():
+            return p
     d = _bundled_schema_dir()
     if not d:
         return None
@@ -224,11 +264,12 @@ def remove_alias(source: str, field_name: str) -> bool:
 
 
 def _invalidate() -> None:
-    """Drop the merged cache + rebuild the engine so the next harmonize picks up
-    the change (fixes the per-process engine-cache staleness)."""
+    """Drop all merged alias caches + rebuild the engine so the next harmonize
+    picks up the change (fixes the per-process engine-cache staleness)."""
     try:
-        if _MERGED_ALIAS.exists():
-            _MERGED_ALIAS.unlink()
+        if _ALIAS_DIR.is_dir():
+            for merged in _ALIAS_DIR.glob("merged*.alias.csv"):
+                merged.unlink(missing_ok=True)
     except OSError:
         pass
     try:

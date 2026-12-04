@@ -39,6 +39,9 @@ export function SharedLearnedTable({
               <LearnedHeader label="Kind" help="Schema means a column-to-field mapping. Ontology means a raw value-to-standard-term mapping." />
             </th>
             <th className="px-2 py-2">
+              <LearnedHeader label="Schema" help="The target schema this global rule is scoped to." />
+            </th>
+            <th className="px-2 py-2">
               <LearnedHeader label="Source" help="The normalized source this global rule matches on future studies." />
             </th>
             <th className="px-2 py-2">
@@ -69,6 +72,9 @@ export function SharedLearnedTable({
                 </td>
                 <td className="px-2 py-2">
                   <Badge tone={row.kind === 'schema' ? 'primary' : 'slate'}>{row.kind}</Badge>
+                </td>
+                <td className="px-2 py-2 font-mono text-xs text-slate-500 dark:text-slate-400">
+                  {row.target_schema || 'default'}
                 </td>
                 <td className="px-2 py-2 font-mono text-xs text-slate-600 dark:text-slate-300">{row.source_key}</td>
                 <td className="px-2 py-2 text-slate-700 dark:text-slate-300">

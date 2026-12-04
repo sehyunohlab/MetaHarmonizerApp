@@ -1,0 +1,19 @@
+CASE_ID,SAMPLE_ID,gender,age_at_diagnosis,primary_site,tumor_stage,primary_diagnosis,race,vital_status,overall_survival_months,smoking_history,treatment_type
+C3L-00010,C3L-00010-01,Female,64,Kidney,Stage II,Clear cell renal cell carcinoma,White,Alive,38.4,Lifelong Non-smoker,Surgery
+C3L-00011,C3L-00011-01,Male,58,Lung,Stage IIIA,Lung adenocarcinoma,Asian,Dead,19.2,Current smoker,Chemotherapy
+C3L-00026,C3L-00026-01,Female,71,Breast,Stage IIA,Infiltrating duct carcinoma,White,Alive,44.1,Former smoker,Hormone Therapy
+C3L-00032,C3L-00032-01,Male,67,Brain,Stage IV,Glioblastoma,Black or African American,Dead,11.5,Unknown,Radiation Therapy
+C3L-00079,C3L-00079-01,Female,52,Endometrium,Stage IB,Endometrioid adenocarcinoma,White,Alive,51.0,Lifelong Non-smoker,Surgery
+C3L-00088,C3L-00088-01,Male,61,Colon,Stage IIIB,Colon adenocarcinoma,Hispanic or Latino,Alive,29.7,Former smoker,Chemotherapy
+C3L-00094,C3L-00094-01,Female,49,Lung,Stage IA,Lung squamous cell carcinoma,Asian,Alive,60.3,Current smoker,Immunotherapy
+C3L-00104,C3L-00104-01,Male,73,Pancreas,Stage IIB,Pancreatic ductal adenocarcinoma,White,Dead,14.8,Former smoker,Chemotherapy
+C3L-00137,C3L-00137-01,Female,62,Head and Neck,Stage IVA,Squamous cell carcinoma,Black or African American,Dead,22.0,Current smoker,Radiation Therapy
+C3L-00145,C3L-00145-01,Male,55,Kidney,Stage I,Clear cell renal cell carcinoma,White,Alive,47.6,Lifelong Non-smoker,Surgery
+C3L-00183,C3L-00183-01,Female,68,Breast,Stage IIIA,Infiltrating lobular carcinoma,Asian,Alive,33.9,Lifelong Non-smoker,Targeted Therapy
+C3L-00263,C3L-00263-01,Male,76,Lung,Stage IV,Lung adenocarcinoma,White,Dead,9.4,Former smoker,Immunotherapy
+C3L-00356,C3L-00356-01,Female,44,Endometrium,Stage IA,Endometrioid adenocarcinoma,Black or African American,Alive,54.2,Lifelong Non-smoker,Surgery
+C3L-00412,C3L-00412-01,Male,63,Colon,Stage IIA,Colon adenocarcinoma,White,Alive,41.8,Former smoker,Surgery
+C3L-00447,C3L-00447-01,Female,59,Pancreas,Stage III,Pancreatic ductal adenocarcinoma,Asian,Dead,16.1,Lifelong Non-smoker,Chemotherapy
+C3L-00510,C3L-00510-01,Male,70,Brain,Stage IV,Glioblastoma,White,Dead,13.0,Former smoker,Radiation Therapy
+C3L-00583,C3L-00583-01,Female,57,Head and Neck,Stage II,Squamous cell carcinoma,Hispanic or Latino,Alive,36.5,Current smoker,Surgery
+C3L-00605,C3L-00605-01,Male,66,Kidney,Stage III,Clear cell renal cell carcinoma,White,Alive,28.9,Former smoker,Immunotherapy

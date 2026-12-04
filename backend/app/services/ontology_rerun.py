@@ -121,7 +121,7 @@ async def rerun_column_ontology(
             _, ontology_scope = proposal_cache.scopes(
                 schema_version_id=study.get("schema_version_id") if study else None,
                 ontology_snapshot_id=study.get("ontology_snapshot_id") if study else None,
-                target_schema=None,
+                target_schema=target_schema,
                 engine_version=health.version,
             )
             inputs = {

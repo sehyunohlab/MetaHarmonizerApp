@@ -17,18 +17,27 @@ async def get_by_id(db: AsyncSession, user_id: int) -> User | None:
     return await db.get(User, user_id)
 
 
-async def count_users(db: AsyncSession) -> int:
-    return await db.scalar(select(func.count()).select_from(User)) or 0
+async def count_users(db: AsyncSession, *, include_anonymous: bool = False) -> int:
+    stmt = select(func.count()).select_from(User)
+    if not include_anonymous:
+        stmt = stmt.where(User.is_anonymous.is_(False))
+    return await db.scalar(stmt) or 0
 
 
-async def list_users(db: AsyncSession) -> list[User]:
+async def list_users(db: AsyncSession, *, include_anonymous: bool = False) -> list[User]:
     stmt = select(User).order_by(User.created_at.asc())
+    if not include_anonymous:
+        stmt = stmt.where(User.is_anonymous.is_(False))
     return list(await db.scalars(stmt))
 
 
 async def list_admin_emails(db: AsyncSession) -> list[str]:
     """Active admins' emails \u2014 used to notify them of pending approvals."""
-    stmt = select(User.email).where(User.role == "admin", User.is_active.is_(True))
+    stmt = select(User.email).where(
+        User.role == "admin",
+        User.is_active.is_(True),
+        User.is_anonymous.is_(False),
+    )
     return list(await db.scalars(stmt))
 
 
@@ -41,6 +50,7 @@ async def create_user(
     role: str,
     approved: bool = False,
     admin_requested: bool = False,
+    is_anonymous: bool = False,
 ) -> User:
     user = User(
         email=email,
@@ -49,6 +59,7 @@ async def create_user(
         role=role,
         approved=approved,
         admin_requested=admin_requested,
+        is_anonymous=is_anonymous,
     )
     db.add(user)
     await db.flush()

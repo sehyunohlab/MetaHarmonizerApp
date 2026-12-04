@@ -2,7 +2,22 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, AlertCircle, FileSpreadsheet, ArrowRight, Sparkles, Table2, Upload, Maximize2, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  AlertCircle,
+  FileSpreadsheet,
+  ArrowRight,
+  Sparkles,
+  Table2,
+  Upload,
+  Maximize2,
+  X,
+  Play,
+  Download,
+  ShieldCheck,
+  WifiOff,
+  BookOpen,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import FileUploader from '../components/FileUploader';
 import JobsPanel from '../components/JobsPanel';
@@ -10,7 +25,14 @@ import ColumnTokenInput from '../components/ColumnTokenInput';
 import PageHeader from '../components/ui/PageHeader';
 import { Card, CardBody } from '../components/ui/Card';
 import Button from '../components/ui/Button';
-import { uploadAndHarmonize, listEngineTargetSchemas, type HarmonizeMode } from '../api/client';
+import {
+  uploadAndHarmonize,
+  listEngineTargetSchemas,
+  listPublicSamples,
+  runPublicSample,
+  getServerConfig,
+  type HarmonizeMode,
+} from '../api/client';
 import { parseDelimitedPreview, type ParsedPreview } from '../lib/parseDelimited';
 import { useJobs } from '../context/JobsContext';
 import { useAuth } from '../context/AuthContext';
@@ -18,6 +40,7 @@ import { ApiError } from '../api/http';
 import { COMPACT_PREVIEW_ROWS, compactPreviewRows } from '../lib/previewRows';
 import PhiUploadConsentDialog from '../components/PhiUploadConsentDialog';
 import { hasRememberedPhiConsent, rememberPhiConsent } from '../lib/uploadConsent';
+import type { PublicSample } from '../api/types';
 
 type UploadState = 'idle' | 'uploading' | 'error';
 
@@ -44,17 +67,23 @@ export default function UploadPage() {
   const [file, setFile] = useState<File | null>(null);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [rememberConsent, setRememberConsent] = useState(false);
-  // Harmonization options (Sehyun follow-ups): mapper mode, target schema, and
-  // an optional column allow-list that scopes the ontology pass.
+  // Harmonization options (Sehyun follow-ups): mapper mode, target schema,
+  // optional column allow-list, and strict no-egress / offline NCI EVS mode.
   const [mode, setMode] = useState<HarmonizeMode>('both');
   const [targetSchema, setTargetSchema] = useState<string | undefined>(undefined);
   const [ontologyColumns, setOntologyColumns] = useState<string[]>([]);
+  const [noEgress, setNoEgress] = useState(false);
+  const [runningSampleId, setRunningSampleId] = useState<string | null>(null);
   // Client-side preview of the selected file (header + first rows) so the
   // curator can sanity-check the upload and so column names can power the
   // ontology-column autocomplete.
   const [preview, setPreview] = useState<ParsedPreview | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const { data: engineSchemas } = useQuery({ queryKey: ['engine-target-schemas'], queryFn: listEngineTargetSchemas });
+  const { data: publicSamples } = useQuery({ queryKey: ['public-samples'], queryFn: listPublicSamples });
+  const { data: serverConfig } = useQuery({ queryKey: ['server-config'], queryFn: getServerConfig });
+  const serverOfflineOnly = Boolean(serverConfig?.nci_offline_only);
+  const effectiveNoEgress = serverOfflineOnly || noEgress;
   // The study this upload session is following. Falls back (after a reload) to
   // the most recently-started job so the in-page view is restored too.
   // The run whose "complete → review" card we surface inline once it finishes.
@@ -115,6 +144,7 @@ export default function UploadPage() {
         mode,
         targetSchema,
         ontologyColumns: cols,
+        noEgress: effectiveNoEgress,
       });
       setCurrentStudyId(res.study_id);
       setState('idle');
@@ -137,6 +167,35 @@ export default function UploadPage() {
       setError(msg);
       setState('error');
       toast.error(msg);
+    }
+  };
+
+  const handleRunSample = async (sample: PublicSample) => {
+    setRunningSampleId(sample.id);
+    setError(null);
+    setState('idle');
+    try {
+      const res = await runPublicSample(sample.id, {
+        mode: 'both',
+        targetSchema: sample.target_schema,
+        noEgress: effectiveNoEgress,
+      });
+      setCurrentStudyId(res.study_id);
+      qc.invalidateQueries({ queryKey: ['studies'] });
+      track({
+        studyId: res.study_id,
+        studyName: res.study_name,
+        rowCount: res.row_count,
+        columnCount: res.column_count,
+      });
+      toast.success(`Harmonizing sample "${sample.name}" — progress shows in the jobs tray.`);
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Could not run sample dataset';
+      setError(msg);
+      setState('error');
+      toast.error(msg);
+    } finally {
+      setRunningSampleId(null);
     }
   };
 
@@ -167,15 +226,88 @@ export default function UploadPage() {
       <div className="mt-7">
         <FileUploader
           onFileSelected={handleFileSelected}
-          disabled={isGuest || state === 'uploading'}
+          disabled={state === 'uploading'}
           selectedName={file?.name ?? null}
         />
         {isGuest && (
-          <p className="mt-2 text-center text-xs text-slate-400 dark:text-slate-500">
-            Preview only — sign in as a curator to upload and harmonize your own study.
+          <p className="mt-2 text-center text-xs text-slate-500 dark:text-slate-400">
+            Guest workspace limits: up to {serverConfig?.anonymous_max_upload_mb ?? 5} MB and{' '}
+            {(serverConfig?.anonymous_max_upload_rows ?? 500).toLocaleString()} rows per file, auto-purged after{' '}
+            {serverConfig?.anonymous_session_ttl_hours ?? 24} hours.
           </p>
         )}
       </div>
+
+      {/* One-click executable public samples */}
+      {!file && publicSamples && publicSamples.length > 0 && (
+        <Card>
+          <CardBody className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Try an executable public sample
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Run a bundled de-identified dataset end-to-end through the real harmonization pipeline, or download the raw CSV to inspect it first.
+                </p>
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  className="checkbox"
+                  checked={effectiveNoEgress}
+                  disabled={serverOfflineOnly}
+                  onChange={(e) => setNoEgress(e.target.checked)}
+                />
+                <WifiOff className="h-3.5 w-3.5 text-slate-400" />
+                <span>{serverOfflineOnly ? 'No-egress enforced' : 'No-egress mode'}</span>
+              </label>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {publicSamples.map((sample) => (
+                <div
+                  key={sample.id}
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 dark:border-slate-800 dark:bg-slate-800/40"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">{sample.name}</p>
+                      <span className="shrink-0 rounded-full bg-primary-50 px-2 py-0.5 text-[11px] font-medium text-primary-700 dark:bg-primary-500/15 dark:text-primary-300">
+                        {sample.target_schema}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                      {sample.description}
+                    </p>
+                    <p className="mt-1.5 text-[11px] text-slate-400 dark:text-slate-500">
+                      {sample.rows} rows · {sample.columns} columns · {sample.license}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      loading={runningSampleId === sample.id}
+                      disabled={runningSampleId !== null}
+                      onClick={() => handleRunSample(sample)}
+                      icon={runningSampleId === sample.id ? undefined : <Play className="h-3.5 w-3.5" />}
+                    >
+                      Run sample
+                    </Button>
+                    <a
+                      href={sample.download_url}
+                      download={sample.filename}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download CSV
+                    </a>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CardBody>
+        </Card>
+      )}
 
       <PhiUploadConsentDialog
         open={pendingFile !== null}
@@ -324,6 +456,28 @@ export default function UploadPage() {
                     />
                   </div>
                 )}
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+                  <label className="flex cursor-pointer items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      className="checkbox mt-0.5"
+                      checked={effectiveNoEgress}
+                      disabled={serverOfflineOnly}
+                      onChange={(e) => setNoEgress(e.target.checked)}
+                    />
+                    <span>
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        Strict no-egress / offline NCI EVS mode
+                      </span>
+                      <span className="mt-0.5 block text-slate-500 dark:text-slate-400">
+                        {serverOfflineOnly
+                          ? 'Enforced server-wide: Stage-2 ontology lookups use local cached hits only and never contact the external NCI EVS REST API.'
+                          : 'When enabled, serves cached NCI EVS hits locally and prevents outbound HTTP calls to api-evsrest.nci.nih.gov during schema mapping.'}
+                      </span>
+                    </span>
+                  </label>
+                </div>
               </CardBody>
             </Card>
 
@@ -403,26 +557,78 @@ export default function UploadPage() {
           document.body,
         )}
 
-      {/* Pipeline explainer — only before a file is picked and while no run is
-          being tracked, so the run status stays in view. */}
+      {/* Pipeline explainer + data-handling & external-services disclosure */}
       {!file && !followed && (
-        <Card>
-          <CardBody>
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">How the pipeline works</h2>
-            <p className="mb-5 mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Powered by the MetaHarmonizer SchemaMapEngine — a 4-stage cascade.
-            </p>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {STAGES.map((s) => (
-                <div key={s.stage} className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40">
-                  <span className={`chip ${s.tone}`}>{s.stage}</span>
-                  <p className="mt-2 text-sm font-semibold text-slate-900 dark:text-slate-100">{s.title}</p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{s.desc}</p>
+        <>
+          <Card>
+            <CardBody>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">How the pipeline works</h2>
+              <p className="mb-5 mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Powered by the MetaHarmonizer SchemaMapEngine — a 4-stage cascade.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {STAGES.map((s) => (
+                  <div key={s.stage} className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+                    <span className={`chip ${s.tone}`}>{s.stage}</span>
+                    <p className="mt-2 text-sm font-semibold text-slate-900 dark:text-slate-100">{s.title}</p>
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{s.desc}</p>
+                  </div>
+                ))}
+              </div>
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardBody className="space-y-3">
+              <div className="flex items-start gap-2.5">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary-600 dark:text-primary-400" />
+                <div className="space-y-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Data handling, external services &amp; documentation
+                  </h2>
+                  <p>
+                    <strong>De-identified metadata only:</strong> never upload protected health information (PHI) or directly identifiable patient records.
+                    Guest workspaces are isolated and automatically purged after{' '}
+                    <strong>{serverConfig?.anonymous_session_ttl_hours ?? 24} hours</strong>; incomplete account studies expire after{' '}
+                    <strong>{serverConfig?.retention_idle_study_days ?? 7} days</strong>.
+                  </p>
+                  <p>
+                    <strong>External services status:</strong>{' '}
+                    NCI EVS Stage-2 lookups:{' '}
+                    <span className="font-medium text-slate-800 dark:text-slate-100">
+                      {serverOfflineOnly ? 'Disabled (strict no-egress mode)' : 'Cached locally (toggle no-egress above to disable outbound lookups)'}
+                    </span>
+                    {' · '}
+                    Stage-4 LLM re-match:{' '}
+                    <span className="font-medium text-slate-800 dark:text-slate-100">
+                      {serverConfig?.llm_enabled ? 'Enabled on-demand only' : 'Disabled on this server'}
+                    </span>.
+                    Value-level ontology mapping runs offline against the local pre-indexed FAISS/SQLite knowledge base.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1">
+                    <a
+                      href="https://github.com/sehyunohlab/MetaHarmonizerApp/blob/main/docs/curator-guide.md"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-primary-600 hover:underline dark:text-primary-400"
+                    >
+                      <BookOpen className="h-3.5 w-3.5" />
+                      Curator guide &amp; interpreting results
+                    </a>
+                    <a
+                      href={serverConfig?.license_url ?? 'https://github.com/sehyunohlab/MetaHarmonizerApp/blob/main/LICENSE'}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-medium text-primary-600 hover:underline dark:text-primary-400"
+                    >
+                      {serverConfig?.license ?? 'MIT'} License
+                    </a>
+                  </div>
                 </div>
-              ))}
-            </div>
-          </CardBody>
-        </Card>
+              </div>
+            </CardBody>
+          </Card>
+        </>
       )}
     </div>
   );

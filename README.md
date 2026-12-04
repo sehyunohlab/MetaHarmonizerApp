@@ -15,13 +15,25 @@ briefly, it applies multi-staged mapping modules at the schema and value levels
 
 ## Features
 
-- Standardize input metadata to the pre-defined (e.g., cBioPortal, GDC) or user-provided schemas.    
-- Normalize values against existing or user-provided ontology snapshots (e.g., NCIt, UBERON, and EFO).
-- Review low-confidence mappings in risk-prioritized schema and ontology queues.
-- Reuse personal curator decisions and promote reviewed decisions to a shared layer.
-- Provide a report on quality, confidence, stage, and coverage metrics before export.
+- Try immediately without an account in an isolated 24-hour guest workspace with
+  one-click executable de-identified public samples, or sign in for persistent
+  workspaces and team curation memory.
+- Standardize input metadata to pre-defined (OmicsMLRepo cBioPortal, cBioPortal
+  clinical attributes, GDC, curatedMetagenomicData) or admin-uploaded schemas,
+  with custom alias merging.
+- Normalize values against local pre-indexed ontology snapshots (NCIt, UBERON,
+  MONDO, EFO, SNOMED CT) with strict no-egress / offline NCI EVS mode.
+- Review low-confidence mappings in rank-stable, risk-prioritized grouped schema
+  and ontology queues.
+- Reuse target-schema-scoped personal curator decisions and promote reviewed
+  decisions to a shared layer.
+- Export harmonized CSV, cBioPortal clinical files / validateData.py study ZIPs,
+  standardized **SSSOM 1.0 TSV** mapping sets with SEMAPV justifications, JSON
+  audit reports, and provenance-annotated labeled datasets (`decision_source`,
+  `ontology_version`, optional `human_only` filter).
 - Run asynchronous jobs with bounded retries, queue backpressure, and live progress.
-- Preserve reproducibility through schema versions, ontology snapshot hashes, and audit history.
+- Preserve reproducibility through schema versions, ontology snapshot hashes,
+  vendored engine commit pins (`ENGINE_REF`), and append-only audit history.
 
 ## Architecture
 
@@ -143,6 +155,7 @@ upstream-engine imports outside the adapter boundary.
 - [Operational alert drill](docs/operational-alert-drill-2026-08-19.md)
 - [Capacity reports](docs/capacity-report-2026-08-15.md) ([earlier](docs/capacity-report-2026-08-13.md))
 - [Schema benchmark report](docs/schema-benchmark-report-2026-08-22.md)
+- [Application Note evaluation summary](backend/benchmarks/application_note/SUMMARY.md) (reproducible via `python -m scripts.eval_application_note`)
 - [Deployment review resolution](docs/deployment-review-resolution.md)
 - [Curator usability protocol](docs/curator-usability-protocol.md)
 

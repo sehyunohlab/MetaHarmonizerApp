@@ -90,7 +90,11 @@ def test_fields_without_a_corpus_the_engine_can_use(row):
 
 def test_the_lab_dictionaries_derive_their_units():
     cbio = fc.field_corpora("omicsmlprepo_cbio")
-    assert set(cbio) == {"age_group", "country", "disease_type", "target_condition"}
+    expected_cbio = {"age_group", "country", "disease_type", "target_condition"}
+    # Upstream >= 37066cc7 resolves SNOMED via OLS4, adding the `smoker` field.
+    if fc.ontology_of("SNOMED:77176002") is not None:
+        expected_cbio.add("smoker")
+    assert set(cbio) == expected_cbio
     assert [unit.key for unit in cbio["target_condition"].units] == [
         "ncit_c7057_descendant",
         "efo_0000408_descendant",

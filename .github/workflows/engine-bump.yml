@@ -118,6 +118,13 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Free runner disk for engine build and ML smoke
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
 
       - name: Build the engine wheel from upstream @ ref
         run: |
@@ -244,7 +251,7 @@ jobs:
           git checkout -b "$BR"
           git add backend/vendor backend/requirements.txt
           git commit -m "chore(engine): bump vendored metaharmonizer wheel to ${NEW:0:12}"
-          git push -u origin "$BR"
+          git push --force -u origin "$BR"
           {
             echo "Automated engine upgrade: upstream \`shbrief/MetaHarmonizer\` from \`${OLD:-unknown}\` to \`$NEW\` (wheel \`$WHEEL\`)."
             echo

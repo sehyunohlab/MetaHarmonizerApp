@@ -14,7 +14,7 @@ import asyncio
 import json
 import logging
 
-from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.jobs import (
@@ -22,15 +22,17 @@ from app.core.jobs import (
     job_channel,
     mint_ws_ticket,
     redeem_ws_ticket,
+    redeem_ws_ticket_info,
     request_cancel,
     user_channel,
 )
 from app.core.metrics import WS_CONNECTIONS
 from app.core.redis import get_redis
 from app.db.models import User
-from app.db.session import get_db
+from app.db.session import SessionLocal, get_db
 from app.repositories import jobs as jobs_repo
 from app.repositories import studies as studies_repo
+from app.repositories import users as users_repo
 from app.routers.deps import current_user, ensure_study_visible, require_role
 
 logger = logging.getLogger("app.ws")
@@ -39,9 +41,12 @@ router = APIRouter(prefix="/api/v1", tags=["ws"])
 
 
 @router.post("/ws/ticket")
-async def create_ws_ticket(user: User = Depends(current_user)) -> dict[str, object]:
+async def create_ws_ticket(
+    request: Request, user: User = Depends(current_user)
+) -> dict[str, object]:
     """Mint a one-time, short-lived ticket for authenticating a WebSocket."""
-    ticket = await mint_ws_ticket(user.id)
+    scope = getattr(request.state, "token_scope", "write")
+    ticket = await mint_ws_ticket(user.id, scope=scope)
     return {"ticket": ticket}
 
 
@@ -68,13 +73,17 @@ async def job_status(
 async def cancel_job(
     study_id: str,
     user: User = Depends(require_role("curator")),
+    db: AsyncSession = Depends(get_db),
 ) -> dict[str, object]:
     """Request cancellation of a running harmonize job (HTTP equivalent of the
     WebSocket ``cancel`` action, for clients that poll rather than hold a WS).
 
-    Sets the Redis cancel flag the worker polls at each stage boundary; the
-    terminal ``cancelled`` state is then broadcast on the bus as usual.
+    Owner-scoped via ``ensure_study_visible`` so a caller cannot cancel another
+    user's harmonization job. Sets the Redis cancel flag the worker polls at
+    each stage boundary; the terminal ``cancelled`` state is then broadcast on
+    the bus as usual.
     """
+    ensure_study_visible(await studies_repo.get_study(db, study_id), user)
     await request_cancel(study_id)
     return {"study_id": study_id, "cancel_requested": True}
 
@@ -98,7 +107,9 @@ async def _relay_channel(ws: WebSocket, channel: str) -> None:
         await pubsub.aclose()
 
 
-async def _read_client(ws: WebSocket, study_id: str | None) -> None:
+async def _read_client(
+    ws: WebSocket, study_id: str | None, *, can_cancel: bool = False
+) -> None:
     """Handle client -> server messages (currently: cancel a running job)."""
     while True:
         raw = await ws.receive_text()
@@ -106,17 +117,30 @@ async def _read_client(ws: WebSocket, study_id: str | None) -> None:
             msg = json.loads(raw)
         except (ValueError, TypeError):
             continue
-        if study_id and msg.get("action") == "cancel":
+        if study_id and can_cancel and msg.get("action") == "cancel":
             await request_cancel(study_id)
 
 
 @router.websocket("/ws/jobs/{study_id}")
 async def ws_jobs(websocket: WebSocket, study_id: str) -> None:
-    """Live progress for one study's harmonize job."""
+    """Live progress for one study's harmonize job (owner-scoped)."""
     ticket = websocket.query_params.get("ticket", "")
-    user_id = await redeem_ws_ticket(ticket)
-    if user_id is None:
+    info = await redeem_ws_ticket_info(ticket)
+    if info is None:
         await websocket.close(code=4401)  # unauthorized
+        return
+    user_id, token_scope = info
+
+    async with SessionLocal() as db:
+        user = await users_repo.get_by_id(db, user_id)
+        study = await studies_repo.get_study(db, study_id) if user and user.is_active else None
+    if user is None or not user.is_active:
+        await websocket.close(code=4401)
+        return
+    try:
+        ensure_study_visible(study, user)
+    except HTTPException:
+        await websocket.close(code=4404)
         return
 
     await websocket.accept()
@@ -128,7 +152,9 @@ async def ws_jobs(websocket: WebSocket, study_id: str) -> None:
         await websocket.send_text(json.dumps(snapshot))
 
     relay = asyncio.create_task(_relay_channel(websocket, job_channel(study_id)))
-    reader = asyncio.create_task(_read_client(websocket, study_id))
+    reader = asyncio.create_task(
+        _read_client(websocket, study_id, can_cancel=(token_scope == "write"))
+    )
     try:
         await asyncio.wait({relay, reader}, return_when=asyncio.FIRST_COMPLETED)
     except WebSocketDisconnect:

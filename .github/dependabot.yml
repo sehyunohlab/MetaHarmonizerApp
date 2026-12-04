@@ -16,6 +16,10 @@ updates:
       # Container builds use architecture-specific, hash-pinned CPU wheels.
       # Upgrade Torch manually with both Dockerfile hashes.
       - dependency-name: torch
+      # opentelemetry-api 1.46.0 breaks FastAPI's NativeTelemetry ASGI wrapper
+      # (_logs.get_logger signature change); unignore once FastAPI supports it.
+      - dependency-name: opentelemetry-api
+        versions: ["1.46.*"]
 
   - package-ecosystem: npm
     directory: /frontend

@@ -15,7 +15,7 @@ from app.core.security import generate_api_token
 from app.db.models import User
 from app.db.session import get_db
 from app.repositories import api_tokens as api_tokens_repo
-from app.routers.deps import current_user
+from app.routers.deps import require_registered_user
 from app.schemas.auth import ApiTokenCreate, ApiTokenCreated, ApiTokenInfo
 
 router = APIRouter(prefix="/api/v1/tokens", tags=["tokens"])
@@ -24,7 +24,7 @@ router = APIRouter(prefix="/api/v1/tokens", tags=["tokens"])
 @router.post("", response_model=ApiTokenCreated, status_code=201)
 async def create_token(
     body: ApiTokenCreate,
-    user: User = Depends(current_user),
+    user: User = Depends(require_registered_user),
     db: AsyncSession = Depends(get_db),
 ) -> ApiTokenCreated:
     plain, token_hash = generate_api_token()
@@ -42,7 +42,7 @@ async def create_token(
 
 @router.get("", response_model=list[ApiTokenInfo])
 async def list_tokens(
-    user: User = Depends(current_user),
+    user: User = Depends(require_registered_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[ApiTokenInfo]:
     rows = await api_tokens_repo.list_for_user(db, user.id)
@@ -53,7 +53,7 @@ async def list_tokens(
 async def revoke_token(
     token_id: int,
     response: Response,
-    user: User = Depends(current_user),
+    user: User = Depends(require_registered_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
     await api_tokens_repo.revoke(db, user_id=user.id, token_id=token_id)

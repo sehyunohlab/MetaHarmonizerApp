@@ -62,5 +62,6 @@ class EngineHealth(BaseModel):
     ok: bool
     name: str
     version: str
+    engine_ref: str = ""
     loaded_models: list[str] = []
     warnings: list[str] = []

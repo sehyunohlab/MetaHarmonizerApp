@@ -123,6 +123,7 @@ async def run(origin: str) -> AuditReport:
     report = AuditReport()
     admin: User | None = None
     curator: User | None = None
+    extra_user_ids: list[int] = []
     study_id: str | None = None
     study_ids: list[str] = []
     file_keys: set[str] = set()
@@ -498,8 +499,13 @@ async def run(origin: str) -> AuditReport:
 
             labeled = checked(await client.get(f"/api/v1/export/{study_id}/labeled", headers=auth))
             require(len(labeled.text.splitlines()) > 1, "study labeled export has no records")
+            require("decision_source" in labeled.text.splitlines()[0], "labeled export missing decision_source column")
             global_labeled = checked(await client.get("/api/v1/export/labeled", headers=auth))
             require(len(global_labeled.text.splitlines()) > 1, "global labeled export has no records")
+            curator_global_labeled = await client.get("/api/v1/export/labeled", headers=curator_auth)
+            require(curator_global_labeled.status_code == 403, f"non-admin accessed global labeled export: {curator_global_labeled.status_code}")
+            sssom = checked(await client.get(f"/api/v1/export/{study_id}/sssom", headers=auth))
+            require("#curie_map:" in sssom.text and "semapv:ManualMappingCuration" in sssom.text, "SSSOM TSV export missing required metadata or SEMAPV justification")
             linkml = checked(await client.get(f"/api/v1/export/{study_id}/linkml-check", headers=auth)).json()
             require("ok" in linkml and "violations" in linkml, f"LinkML payload invalid: {linkml}")
             report_payload = checked(
@@ -508,7 +514,42 @@ async def run(origin: str) -> AuditReport:
             require(report_payload.get("study", {}).get("id") == study_id, "mapping report study identity mismatch")
             require(report_payload["summary"]["rejected"] == 1, "report omitted rejected mapping")
             require("treatment_name" not in labeled.text, "rejected mapping leaked into accepted-only labeled export")
-            report.pass_("harmonized, cBioPortal, labeled, LinkML, and audit exports")
+            report.pass_("harmonized, cBioPortal, SSSOM, labeled, LinkML, and audit exports")
+
+            samples = checked(await client.get("/api/v1/samples")).json()
+            require(isinstance(samples, list) and len(samples) >= 1, f"public sample catalog empty: {samples}")
+            if config.get("anonymous_access_enabled", True):
+                guest_session = checked(await client.post("/api/v1/auth/anonymous"), 201).json()
+                guest_uid = guest_session["user"]["id"]
+                extra_user_ids.append(guest_uid)
+                guest_auth = {"Authorization": f"Bearer {guest_session['access_token']}"}
+                require((await client.get(f"/api/v1/studies/{study_id}", headers=guest_auth)).status_code == 404, "guest saw admin study")
+                require((await client.get("/api/v1/admin/users", headers=guest_auth)).status_code == 403, "guest reached admin route")
+                require((await client.get("/api/v1/export/labeled", headers=guest_auth)).status_code == 403, "guest reached global labeled export")
+                sample_run = checked(
+                    await client.post(
+                        f"/api/v1/samples/{samples[0]['id']}/harmonize",
+                        headers=guest_auth,
+                        data={"mode": "schema", "no_egress": "true"},
+                    ),
+                    202,
+                ).json()
+                guest_study_id = sample_run["study_id"]
+                study_ids.append(guest_study_id)
+                g_deadline = time.monotonic() + 300
+                g_status = "queued"
+                while time.monotonic() < g_deadline:
+                    gs = checked(await client.get(f"/api/v1/studies/{guest_study_id}", headers=guest_auth)).json()
+                    if gs.get("file_path"):
+                        file_keys.add(gs["file_path"])
+                    g_status = gs["status"]
+                    if g_status in {"review", "failed", "error"}:
+                        break
+                    await asyncio.sleep(2)
+                require(g_status == "review", f"guest sample harmonization ended in {g_status}")
+                guest_sssom = checked(await client.get(f"/api/v1/export/{guest_study_id}/sssom", headers=guest_auth))
+                require("#curie_map:" in guest_sssom.text, "guest SSSOM export invalid")
+                report.pass_("anonymous guest isolation and executable public sample end-to-end")
 
             audit = checked(
                 await client.get(
@@ -593,7 +634,7 @@ async def run(origin: str) -> AuditReport:
         return report
     finally:
         await cleanup(
-            [user.id for user in (admin, curator) if user is not None],
+            [user.id for user in (admin, curator) if user is not None] + extra_user_ids,
             study_ids,
             file_keys,
         )
