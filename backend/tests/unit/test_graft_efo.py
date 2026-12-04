@@ -143,8 +143,12 @@ def test_copy_hf_hub_can_run_twice(tmp_path: Path, hub_layout):
     destination = tmp_path / "home" / "hub"
     _hf_model(source, blob_mode=0o444)
 
-    _copy_hf_hub(source, destination)
-    _copy_hf_hub(source, destination)
+    first = _copy_hf_hub(source, destination)
+    second = _copy_hf_hub(source, destination)
 
-    assert (destination / MODEL / "snapshots" / "v1" / "model.safetensors").is_symlink()
-    assert (destination / MODEL / "blobs" / "53aa5117").read_bytes() == b"weights"
+    model = destination / MODEL / "snapshots" / "v1" / "model.safetensors"
+    assert first == 1
+    assert second == 0  # idempotent: already has a valid snapshot
+    assert model.is_file() and not model.is_symlink()
+    assert model.read_bytes() == b"weights"
+    assert not (destination / MODEL / "blobs").exists()

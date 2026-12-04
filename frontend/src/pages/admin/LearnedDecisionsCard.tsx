@@ -245,6 +245,9 @@ export function LearnedDecisionsCard() {
                     <LearnedHeader label="Kind" help="Schema means a column-to-field mapping. Ontology means a raw value-to-standard-term mapping." />
                   </th>
                   <th className="px-2 py-2">
+                    <LearnedHeader label="Schema" help="The target schema this learned rule is scoped to." />
+                  </th>
+                  <th className="px-2 py-2">
                     <LearnedHeader label="Source" help="The normalized column name, or field and raw value, that this learned decision applies to." />
                   </th>
                   <th className="px-2 py-2">
@@ -276,6 +279,9 @@ export function LearnedDecisionsCard() {
                     </td>
                     <td className="px-2 py-2">
                       <Badge tone={c.kind === 'schema' ? 'primary' : 'slate'}>{c.kind}</Badge>
+                    </td>
+                    <td className="px-2 py-2 font-mono text-xs text-slate-500 dark:text-slate-400">
+                      {c.target_schema || 'default'}
                     </td>
                     <td className="px-2 py-2 font-mono text-xs text-slate-600 dark:text-slate-300">{c.source_key}</td>
                     <td className="px-2 py-2 text-slate-700 dark:text-slate-300">

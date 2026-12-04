@@ -84,3 +84,32 @@ def invalidate_aliases() -> None:
     from app.engine_adapter import schema_dicts
 
     schema_dicts._invalidate()
+
+
+def invalidate_engine_cache() -> None:
+    """Drop the cached engine adapter so new schema versions take effect."""
+    from app.engine_adapter import reset_engine_cache
+
+    reset_engine_cache()
+
+
+def custom_alias_fingerprint() -> str:
+    """Short hash of admin custom aliases (``'none'`` when unset)."""
+    from app.engine_adapter import schema_dicts
+
+    return schema_dicts.custom_alias_fingerprint()
+
+
+def engine_ref_fingerprint() -> str:
+    """Short commit SHA from ``backend/vendor/ENGINE_REF``."""
+    from app.engine_adapter import schema_dicts
+
+    return schema_dicts.engine_ref_fingerprint()
+
+
+def target_schema_source_path(key: str | None) -> str | None:
+    """Filesystem path to an installed registry schema's target_attrs CSV."""
+    from app.engine_adapter import _schema_registry
+
+    entry = _schema_registry.resolve(key)
+    return entry.get("target_schema_path") if entry else None

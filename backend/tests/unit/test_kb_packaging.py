@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts import package_kb, seed_kb
+from scripts import graft_efo, package_kb, seed_kb
 
 
 def test_package_fails_closed_when_assets_are_incomplete(tmp_path, monkeypatch) -> None:
@@ -156,3 +156,93 @@ def test_download_refuses_a_parts_list_naming_other_files(release, tmp_path) -> 
 
     with pytest.raises(RuntimeError, match="invalid parts list"):
         seed_kb._download(f"{base}/kb_offline_bundle.tar.gz", tmp_path / "out.tar.gz")
+
+
+def test_package_dereferences_hf_snapshot_symlinks_and_skips_blobs(
+    tmp_path, monkeypatch
+) -> None:
+    """Regression guard for KB Refresh failure (run 42480682098): HF cache
+    snapshots symlink into ``blobs/``, which caused broken symlinks and 2x
+    weight duplication across CI jobs. Packaging must dereference ``snapshots/``
+    and ``refs/`` into regular files and skip ``blobs/``."""
+    hf_home = tmp_path / "hf_src"
+    model_dir = hf_home / "hub" / package_kb._SCHEMA_HF_DIR
+    blobs = model_dir / "blobs"
+    snap = model_dir / "snapshots" / "rev123"
+    refs = model_dir / "refs"
+    blobs.mkdir(parents=True)
+    snap.mkdir(parents=True)
+    refs.mkdir(parents=True)
+
+    blob_file = blobs / "deadbeef"
+    blob_file.write_bytes(b"weights-bytes")
+    (refs / "main").write_text("rev123\n", encoding="utf-8")
+    link = snap / "model.safetensors"
+    try:
+        link.symlink_to(Path("..") / ".." / "blobs" / "deadbeef")
+    except OSError:
+        # Windows without symlink privilege: still verifies blobs exclusion and
+        # snapshot packaging cleanly.
+        link.write_bytes(b"weights-bytes")
+
+    cache = tmp_path / "cache.json"
+    cache.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("HF_HOME", str(hf_home))
+    monkeypatch.setattr(package_kb, "_corpus_csvs", lambda: [])
+    monkeypatch.setattr(package_kb, "_field_corpus_files", lambda: [])
+    monkeypatch.setattr(package_kb, "_model_cache_files", lambda: (None, []))
+    monkeypatch.setattr(package_kb, "installed_kb_issues", lambda **_kwargs: [])
+    monkeypatch.setattr(package_kb, "_SCHEMA_CACHE", cache)
+    monkeypatch.setattr(package_kb, "_engine_export", lambda dest: dest.write_bytes(b"kb"))
+
+    bundle = tmp_path / "bundle.tar.gz"
+    assert package_kb.build_bundle(bundle) == 0
+
+    with tarfile.open(bundle, "r:gz") as archive:
+        members = {m.name: m for m in archive.getmembers()}
+    snap_member = (
+        f"hf_hub/{package_kb._SCHEMA_HF_DIR}/snapshots/rev123/model.safetensors"
+    )
+    assert snap_member in members
+    assert members[snap_member].isfile()  # regular file, never a symlink
+    assert not any("/blobs/" in name for name in members)
+
+    # Round-trip through seed_kb into a fresh HF_HOME.
+    hf_dst = tmp_path / "hf_dst"
+    monkeypatch.setenv("HF_HOME", str(hf_dst))
+    monkeypatch.setenv("METAHARMONIZER_DATA_DIR", str(tmp_path / "data_dst"))
+    monkeypatch.setattr(seed_kb, "_import_kb", lambda *_a, **_kw: None)
+    assert seed_kb.seed(bundle, force=True, allow_incomplete=True) == 0
+
+    restored = (
+        hf_dst / "hub" / package_kb._SCHEMA_HF_DIR / "snapshots" / "rev123" / "model.safetensors"
+    )
+    assert restored.is_file()
+    assert restored.read_bytes() == b"weights-bytes"
+
+
+def test_graft_efo_preserves_fresh_hf_snapshot_and_dereferences_when_empty(tmp_path) -> None:
+    """graft_efo must never clobber a freshly warmed schema snapshot with an
+    older bundle's hf_hub, and must dereference files (skipping blobs) when
+    grafting into an empty HF hub."""
+    src = tmp_path / "old_hf"
+    old_model = src / package_kb._SCHEMA_HF_DIR
+    (old_model / "blobs").mkdir(parents=True)
+    (old_model / "blobs" / "abc").write_bytes(b"old-weights")
+    (old_model / "snapshots" / "oldrev").mkdir(parents=True)
+    (old_model / "snapshots" / "oldrev" / "model.safetensors").write_bytes(b"old-weights")
+
+    # 1. Existing fresh snapshot is preserved untouched.
+    fresh_dst = tmp_path / "fresh_hf"
+    fresh_snap = fresh_dst / package_kb._SCHEMA_HF_DIR / "snapshots" / "newrev" / "model.safetensors"
+    fresh_snap.parent.mkdir(parents=True)
+    fresh_snap.write_bytes(b"fresh-weights")
+    assert graft_efo._copy_hf_hub(src, fresh_dst) == 0
+    assert fresh_snap.read_bytes() == b"fresh-weights"
+    assert not (fresh_dst / package_kb._SCHEMA_HF_DIR / "snapshots" / "oldrev").exists()
+
+    # 2. Empty destination gets dereferenced snapshot files without blobs/.
+    empty_dst = tmp_path / "empty_hf"
+    assert graft_efo._copy_hf_hub(src, empty_dst) == 1
+    assert (empty_dst / package_kb._SCHEMA_HF_DIR / "snapshots" / "oldrev" / "model.safetensors").read_bytes() == b"old-weights"
+    assert not (empty_dst / package_kb._SCHEMA_HF_DIR / "blobs").exists()

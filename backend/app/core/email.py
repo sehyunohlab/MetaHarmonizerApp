@@ -9,6 +9,7 @@ is logged. Local development can use the bootstrap/seed account without email.
 
 from __future__ import annotations
 
+from html import escape as _esc
 import logging
 
 import httpx
@@ -47,15 +48,15 @@ async def _send(to: str, subject: str, html: str) -> None:
 
 def _button(href: str, label: str) -> str:
     return (
-        f'<a href="{href}" style="display:inline-block;padding:10px 18px;'
+        f'<a href="{_esc(href, quote=True)}" style="display:inline-block;padding:10px 18px;'
         f"background:#2986e2;color:#fff;border-radius:8px;text-decoration:none;"
-        f'font-weight:600">{label}</a>'
+        f'font-weight:600">{_esc(label, quote=True)}</a>'
     )
 
 
 async def send_verification_email(*, to: str, name: str | None, token: str) -> None:
     link = f"{settings.app_base_url}/verify?token={token}"
-    greeting = f"Hi {name}," if name else "Hi,"
+    greeting = f"Hi {_esc(name, quote=True)}," if name else "Hi,"
     html = (
         f"<div style='font-family:system-ui,sans-serif;max-width:480px'>"
         f"<h2>Confirm your email</h2>"
@@ -76,7 +77,7 @@ async def send_verification_email(*, to: str, name: str | None, token: str) -> N
 
 async def send_password_reset_email(*, to: str, name: str | None, token: str) -> None:
     link = f"{settings.app_base_url}/reset?token={token}"
-    greeting = f"Hi {name}," if name else "Hi,"
+    greeting = f"Hi {_esc(name, quote=True)}," if name else "Hi,"
     html = (
         f"<div style='font-family:system-ui,sans-serif;max-width:480px'>"
         f"<h2>Reset your password</h2>"
@@ -101,7 +102,8 @@ async def send_admin_new_signup_email(
 ) -> None:
     """Tell an admin a new untrusted-domain account is waiting for approval."""
     link = f"{settings.app_base_url}/admin"
-    who = f"{applicant_name} ({applicant_email})" if applicant_name else applicant_email
+    safe_email = _esc(applicant_email, quote=True)
+    who = f"{_esc(applicant_name, quote=True)} ({safe_email})" if applicant_name else safe_email
     html = (
         f"<div style='font-family:system-ui,sans-serif;max-width:480px'>"
         f"<h2>New account awaiting approval</h2>"
@@ -122,7 +124,7 @@ async def send_admin_new_signup_email(
 async def send_account_approved_email(*, to: str, name: str | None) -> None:
     """Tell a user an admin approved their account so they can now sign in."""
     link = f"{settings.app_base_url}/login"
-    greeting = f"Hi {name}," if name else "Hi,"
+    greeting = f"Hi {_esc(name, quote=True)}," if name else "Hi,"
     html = (
         f"<div style='font-family:system-ui,sans-serif;max-width:480px'>"
         f"<h2>Your account is approved</h2>"
@@ -141,7 +143,7 @@ async def send_account_approved_email(*, to: str, name: str | None) -> None:
 
 async def send_account_rejected_email(*, to: str, name: str | None) -> None:
     """Tell a user an admin declined their access request."""
-    greeting = f"Hi {name}," if name else "Hi,"
+    greeting = f"Hi {_esc(name, quote=True)}," if name else "Hi,"
     html = (
         f"<div style='font-family:system-ui,sans-serif;max-width:480px'>"
         f"<h2>Account request declined</h2>"

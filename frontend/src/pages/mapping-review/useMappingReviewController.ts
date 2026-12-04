@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
+import { useAuth } from '../../context/AuthContext';
 import { useStudies, useServerConfig } from '../../hooks/queries';
 import {
   getStudyMappings,
@@ -199,8 +200,9 @@ export function useMappingReviewController() {
     }
   };
 
+  const { isGuest } = useAuth();
   const { data: serverConfig } = useServerConfig();
-  const llmEnabled = serverConfig?.llm_enabled ?? false;
+  const llmEnabled = !isGuest && (serverConfig?.llm_enabled ?? false);
 
   const [llmBusyId, setLlmBusyId] = useState<number | null>(null);
   const [llmResults, setLlmResults] = useState<Record<number, LlmSuggestion[]>>({});

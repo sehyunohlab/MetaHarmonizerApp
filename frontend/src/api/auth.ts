@@ -41,6 +41,16 @@ export async function login(input: { email: string; password: string; remember?:
     return res;
 }
 
+/** Create an isolated, ephemeral no-login session (auto-purged after 24h). */
+export async function startAnonymousSession(): Promise<TokenResponse> {
+    const res = await apiFetch<TokenResponse>('/auth/anonymous', {
+        method: 'POST',
+        skipAuthRetry: true,
+    });
+    setAccessToken(res.access_token);
+    return res;
+}
+
 /** Signed-in curator asks to be promoted to admin (an admin approves). */
 export async function requestAdminAccess(): Promise<User> {
     return apiFetch<User>('/auth/request-admin', { method: 'POST' });
@@ -108,14 +118,20 @@ export async function bootstrapSession(): Promise<User | null> {
             return res.user;
         } catch {
             setAccessToken(null);
-            // No session. If the API runs with auth disabled (AUTH_MODE=none — for
-            // local/dev use), /auth/me returns a synthetic admin, so the app can run
-            // without a login. In normal (jwt) mode this 401s and we fall to login.
+            // No session cookie. Only probe /auth/me when the server explicitly
+            // advertises AUTH_MODE=none (local dev); in JWT mode /config is
+            // rate-limit exempt and avoids a spurious 401 on every /login load.
             try {
-                return await apiFetch<User>('/auth/me', { skipAuthRetry: true });
+                const cfg = await apiFetch<{ auth_mode?: string }>('/config', {
+                    skipAuthRetry: true,
+                });
+                if (cfg.auth_mode === 'none') {
+                    return await apiFetch<User>('/auth/me', { skipAuthRetry: true });
+                }
             } catch {
-                return null;
+                // Server unreachable or auth-required; fall through to login screen.
             }
+            return null;
         } finally {
             // Allow a later, deliberate re-bootstrap (e.g. after logout) to run.
             bootstrapInFlight = null;
@@ -261,6 +277,7 @@ export async function adminDiffSchemaVersions(
 export interface LearnedCandidate {
     candidate_key: string;
     kind: 'schema' | 'ontology';
+    target_schema?: string;
     source_key: string;
     decision: 'accept' | 'reject';
     target_field: string | null;
@@ -274,6 +291,7 @@ export interface SharedLearnedDecision {
     id: number;
     scope: 'shared';
     kind: 'schema' | 'ontology';
+    target_schema?: string;
     source_key: string;
     decision: 'accept' | 'reject';
     target_field: string | null;
@@ -304,6 +322,7 @@ export async function adminReviewLearned(
             action,
             candidates: candidates.map((candidate) => ({
                 kind: candidate.kind,
+                target_schema: candidate.target_schema ?? '',
                 source_key: candidate.source_key,
                 decision: candidate.decision,
                 target_field: candidate.target_field,

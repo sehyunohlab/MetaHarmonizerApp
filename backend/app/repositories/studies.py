@@ -8,13 +8,42 @@ service/router contract is unchanged — notably ``upload_date`` (mapped from
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import hashlib
+import json
 
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.settings import settings
 from app.core.storage import get_storage
-from app.db.models import Study
+from app.db.models import Study, User
+
+
+def build_dedup_scope(
+    *,
+    target_schema: str | None = None,
+    schema_version_id: int | None = None,
+    mode: str = "both",
+    ontology_columns: list[str] | None = None,
+    no_egress: bool = False,
+) -> str:
+    """Deterministic fingerprint of the harmonization options for active dedup.
+
+    Scoped by target schema, schema version, run mode, selected ontology
+    columns, and no-egress flag so submitting the same CSV against different
+    target schemas or modes creates independent studies instead of colliding.
+    """
+    cols = sorted({c.strip() for c in (ontology_columns or []) if c and c.strip()})
+    payload = [
+        (target_schema or "").strip().lower(),
+        schema_version_id,
+        (mode or "both").strip().lower(),
+        cols,
+        bool(no_egress),
+    ]
+    return hashlib.sha256(
+        json.dumps(payload, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
 
 # A study the user never completed is treated as abandoned in-progress work and
 # is deleted once it's older than this — lazily on the owner's next list load,
@@ -56,6 +85,11 @@ async def lock_and_count_active_for_owner(db: AsyncSession, owner_id: int) -> in
     return int(await db.scalar(stmt) or 0)
 
 
+async def count_for_owner(db: AsyncSession, owner_id: int) -> int:
+    stmt = select(func.count()).select_from(Study).where(Study.owner_id == owner_id)
+    return int(await db.scalar(stmt) or 0)
+
+
 async def create_study(
     db: AsyncSession,
     *,
@@ -68,6 +102,7 @@ async def create_study(
     schema_version_id: int | None = None,
     ontology_snapshot_id: int | None = None,
     content_sha256: str | None = None,
+    dedup_scope: str = "",
 ) -> dict:
     study = Study(
         id=study_id,
@@ -80,6 +115,7 @@ async def create_study(
         schema_version_id=schema_version_id,
         ontology_snapshot_id=ontology_snapshot_id,
         content_sha256=content_sha256,
+        dedup_scope=dedup_scope,
     )
     db.add(study)
     await db.flush()
@@ -88,9 +124,14 @@ async def create_study(
 
 
 async def find_active_by_content(
-    db: AsyncSession, *, owner_id: int | None, content_sha256: str | None
+    db: AsyncSession,
+    *,
+    owner_id: int | None,
+    content_sha256: str | None,
+    dedup_scope: str = "",
 ) -> dict | None:
-    """Return this owner's in-flight study for the same upload content, if any.
+    """Return this owner's in-flight study for the same upload content and
+    harmonization options (``dedup_scope``), if any.
 
     Used to short-circuit accidental double-submits before doing duplicate work.
     Anonymous (NULL owner) uploads are never deduped — SQL treats NULLs as
@@ -103,6 +144,7 @@ async def find_active_by_content(
         .where(
             Study.owner_id == owner_id,
             Study.content_sha256 == content_sha256,
+            Study.dedup_scope == dedup_scope,
             Study.status.in_(_ACTIVE_STATUSES),
         )
         .order_by(Study.created_at.desc())
@@ -122,6 +164,7 @@ async def list_studies(
     owner_id: int | None = None,
     *,
     include_completed: bool = True,
+    exclude_anonymous: bool = False,
 ) -> list[dict]:
     """List studies. When ``owner_id`` is given, return only that user's studies
     (per-user visibility); pass ``None`` for the global view.
@@ -131,6 +174,10 @@ async def list_studies(
     filed away and shouldn't clutter the work lists); the default keeps them for
     callers that need full history.
 
+    ``exclude_anonymous`` omits studies owned by ephemeral anonymous guest
+    sessions (used by global labeled-corpus exports so untrusted guests cannot
+    pollute shared training exports).
+
     Lazily enforces the idle-expiry policy first: a user's *non-completed*
     studies older than ``IDLE_STUDY_DAYS`` are deleted (completed studies are
     kept). Cleanup runs on the owner's own list load, so no scheduler
@@ -138,6 +185,11 @@ async def list_studies(
     if owner_id is not None:
         await purge_idle_studies(db, owner_id)
     stmt = select(Study).order_by(Study.created_at.desc())
+    if exclude_anonymous:
+        anon_owners = select(User.id).where(User.is_anonymous.is_(True))
+        stmt = stmt.where(
+            Study.owner_id.is_(None) | ~Study.owner_id.in_(anon_owners)
+        )
     if owner_id is not None:
         stmt = stmt.where(Study.owner_id == owner_id)
     if not include_completed:
@@ -224,3 +276,32 @@ async def purge_idle_studies_global(db: AsyncSession, *, dry_run: bool = False) 
         ],
         dry_run=dry_run,
     )
+
+
+async def purge_expired_anonymous_users(
+    db: AsyncSession, ttl_hours: int | None = None, *, dry_run: bool = False
+) -> dict[str, int]:
+    """Purge expired ephemeral anonymous accounts along with all of their
+    studies (including completed ones) and uploaded blobs."""
+    hours = settings.anonymous_session_ttl_hours if ttl_hours is None else ttl_hours
+    if hours <= 0:
+        return {"users": 0, "studies": 0}
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+    anon_ids = list(
+        await db.scalars(
+            select(User.id).where(
+                User.is_anonymous.is_(True),
+                User.created_at < cutoff,
+            )
+        )
+    )
+    if not anon_ids:
+        return {"users": 0, "studies": 0}
+    studies_purged = await _delete_studies(
+        db,
+        [Study.owner_id.in_(anon_ids)],
+        dry_run=dry_run,
+    )
+    if not dry_run:
+        await db.execute(delete(User).where(User.id.in_(anon_ids)))
+    return {"users": len(anon_ids), "studies": studies_purged}

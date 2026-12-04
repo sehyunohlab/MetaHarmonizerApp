@@ -17,6 +17,7 @@ import uuid
 from collections.abc import Callable
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -156,7 +157,7 @@ async def _validation_handler(request: Request, exc: RequestValidationError) -> 
         content=error_envelope(
             "VALIDATION_ERROR",
             "Request validation failed.",
-            details={"errors": exc.errors()},
+            details={"errors": jsonable_encoder(exc.errors())},
             request_id=_rid(request),
         ),
     )

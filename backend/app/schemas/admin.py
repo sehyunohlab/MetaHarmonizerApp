@@ -17,6 +17,7 @@ class PromoteRequest(BaseModel):
     kind: str          # 'schema' | 'ontology'
     source_key: str
     decision: str      # 'accept' | 'reject'
+    target_schema: str = ""
     target_field: str | None = None
     target_term: str | None = None
     target_id: str | None = None

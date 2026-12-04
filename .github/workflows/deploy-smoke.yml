@@ -227,11 +227,11 @@ jobs:
           cache: npm
           cache-dependency-path: e2e/package-lock.json
 
-      - name: Install end-to-end browser
+      - name: Install end-to-end browsers (Chromium + Firefox)
         working-directory: e2e
         run: |
           npm ci
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium firefox
 
       # Runs the authenticated journey rather than skipping it: the seeded
       # account above supplies the credentials the suite requires.

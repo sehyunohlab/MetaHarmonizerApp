@@ -24,6 +24,7 @@ from app.routers.deps import (
 )
 from app.schemas.ontology import OntologyEditRequest, OntologyMappingOut, OntologySearchResult
 from app.services.harmonizer import ONTOLOGY_MAP, _STATIC_NCIT, _load_field_value_dict
+from app.services.learned_apply import resolve_study_target_schema
 
 router = APIRouter(prefix="/api/v1/ontology", tags=["ontology"])
 
@@ -232,12 +233,12 @@ async def accept_ontology_mapping(
     _row = await db.get(OntologyMapping, mapping_id)
     if _row is None:
         raise HTTPException(status_code=404, detail="Ontology mapping not found")
-    ensure_study_visible(
+    study = ensure_study_visible(
         await studies_repo.get_study(db, _row.study_id), user,
         detail="Ontology mapping not found",
     )
     result = await ontology_repo.update_ontology_mapping(
-        db, mapping_id, status="accepted", reviewed_by=user.id
+        db, mapping_id, status="accepted", reviewed_by=user.id, decision_source="human"
     )
     if not result:
         raise HTTPException(status_code=404, detail="Ontology mapping not found")
@@ -251,12 +252,23 @@ async def accept_ontology_mapping(
         actor_id=user.id,
         curator=_actor_label(user),
     )
-    if remember and result.get("field_name") and result.get("raw_value"):
+    if (
+        remember
+        and result.get("field_name")
+        and result.get("raw_value")
+        and not getattr(user, "is_anonymous", False)
+    ):
+        ts = await resolve_study_target_schema(db, study)
         await ld_repo.record_personal(
-            db, owner_id=user.id, kind="ontology",
+            db,
+            owner_id=user.id,
+            kind="ontology",
+            target_schema=ts,
             source_key=ld_repo.ontology_key(result["field_name"], result["raw_value"]),
-            decision="accept", target_term=result.get("ontology_term"),
-            target_id=result.get("ontology_id"), origin_study_id=result["study_id"],
+            decision="accept",
+            target_term=result.get("curator_term") or result.get("ontology_term"),
+            target_id=result.get("curator_id") or result.get("ontology_id"),
+            origin_study_id=result["study_id"],
         )
     await db.commit()
     return result
@@ -273,12 +285,12 @@ async def reject_ontology_mapping(
     _row = await db.get(OntologyMapping, mapping_id)
     if _row is None:
         raise HTTPException(status_code=404, detail="Ontology mapping not found")
-    ensure_study_visible(
+    study = ensure_study_visible(
         await studies_repo.get_study(db, _row.study_id), user,
         detail="Ontology mapping not found",
     )
     result = await ontology_repo.update_ontology_mapping(
-        db, mapping_id, status="rejected", reviewed_by=user.id
+        db, mapping_id, status="rejected", reviewed_by=user.id, decision_source="human"
     )
     if not result:
         raise HTTPException(status_code=404, detail="Ontology mapping not found")
@@ -292,11 +304,21 @@ async def reject_ontology_mapping(
         actor_id=user.id,
         curator=_actor_label(user),
     )
-    if remember and result.get("field_name") and result.get("raw_value"):
+    if (
+        remember
+        and result.get("field_name")
+        and result.get("raw_value")
+        and not getattr(user, "is_anonymous", False)
+    ):
+        ts = await resolve_study_target_schema(db, study)
         await ld_repo.record_personal(
-            db, owner_id=user.id, kind="ontology",
+            db,
+            owner_id=user.id,
+            kind="ontology",
+            target_schema=ts,
             source_key=ld_repo.ontology_key(result["field_name"], result["raw_value"]),
-            decision="reject", origin_study_id=result["study_id"],
+            decision="reject",
+            origin_study_id=result["study_id"],
         )
     await db.commit()
     return result
@@ -326,7 +348,7 @@ async def edit_ontology_mapping(
     _row = await db.get(OntologyMapping, mapping_id)
     if _row is None:
         raise HTTPException(status_code=404, detail="Ontology mapping not found")
-    ensure_study_visible(
+    study = ensure_study_visible(
         await studies_repo.get_study(db, _row.study_id), user,
         detail="Ontology mapping not found",
     )
@@ -337,6 +359,7 @@ async def edit_ontology_mapping(
         curator_term=body.new_term,
         curator_id=resolved_id,
         reviewed_by=user.id,
+        decision_source="human",
     )
     if not result:
         raise HTTPException(status_code=404, detail="Ontology mapping not found")
@@ -351,12 +374,23 @@ async def edit_ontology_mapping(
         actor_id=user.id,
         curator=_actor_label(user),
     )
-    if body.remember and result.get("field_name") and result.get("raw_value"):
+    if (
+        body.remember
+        and result.get("field_name")
+        and result.get("raw_value")
+        and not getattr(user, "is_anonymous", False)
+    ):
+        ts = await resolve_study_target_schema(db, study)
         await ld_repo.record_personal(
-            db, owner_id=user.id, kind="ontology",
+            db,
+            owner_id=user.id,
+            kind="ontology",
+            target_schema=ts,
             source_key=ld_repo.ontology_key(result["field_name"], result["raw_value"]),
-            decision="accept", target_term=body.new_term,
-            target_id=resolved_id, origin_study_id=result["study_id"],
+            decision="accept",
+            target_term=body.new_term,
+            target_id=resolved_id,
+            origin_study_id=result["study_id"],
         )
     await db.commit()
     return result

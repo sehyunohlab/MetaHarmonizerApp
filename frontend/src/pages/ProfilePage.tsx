@@ -41,11 +41,11 @@ function timeAgo(iso: string | null): string {
 }
 
 export default function ProfilePage() {
-  const { user } = useAuth();
+  const { user, isGuest } = useAuth();
   const qc = useQueryClient();
 
-  const sessions = useQuery({ queryKey: ['sessions'], queryFn: listSessions });
-  const tokens = useQuery({ queryKey: ['tokens'], queryFn: listApiTokens });
+  const sessions = useQuery({ queryKey: ['sessions'], queryFn: listSessions, enabled: !isGuest });
+  const tokens = useQuery({ queryKey: ['tokens'], queryFn: listApiTokens, enabled: !isGuest });
 
   const [newToken, setNewToken] = useState<ApiTokenCreated | null>(null);
   const [copied, setCopied] = useState(false);
@@ -169,6 +169,15 @@ export default function ProfilePage() {
       </Card>
 
       {/* API tokens */}
+      {isGuest ? (
+        <Card>
+          <CardBody>
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              You are in an ephemeral guest session (auto-purged after 24 hours). Create a free account to manage sessions, API tokens, and persistent Personal/Shared curation rules.
+            </p>
+          </CardBody>
+        </Card>
+      ) : (
       <Card id="tokens">
         <CardHeader
           icon={<KeyRound className="h-4 w-4" />}
@@ -289,6 +298,7 @@ export default function ProfilePage() {
           )}
         </CardBody>
       </Card>
+      )}
     </div>
   );
 }
