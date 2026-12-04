@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts import graft_efo, package_kb, seed_kb
+from scripts import graft_efo, kb_probe, package_kb, seed_kb
 
 
 def test_package_fails_closed_when_assets_are_incomplete(tmp_path, monkeypatch) -> None:
@@ -246,3 +246,46 @@ def test_graft_efo_preserves_fresh_hf_snapshot_and_dereferences_when_empty(tmp_p
     assert graft_efo._copy_hf_hub(src, empty_dst) == 1
     assert (empty_dst / package_kb._SCHEMA_HF_DIR / "snapshots" / "oldrev" / "model.safetensors").read_bytes() == b"old-weights"
     assert not (empty_dst / package_kb._SCHEMA_HF_DIR / "blobs").exists()
+
+
+def test_kb_probe_verifies_field_corpora_manifest(tmp_path, monkeypatch) -> None:
+    """kb_probe.verify_field_corpora must fail closed when a non-empty unit in
+    units.json is missing its CSV/FAISS indexes, and pass when installed."""
+    from types import SimpleNamespace
+    from app.engine_adapter import _field_corpora, _schema_registry
+
+    fields_dir = tmp_path / "fields"
+    fields_dir.mkdir()
+    manifest = fields_dir / _field_corpora.MANIFEST
+    manifest.write_text('{"units": {"ncit_c123_descendant": {"rows": 5}}}', encoding="utf-8")
+
+    fake_unit = SimpleNamespace(key="ncit_c123_descendant", official=None)
+    monkeypatch.setattr(_field_corpora, "units_dir", lambda: fields_dir)
+    monkeypatch.setattr(
+        _schema_registry, "_discover", lambda: {"demo": {"dictionary_path": "demo.csv"}}
+    )
+    monkeypatch.setattr(_field_corpora, "schema_units", lambda _keys: [fake_unit])
+
+    monkeypatch.setattr(_field_corpora, "installed", lambda _unit: False)
+    issues = kb_probe.verify_field_corpora()
+    assert issues == ["missing or corrupt field corpus unit: ncit_c123_descendant"]
+
+    monkeypatch.setattr(_field_corpora, "installed", lambda _unit: True)
+    assert kb_probe.verify_field_corpora() == []
+
+
+def test_dockerfile_torch_cpu_wheel_matches_requirements() -> None:
+    """Guard the single-source-of-truth contract read by scripts/install_backend_cpu.sh."""
+    import re
+
+    repo = Path(__file__).resolve().parents[3]
+    dockerfile = (repo / "backend" / "Dockerfile").read_text(encoding="utf-8")
+    reqs = (repo / "backend" / "requirements.txt").read_text(encoding="utf-8")
+    ver_match = re.search(r"^ARG\s+TORCH_VERSION=([0-9A-Za-z._-]+)\s*$", dockerfile, re.M)
+    assert ver_match, "ARG TORCH_VERSION missing from backend/Dockerfile"
+    ver = ver_match.group(1)
+    assert f"torch>={ver}" in {line.strip() for line in reqs.splitlines()}
+    for arch in ("amd64", "arm64"):
+        assert re.search(rf"{arch}\)\s*\\\s*\n\s*torch_wheel=\"https://[^\"]+#sha256=[0-9a-f]{{64}}\"", dockerfile), (
+            f"Missing hash-pinned {arch} CPU torch wheel in backend/Dockerfile"
+        )

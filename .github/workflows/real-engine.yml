@@ -31,11 +31,8 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
 
-      - name: Install backend + vendored engine wheel
-        working-directory: backend
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+      - name: Install backend + vendored engine wheel (CPU-only PyTorch)
+        run: bash scripts/install_backend_cpu.sh
 
       - name: Real-engine schema mapping (MiniLM download; no KB)
         working-directory: backend
@@ -56,11 +53,8 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/requirements.txt
-      - name: Install backend
-        working-directory: backend
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+      - name: Install backend (CPU-only PyTorch)
+        run: bash scripts/install_backend_cpu.sh
       - name: Free runner disk for the KB
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL

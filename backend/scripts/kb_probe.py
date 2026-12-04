@@ -18,6 +18,48 @@ PROBE_VALUES = {
 }
 
 
+def verify_field_corpora() -> list[str]:
+    """When per-field corpora are present (``corpus/fields/units.json``), verify
+    that every non-empty unit declared in the manifest has its CSV and FAISS
+    indexes intact."""
+    from app.engine_adapter import _field_corpora, _schema_registry
+
+    manifest_path = _field_corpora.units_dir() / _field_corpora.MANIFEST
+    if not manifest_path.is_file():
+        return []
+
+    manifest = _field_corpora.read_manifest()
+    units_meta = manifest.get("units")
+    if not isinstance(units_meta, dict) or not units_meta:
+        return [f"invalid or empty field-corpora manifest: {manifest_path}"]
+
+    keys = sorted(
+        key
+        for key, schema in _schema_registry._discover().items()
+        if schema.get("dictionary_path")
+    )
+    units_by_key = {
+        unit.key: unit
+        for unit in _field_corpora.schema_units(keys)
+        if unit.official is None
+    }
+    issues: list[str] = []
+    verified = 0
+    for key, entry in sorted(units_meta.items()):
+        if not isinstance(entry, dict) or not entry.get("rows"):
+            continue
+        unit = units_by_key.get(key)
+        if unit is None:
+            continue
+        if not _field_corpora.installed(unit):
+            issues.append(f"missing or corrupt field corpus unit: {key}")
+        else:
+            verified += 1
+    if not issues:
+        print(f"[kb-probe] field corpora: {verified} non-empty unit(s) verified")
+    return issues
+
+
 def main() -> int:
     issues = installed_kb_issues()
     if issues:
@@ -47,6 +89,12 @@ def main() -> int:
             f"[kb-probe] {category}/{source}: "
             f"{len(corpus)} corpus rows, index query passed"
         )
+
+    field_issues = verify_field_corpora()
+    if field_issues:
+        for issue in field_issues:
+            print(f"[kb-probe] ERROR: {issue}")
+        return 1
 
     print("[kb-probe] complete offline KB verified")
     return 0
