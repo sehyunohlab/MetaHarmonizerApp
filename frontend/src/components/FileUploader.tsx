@@ -8,9 +8,17 @@ interface Props {
   /** Name of the currently-selected file, shown in the dropzone. The parent
    *  clears it (e.g. after "Run harmonization") to reset the dropzone. */
   selectedName?: string | null;
+  /** Optional subtitle describing accepted formats and effective size/row caps. */
+  hint?: string;
 }
 
-export default function FileUploader({ onFileSelected, accept = '.csv,.tsv,.txt', disabled, selectedName }: Props) {
+export default function FileUploader({
+  onFileSelected,
+  accept = '.csv,.tsv,.txt',
+  disabled,
+  selectedName,
+  hint = 'CSV, TSV, or TXT · up to 50 MB',
+}: Props) {
   const [dragActive, setDragActive] = useState(false);
 
   const handleDrop = useCallback(
@@ -67,7 +75,7 @@ export default function FileUploader({ onFileSelected, accept = '.csv,.tsv,.txt'
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
             <span className="font-semibold text-primary-600 dark:text-primary-400">Click to upload</span> or drag and drop
           </p>
-          <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">CSV, TSV, or TXT · up to 50&nbsp;MB</p>
+          <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">{hint}</p>
         </>
       )}
       <input

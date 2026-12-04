@@ -4,7 +4,6 @@ import { useStudies } from '../hooks/queries';
 import PageHeader from '../components/ui/PageHeader';
 import SegmentedControl from '../components/ui/SegmentedControl';
 import StudyPicker from '../components/StudyPicker';
-import { cn } from '../lib/cn';
 import { ChangePreview } from './export/ChangePreview';
 import { ExportDownloads } from './export/ExportDownloads';
 
@@ -38,7 +37,7 @@ export default function ExportPage() {
   };
 
   return (
-    <div className={cn('mx-auto', view === 'preview' ? 'max-w-6xl' : 'max-w-3xl')}>
+    <div className="mx-auto max-w-6xl">
       <PageHeader
         title="Export harmonized data"
         icon={<Download className="h-6 w-6" />}

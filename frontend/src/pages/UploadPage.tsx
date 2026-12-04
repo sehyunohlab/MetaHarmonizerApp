@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
@@ -14,14 +14,15 @@ import {
   X,
   Play,
   Download,
-  ShieldCheck,
-  WifiOff,
-  BookOpen,
+  Database,
+  FolderOpen,
+  Lock,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import FileUploader from '../components/FileUploader';
 import JobsPanel from '../components/JobsPanel';
 import ColumnTokenInput from '../components/ColumnTokenInput';
+import StatusBadge from '../components/StatusBadge';
 import PageHeader from '../components/ui/PageHeader';
 import { Card, CardBody } from '../components/ui/Card';
 import Button from '../components/ui/Button';
@@ -33,6 +34,7 @@ import {
   getServerConfig,
   type HarmonizeMode,
 } from '../api/client';
+import { useStudies } from '../hooks/queries';
 import { parseDelimitedPreview, type ParsedPreview } from '../lib/parseDelimited';
 import { useJobs } from '../context/JobsContext';
 import { useAuth } from '../context/AuthContext';
@@ -45,16 +47,9 @@ import type { PublicSample } from '../api/types';
 type UploadState = 'idle' | 'uploading' | 'error';
 
 const MODES: { value: HarmonizeMode; label: string; desc: string }[] = [
-  { value: 'both', label: 'Both', desc: 'Schema mapping, then value → ontology resolution' },
-  { value: 'schema', label: 'Schema only', desc: 'Map columns to curated fields; skip ontology' },
-  { value: 'ontology', label: 'Ontology only', desc: 'Resolve cell values to ontology terms; skip schema mapping' },
-];
-
-const STAGES = [
-  { stage: 'Stage 1', title: 'Dict / Fuzzy', desc: 'Dictionary lookup + RapidFuzz string matching against curated fields', tone: 'bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300' },
-  { stage: 'Stage 2', title: 'Value / Ontology', desc: 'Column value overlap analysis using ontology-aware matching', tone: 'bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300' },
-  { stage: 'Stage 3', title: 'Semantic', desc: 'Sentence-transformer embeddings (all-MiniLM-L6-v2) cosine similarity', tone: 'bg-teal-50 text-teal-700 dark:bg-teal-500/10 dark:text-teal-300' },
-  { stage: 'Stage 4', title: 'LLM', desc: 'Large-language-model fallback for columns unmatched by earlier stages', tone: 'bg-pink-50 text-pink-700 dark:bg-pink-500/10 dark:text-pink-300' },
+  { value: 'both', label: 'Both', desc: 'Map columns to schema fields, then resolve values to ontology terms' },
+  { value: 'schema', label: 'Schema only', desc: 'Map column names to target fields; skip ontology pass' },
+  { value: 'ontology', label: 'Ontology only', desc: 'Resolve categorical values to ontology terms' },
 ];
 
 export default function UploadPage() {
@@ -67,36 +62,31 @@ export default function UploadPage() {
   const [file, setFile] = useState<File | null>(null);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [rememberConsent, setRememberConsent] = useState(false);
-  // Harmonization options (Sehyun follow-ups): mapper mode, target schema,
-  // optional column allow-list, and strict no-egress / offline NCI EVS mode.
   const [mode, setMode] = useState<HarmonizeMode>('both');
   const [targetSchema, setTargetSchema] = useState<string | undefined>(undefined);
   const [ontologyColumns, setOntologyColumns] = useState<string[]>([]);
-  const [noEgress, setNoEgress] = useState(false);
+  const [skipExternalNci, setSkipExternalNci] = useState(false);
   const [runningSampleId, setRunningSampleId] = useState<string | null>(null);
-  // Client-side preview of the selected file (header + first rows) so the
-  // curator can sanity-check the upload and so column names can power the
-  // ontology-column autocomplete.
   const [preview, setPreview] = useState<ParsedPreview | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
+
+  const { data: studies } = useStudies();
   const { data: engineSchemas } = useQuery({ queryKey: ['engine-target-schemas'], queryFn: listEngineTargetSchemas });
   const { data: publicSamples } = useQuery({ queryKey: ['public-samples'], queryFn: listPublicSamples });
   const { data: serverConfig } = useQuery({ queryKey: ['server-config'], queryFn: getServerConfig });
-  const serverOfflineOnly = Boolean(serverConfig?.nci_offline_only);
-  const effectiveNoEgress = serverOfflineOnly || noEgress;
-  // The study this upload session is following. Falls back (after a reload) to
-  // the most recently-started job so the in-page view is restored too.
-  // The run whose "complete → review" card we surface inline once it finishes.
-  // Harmonization is never required to stay in view: every run continues in the
-  // docked tray (bottom-right), so the upload form below is never blocked while
-  // a run is processing (or being cancelled). We only keep a handle to the
-  // most-recently-started run so its success card can appear here.
-  const [currentStudyId, setCurrentStudyId] = useState<string | null>(null);
 
+  const externalNciEnabled = Boolean(serverConfig?.nci_evs_enabled);
+  const effectiveNoEgress = !externalNciEnabled || skipExternalNci;
+  const uploadHint = isGuest
+    ? `CSV, TSV, or TXT · up to ${serverConfig?.anonymous_max_upload_mb ?? 5} MB · ${(serverConfig?.anonymous_max_upload_rows ?? 500).toLocaleString()} rows · de-identified only`
+    : 'CSV, TSV, or TXT · up to 50 MB · de-identified metadata only';
+
+  const [currentStudyId, setCurrentStudyId] = useState<string | null>(null);
   const followed = useMemo(
     () => (currentStudyId ? jobs.find((j) => j.studyId === currentStudyId) ?? null : null),
     [currentStudyId, jobs],
   );
+  const recentStudies = useMemo(() => (studies ?? []).slice(0, 6), [studies]);
 
   const acceptFile = (f: File) => {
     setFile(f);
@@ -105,8 +95,6 @@ export default function UploadPage() {
     setPreview(null);
     setPreviewOpen(false);
     setOntologyColumns([]);
-    // Parse a preview client-side (no upload yet) so the curator can review
-    // the file and the column names can drive the ontology-column picker.
     parseDelimitedPreview(f)
       .then(setPreview)
       .catch(() => toast.error('Could not preview this file.'));
@@ -151,17 +139,13 @@ export default function UploadPage() {
       setFile(null);
       setPreview(null);
       qc.invalidateQueries({ queryKey: ['studies'] });
-      // Hand off to the persistent tracker — it polls the backend, survives
-      // refresh/tab-switch, and drives both this page and the docked tray.
       track({
         studyId: res.study_id,
         studyName: res.study_name,
         rowCount: res.row_count,
         columnCount: res.column_count,
       });
-      // The run continues in the background (docked tray, bottom-right); the
-      // form is immediately free for the next upload.
-      toast.success(`Harmonizing ${res.study_name} — progress shows in the jobs tray.`);
+      toast.success(`Harmonizing ${res.study_name} — progress shows below.`);
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : 'Upload failed';
       setError(msg);
@@ -188,7 +172,7 @@ export default function UploadPage() {
         rowCount: res.row_count,
         columnCount: res.column_count,
       });
-      toast.success(`Harmonizing sample "${sample.name}" — progress shows in the jobs tray.`);
+      toast.success(`Harmonizing sample "${sample.name}" — progress shows below.`);
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : 'Could not run sample dataset';
       setError(msg);
@@ -216,98 +200,12 @@ export default function UploadPage() {
   }, [previewOpen]);
 
   return (
-    <div className={`mx-auto space-y-7 ${file ? 'max-w-5xl' : 'max-w-3xl'}`}>
+    <div className="space-y-6">
       <PageHeader
-        title="Upload study metadata"
-        description="Upload a CSV/TSV of clinical metadata to map columns to the curated reference schema."
+        title="Harmonize study metadata"
+        description="Upload a clinical metadata table to map columns to curated target standards and biomedical ontologies."
         icon={<Upload className="h-6 w-6" />}
       />
-
-      <div className="mt-7">
-        <FileUploader
-          onFileSelected={handleFileSelected}
-          disabled={state === 'uploading'}
-          selectedName={file?.name ?? null}
-        />
-        {isGuest && (
-          <p className="mt-2 text-center text-xs text-slate-500 dark:text-slate-400">
-            Guest workspace limits: up to {serverConfig?.anonymous_max_upload_mb ?? 5} MB and{' '}
-            {(serverConfig?.anonymous_max_upload_rows ?? 500).toLocaleString()} rows per file, auto-purged after{' '}
-            {serverConfig?.anonymous_session_ttl_hours ?? 24} hours.
-          </p>
-        )}
-      </div>
-
-      {/* One-click executable public samples */}
-      {!file && publicSamples && publicSamples.length > 0 && (
-        <Card>
-          <CardBody className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Try an executable public sample
-                </h2>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Run a bundled de-identified dataset end-to-end through the real harmonization pipeline, or download the raw CSV to inspect it first.
-                </p>
-              </div>
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:text-slate-300">
-                <input
-                  type="checkbox"
-                  className="checkbox"
-                  checked={effectiveNoEgress}
-                  disabled={serverOfflineOnly}
-                  onChange={(e) => setNoEgress(e.target.checked)}
-                />
-                <WifiOff className="h-3.5 w-3.5 text-slate-400" />
-                <span>{serverOfflineOnly ? 'No-egress enforced' : 'No-egress mode'}</span>
-              </label>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {publicSamples.map((sample) => (
-                <div
-                  key={sample.id}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 dark:border-slate-800 dark:bg-slate-800/40"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">{sample.name}</p>
-                      <span className="shrink-0 rounded-full bg-primary-50 px-2 py-0.5 text-[11px] font-medium text-primary-700 dark:bg-primary-500/15 dark:text-primary-300">
-                        {sample.target_schema}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                      {sample.description}
-                    </p>
-                    <p className="mt-1.5 text-[11px] text-slate-400 dark:text-slate-500">
-                      {sample.rows} rows · {sample.columns} columns · {sample.license}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      size="sm"
-                      loading={runningSampleId === sample.id}
-                      disabled={runningSampleId !== null}
-                      onClick={() => handleRunSample(sample)}
-                      icon={runningSampleId === sample.id ? undefined : <Play className="h-3.5 w-3.5" />}
-                    >
-                      Run sample
-                    </Button>
-                    <a
-                      href={sample.download_url}
-                      download={sample.filename}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      Download CSV
-                    </a>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </CardBody>
-        </Card>
-      )}
 
       <PhiUploadConsentDialog
         open={pendingFile !== null}
@@ -317,82 +215,68 @@ export default function UploadPage() {
         onCancel={cancelPendingFile}
       />
 
-      {/* Live + failed harmonization runs (replaces the old floating tray). */}
-      <JobsPanel />
+      {file ? (
+        /* File selected: full-width run bar + side-by-side options & live preview */
+        <div className="space-y-5">
+          <FileUploader
+            onFileSelected={handleFileSelected}
+            disabled={state === 'uploading'}
+            selectedName={file.name}
+            hint={uploadHint}
+          />
 
-      {/* Success — the most-recently-started run, once it finishes. Shown here,
-          in place of the run controls (which clear on submit). */}
-      {done && followed && !file && (
-        <Card className="border-emerald-200 bg-emerald-50/40 dark:border-emerald-500/30 dark:bg-emerald-500/10">
-          <CardBody className="space-y-5">
-            <div className="flex items-start gap-3">
-              <CheckCircle2 className="mt-0.5 h-6 w-6 text-emerald-600 dark:text-emerald-400" />
-              <div>
-                <h3 className="text-lg font-semibold text-emerald-900 dark:text-emerald-200">Harmonization complete</h3>
-                <p className="mt-0.5 text-sm text-emerald-700 dark:text-emerald-300">{followed.message || 'Done.'}</p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-3">
-              <Stat label="Study" value={followed.studyName} />
-              <Stat label="Rows" value={followed.rowCount != null ? followed.rowCount.toLocaleString() : '—'} />
-              <Stat label="Columns" value={followed.columnCount != null ? followed.columnCount.toLocaleString() : '—'} />
-            </div>
-
-            <div className="flex flex-wrap gap-3">
-              <Button onClick={() => navigate(`/review/${followed.studyId}`)} icon={<ArrowRight className="h-4 w-4" />}>
-                Review mappings
-              </Button>
-              <Button variant="secondary" onClick={() => navigate(`/quality/${followed.studyId}`)}>
-                View quality dashboard
-              </Button>
-              <Button variant="ghost" onClick={() => setCurrentStudyId(null)}>
-                Upload another
-              </Button>
-            </div>
-          </CardBody>
-        </Card>
-      )}
-
-      {/* Error */}
-      {state === 'error' && error && (
-        <Card className="border-rose-200 bg-rose-50/50 dark:border-rose-500/30 dark:bg-rose-500/10">
-          <CardBody className="flex items-start gap-3">
-            <AlertCircle className="mt-0.5 h-5 w-5 text-rose-600 dark:text-rose-400" />
-            <div>
-              <h3 className="text-sm font-semibold text-rose-900 dark:text-rose-200">Harmonization failed</h3>
-              <p className="mt-0.5 text-sm text-rose-700 dark:text-rose-300">{error}</p>
-            </div>
-          </CardBody>
-        </Card>
-      )}
-
-      {/* Selected file → run action on top, options + preview side by side */}
-      {file && (
-        <>
           <Card>
-            <CardBody className="flex items-center justify-between gap-4">
+            <CardBody className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex min-w-0 items-center gap-3">
                 <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-500/15 dark:text-primary-300">
                   <FileSpreadsheet className="h-5 w-5" />
                 </span>
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{file.name}</p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">{(file.size / 1024).toFixed(1)} KB</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {(file.size / 1024).toFixed(1)} KB
+                    {preview ? ` · ${preview.columns.length} columns · ${preview.rows.length}${preview.truncated ? '+' : ''} rows` : ''}
+                  </p>
                 </div>
               </div>
-              <Button
-                onClick={handleUpload}
-                loading={state === 'uploading'}
-                icon={state === 'uploading' ? undefined : <Sparkles className="h-4 w-4" />}
-              >
-                {state === 'uploading' ? 'Uploading…' : 'Run harmonization'}
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={state === 'uploading'}
+                  onClick={() => {
+                    setFile(null);
+                    setPreview(null);
+                    setError(null);
+                  }}
+                >
+                  Clear
+                </Button>
+                <Button
+                  onClick={handleUpload}
+                  loading={state === 'uploading'}
+                  icon={state === 'uploading' ? undefined : <Sparkles className="h-4 w-4" />}
+                >
+                  {state === 'uploading' ? 'Uploading…' : 'Run harmonization'}
+                </Button>
+              </div>
             </CardBody>
           </Card>
 
-          <div className={preview ? 'grid gap-5 lg:grid-cols-2 lg:items-stretch' : ''}>
-            <Card className="h-full">
+          {state === 'error' && error && (
+            <Card className="border-rose-200 bg-rose-50/50 dark:border-rose-500/30 dark:bg-rose-500/10">
+              <CardBody className="flex items-start gap-3">
+                <AlertCircle className="mt-0.5 h-5 w-5 text-rose-600 dark:text-rose-400" />
+                <div>
+                  <h3 className="text-sm font-semibold text-rose-900 dark:text-rose-200">Harmonization failed</h3>
+                  <p className="mt-0.5 text-sm text-rose-700 dark:text-rose-300">{error}</p>
+                </div>
+              </CardBody>
+            </Card>
+          )}
+
+          <div className={preview ? 'grid gap-5 lg:grid-cols-12 lg:items-stretch' : ''}>
+            <Card className={preview ? 'h-full lg:col-span-5' : 'h-full'}>
               <CardBody className="space-y-5">
                 <div>
                   <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Run mode</p>
@@ -421,7 +305,7 @@ export default function UploadPage() {
                     <label htmlFor="target-standard" className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                       Target standard
                     </label>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Which standard schema to map the columns into.</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">Which target schema to map your columns into.</p>
                     <select
                       id="target-standard"
                       className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
@@ -444,8 +328,7 @@ export default function UploadPage() {
                       Ontology columns (optional)
                     </label>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Type to pick columns from your file to resolve against ontologies.
-                      Leave blank to resolve all columns.
+                      Restrict value-to-ontology matching to specific columns, or leave blank for all.
                     </p>
                     <ColumnTokenInput
                       id="onto-cols"
@@ -457,37 +340,38 @@ export default function UploadPage() {
                   </div>
                 )}
 
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40">
-                  <label className="flex cursor-pointer items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300">
-                    <input
-                      type="checkbox"
-                      className="checkbox mt-0.5"
-                      checked={effectiveNoEgress}
-                      disabled={serverOfflineOnly}
-                      onChange={(e) => setNoEgress(e.target.checked)}
-                    />
-                    <span>
-                      <span className="font-semibold text-slate-900 dark:text-slate-100">
-                        Strict no-egress / offline NCI EVS mode
+                {/* Only show the local-only opt-out if the operator actually enabled external NCI EVS lookups */}
+                {externalNciEnabled && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+                    <label className="flex cursor-pointer items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300">
+                      <input
+                        type="checkbox"
+                        className="checkbox mt-0.5"
+                        checked={skipExternalNci}
+                        onChange={(e) => setSkipExternalNci(e.target.checked)}
+                      />
+                      <span>
+                        <span className="inline-flex items-center gap-1 font-semibold text-slate-900 dark:text-slate-100">
+                          <Lock className="h-3 w-3 text-slate-400" />
+                          Keep all values local (skip external NCI lookup)
+                        </span>
+                        <span className="mt-0.5 block text-slate-500 dark:text-slate-400">
+                          Use only locally cached terminology hits and never send column values to the external NCI EVS API.
+                        </span>
                       </span>
-                      <span className="mt-0.5 block text-slate-500 dark:text-slate-400">
-                        {serverOfflineOnly
-                          ? 'Enforced server-wide: Stage-2 ontology lookups use local cached hits only and never contact the external NCI EVS REST API.'
-                          : 'When enabled, serves cached NCI EVS hits locally and prevents outbound HTTP calls to api-evsrest.nci.nih.gov during schema mapping.'}
-                      </span>
-                    </span>
-                  </label>
-                </div>
+                    </label>
+                  </div>
+                )}
               </CardBody>
             </Card>
 
             {preview && (
-              <Card className="h-full">
+              <Card className="h-full lg:col-span-7">
                 <CardBody className="flex h-full flex-col gap-3">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-2">
                       <Table2 className="h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500" />
-                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Preview</p>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">File preview</p>
                       <span className="truncate text-xs text-slate-500 dark:text-slate-400">
                         {preview.columns.length} cols · {preview.rows.length}{preview.truncated ? '+' : ''} rows
                       </span>
@@ -504,7 +388,7 @@ export default function UploadPage() {
                   <PreviewTable
                     columns={preview.columns}
                     rows={compactPreviewRows(preview.rows)}
-                    heightClass="max-h-64 lg:max-h-none lg:min-h-0 lg:flex-1"
+                    heightClass="max-h-72 lg:max-h-none lg:min-h-0 lg:flex-1"
                   />
                   <button
                     type="button"
@@ -519,7 +403,213 @@ export default function UploadPage() {
               </Card>
             )}
           </div>
-        </>
+        </div>
+      ) : (
+        /* Default workspace: balanced 12-column layout using the full desktop canvas */
+        <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
+          {/* Primary workspace (left 7 columns): upload, active jobs, completion, recent studies */}
+          <div className="space-y-5 lg:col-span-7">
+            <FileUploader
+              onFileSelected={handleFileSelected}
+              disabled={state === 'uploading'}
+              selectedName={null}
+              hint={uploadHint}
+            />
+
+            <JobsPanel />
+
+            {done && followed && (
+              <Card className="border-emerald-200 bg-emerald-50/40 dark:border-emerald-500/30 dark:bg-emerald-500/10">
+                <CardBody className="space-y-4">
+                  <div className="flex items-start gap-3">
+                    <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <div>
+                      <h3 className="text-base font-semibold text-emerald-900 dark:text-emerald-200">Harmonization complete</h3>
+                      <p className="mt-0.5 text-xs text-emerald-700 dark:text-emerald-300">{followed.message || 'Ready for review.'}</p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-3">
+                    <Stat label="Study" value={followed.studyName} />
+                    <Stat label="Rows" value={followed.rowCount != null ? followed.rowCount.toLocaleString() : '—'} />
+                    <Stat label="Columns" value={followed.columnCount != null ? followed.columnCount.toLocaleString() : '—'} />
+                  </div>
+                  <div className="flex flex-wrap gap-2.5">
+                    <Button onClick={() => navigate(`/review/${followed.studyId}`)} icon={<ArrowRight className="h-4 w-4" />}>
+                      Review mappings
+                    </Button>
+                    <Button variant="secondary" onClick={() => navigate(`/export/${followed.studyId}`)}>
+                      Preview &amp; export
+                    </Button>
+                    <Button variant="ghost" onClick={() => setCurrentStudyId(null)}>
+                      Dismiss
+                    </Button>
+                  </div>
+                </CardBody>
+              </Card>
+            )}
+
+            {state === 'error' && error && (
+              <Card className="border-rose-200 bg-rose-50/50 dark:border-rose-500/30 dark:bg-rose-500/10">
+                <CardBody className="flex items-start gap-3">
+                  <AlertCircle className="mt-0.5 h-5 w-5 text-rose-600 dark:text-rose-400" />
+                  <div>
+                    <h3 className="text-sm font-semibold text-rose-900 dark:text-rose-200">Harmonization failed</h3>
+                    <p className="mt-0.5 text-sm text-rose-700 dark:text-rose-300">{error}</p>
+                  </div>
+                </CardBody>
+              </Card>
+            )}
+
+            {/* Active / recent studies worklist */}
+            <Card>
+              <CardBody className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <FolderOpen className="h-4 w-4 text-slate-400" />
+                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Active studies</h2>
+                  </div>
+                  {(studies?.length ?? 0) > 0 && (
+                    <Link
+                      to="/review"
+                      className="text-xs font-medium text-primary-600 hover:underline dark:text-primary-400"
+                    >
+                      View all ({studies?.length})
+                    </Link>
+                  )}
+                </div>
+
+                {recentStudies.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                    No active studies yet — upload a CSV/TSV above or run a sample dataset on the right.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {recentStudies.map((study) => (
+                      <li key={study.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-0">
+                        <div className="min-w-0 flex-1">
+                          <Link
+                            to={`/review/${study.id}`}
+                            className="block truncate text-sm font-medium text-slate-900 hover:text-primary-600 dark:text-slate-100 dark:hover:text-primary-400"
+                          >
+                            {study.name}
+                          </Link>
+                          <p className="text-xs text-slate-400 dark:text-slate-500">
+                            {study.row_count ?? '—'} rows · {study.column_count ?? '—'} cols
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <StatusBadge status={study.status} />
+                          <Link
+                            to={`/review/${study.id}`}
+                            className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                          >
+                            Review
+                          </Link>
+                          <Link
+                            to={`/export/${study.id}`}
+                            className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                          >
+                            Export
+                          </Link>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </CardBody>
+            </Card>
+          </div>
+
+          {/* Right reference rail (5 columns): executable samples + installed target standards */}
+          <div className="space-y-5 lg:col-span-5">
+            {publicSamples && publicSamples.length > 0 && (
+              <Card>
+                <CardBody className="space-y-3.5">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Try an executable public sample
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      Run a bundled de-identified table through the real pipeline, or download the raw CSV.
+                    </p>
+                  </div>
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {publicSamples.map((sample) => (
+                      <div key={sample.id} className="space-y-2.5 py-3 first:pt-0 last:pb-0">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">{sample.name}</p>
+                            <p className="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                              {sample.description}
+                            </p>
+                          </div>
+                          <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            {sample.target_schema}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                            {sample.rows} rows · {sample.columns} cols · {sample.license}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <a
+                              href={sample.download_url}
+                              download={sample.filename}
+                              title={`Download ${sample.filename}`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              CSV
+                            </a>
+                            <Button
+                              size="sm"
+                              loading={runningSampleId === sample.id}
+                              disabled={runningSampleId !== null}
+                              onClick={() => handleRunSample(sample)}
+                              icon={runningSampleId === sample.id ? undefined : <Play className="h-3.5 w-3.5" />}
+                            >
+                              Run sample
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </CardBody>
+              </Card>
+            )}
+
+            {engineSchemas && engineSchemas.length > 0 && (
+              <Card>
+                <CardBody className="space-y-3">
+                  <div className="flex items-center gap-2">
+                    <Database className="h-4 w-4 text-slate-400" />
+                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Installed target schemas
+                    </h2>
+                  </div>
+                  <ul className="divide-y divide-slate-100 text-xs dark:divide-slate-800">
+                    {engineSchemas.map((schema, idx) => (
+                      <li key={schema.key} className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
+                        <div className="min-w-0">
+                          <span className="font-medium text-slate-800 dark:text-slate-200">{schema.label}</span>
+                          {idx === 0 && (
+                            <span className="ml-1.5 rounded bg-primary-50 px-1.5 py-0.5 text-[10px] font-semibold text-primary-700 dark:bg-primary-500/15 dark:text-primary-300">
+                              Default
+                            </span>
+                          )}
+                        </div>
+                        <span className="shrink-0 font-mono text-slate-500 dark:text-slate-400">
+                          {schema.fields} fields
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </CardBody>
+              </Card>
+            )}
+          </div>
+        </div>
       )}
 
       {previewOpen && preview && file &&
@@ -556,80 +646,6 @@ export default function UploadPage() {
           </div>,
           document.body,
         )}
-
-      {/* Pipeline explainer + data-handling & external-services disclosure */}
-      {!file && !followed && (
-        <>
-          <Card>
-            <CardBody>
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">How the pipeline works</h2>
-              <p className="mb-5 mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Powered by the MetaHarmonizer SchemaMapEngine — a 4-stage cascade.
-              </p>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {STAGES.map((s) => (
-                  <div key={s.stage} className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40">
-                    <span className={`chip ${s.tone}`}>{s.stage}</span>
-                    <p className="mt-2 text-sm font-semibold text-slate-900 dark:text-slate-100">{s.title}</p>
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{s.desc}</p>
-                  </div>
-                ))}
-              </div>
-            </CardBody>
-          </Card>
-
-          <Card>
-            <CardBody className="space-y-3">
-              <div className="flex items-start gap-2.5">
-                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary-600 dark:text-primary-400" />
-                <div className="space-y-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Data handling, external services &amp; documentation
-                  </h2>
-                  <p>
-                    <strong>De-identified metadata only:</strong> never upload protected health information (PHI) or directly identifiable patient records.
-                    Guest workspaces are isolated and automatically purged after{' '}
-                    <strong>{serverConfig?.anonymous_session_ttl_hours ?? 24} hours</strong>; incomplete account studies expire after{' '}
-                    <strong>{serverConfig?.retention_idle_study_days ?? 7} days</strong>.
-                  </p>
-                  <p>
-                    <strong>External services status:</strong>{' '}
-                    NCI EVS Stage-2 lookups:{' '}
-                    <span className="font-medium text-slate-800 dark:text-slate-100">
-                      {serverOfflineOnly ? 'Disabled (strict no-egress mode)' : 'Cached locally (toggle no-egress above to disable outbound lookups)'}
-                    </span>
-                    {' · '}
-                    Stage-4 LLM re-match:{' '}
-                    <span className="font-medium text-slate-800 dark:text-slate-100">
-                      {serverConfig?.llm_enabled ? 'Enabled on-demand only' : 'Disabled on this server'}
-                    </span>.
-                    Value-level ontology mapping runs offline against the local pre-indexed FAISS/SQLite knowledge base.
-                  </p>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1">
-                    <a
-                      href="https://github.com/sehyunohlab/MetaHarmonizerApp/blob/main/docs/curator-guide.md"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-medium text-primary-600 hover:underline dark:text-primary-400"
-                    >
-                      <BookOpen className="h-3.5 w-3.5" />
-                      Curator guide &amp; interpreting results
-                    </a>
-                    <a
-                      href={serverConfig?.license_url ?? 'https://github.com/sehyunohlab/MetaHarmonizerApp/blob/main/LICENSE'}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="font-medium text-primary-600 hover:underline dark:text-primary-400"
-                    >
-                      {serverConfig?.license ?? 'MIT'} License
-                    </a>
-                  </div>
-                </div>
-              </div>
-            </CardBody>
-          </Card>
-        </>
-      )}
     </div>
   );
 }

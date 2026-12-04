@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import LogoMark, { ScatterMark } from './LogoMark';
 import SquaresBackdrop from './SquaresBackdrop';
 import ThemeToggle from './ThemeToggle';
@@ -75,6 +76,21 @@ export default function AuthLayout({
           <div className="mt-7">{children}</div>
 
           {footer && <div className="mt-6 text-center text-sm text-slate-500">{footer}</div>}
+
+          <div className="mt-8 flex items-center justify-center gap-3 text-xs text-slate-400 dark:text-slate-500">
+            <Link to="/about" className="transition hover:text-slate-600 dark:hover:text-slate-300">
+              About &amp; Privacy
+            </Link>
+            <span aria-hidden>·</span>
+            <a
+              href="https://github.com/sehyunohlab/MetaHarmonizerApp/blob/main/LICENSE"
+              target="_blank"
+              rel="noreferrer"
+              className="transition hover:text-slate-600 dark:hover:text-slate-300"
+            >
+              MIT License
+            </a>
+          </div>
         </div>
       </div>
     </div>

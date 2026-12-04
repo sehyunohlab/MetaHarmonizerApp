@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import ConfidenceBadge from '../../components/ConfidenceBadge';
+import ProvenanceBadge from '../../components/ProvenanceBadge';
 import StageBadge from '../../components/StageBadge';
 import StatusBadge from '../../components/StatusBadge';
 import { TableFrame } from '../../components/ui/Table';
@@ -155,7 +156,10 @@ export function MappingTable({
                   <StageBadge stage={m.stage} />
                 </td>
                 <td className="px-3 py-2.5">
-                  <StatusBadge status={m.status} />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <StatusBadge status={m.status} />
+                    <ProvenanceBadge source={m.decision_source} status={m.status} />
+                  </div>
                 </td>
                 <td className="px-3 py-2.5">
                   <div className="flex items-center gap-1">
