@@ -160,10 +160,16 @@ def test_nci_offline_mode_serves_cache_without_egress_or_negative_poisoning(monk
     assert "brandnewuncacheddisease" not in client.term2code
 
 
-def test_patch_sentence_transformer_handles_upstream_cached_loader(monkeypatch):
-    """Upstream >= 4552be2f removed SentenceTransformer from schema_mapper.engine;
-    _patch_sentence_transformer must degrade to a clean no-op."""
-    from metaharmonizer.models.schema_mapper import engine as sm_engine
+def test_warm_model_uses_upstream_cached_loader(monkeypatch):
+    """warm_model must delegate directly to upstream's shared cached loader."""
+    from metaharmonizer.models.schema_mapper.config import FIELD_MODEL
+    from metaharmonizer.utils import model_loader
 
-    monkeypatch.delattr(sm_engine, "SentenceTransformer", raising=False)
-    _perf._patch_sentence_transformer()  # must not raise AttributeError
+    loaded: list[str] = []
+    monkeypatch.setattr(
+        model_loader,
+        "load_sentence_transformer_cached",
+        lambda name: loaded.append(name),
+    )
+    _perf.warm_model()
+    assert loaded == [FIELD_MODEL]

@@ -11,7 +11,7 @@ import { resendVerification } from '../api/auth';
 import { safeInternalPath } from '../lib/navigation';
 
 export default function LoginPage() {
-  const { login, startGuestPreview } = useAuth();
+  const { login, startGuestSession } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const from = safeInternalPath((location.state as { from?: string } | null)?.from);
@@ -29,7 +29,7 @@ export default function LoginPage() {
     setError(null);
     setStartingGuest(true);
     try {
-      await startGuestPreview();
+      await startGuestSession();
       toast.success('Guest workspace ready — run a sample or upload a de-identified file.');
       navigate('/upload', { replace: true });
     } catch (err) {

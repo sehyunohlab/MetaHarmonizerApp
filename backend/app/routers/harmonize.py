@@ -395,6 +395,7 @@ async def list_public_samples() -> list[dict]:
             rows, cols = int(len(df)), int(len(df.columns))
             col_names = [str(c) for c in df.columns]
         except Exception:  # noqa: BLE001
+            logger.warning("Failed to inspect bundled sample %s", path, exc_info=True)
             rows, cols, col_names = 0, 0, []
         out.append(
             {

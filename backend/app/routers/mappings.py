@@ -14,7 +14,6 @@ from app.db.session import get_db
 from app.repositories import audit as audit_repo
 from app.repositories import learned_decisions as ld_repo
 from app.repositories import mappings as mappings_repo
-from app.repositories import schema_versions as schema_versions_repo
 from app.repositories import studies as studies_repo
 from app.routers.deps import (
     actor_label as _actor_label,
@@ -29,17 +28,11 @@ from app.schemas.mappings import (
     MappingOut,
 )
 from app.services import active_learning
+from app.services.learned_apply import resolve_study_target_schema
 from app.services.llm_rematch import LLMMatchUnavailable, llm_suggestions
 from app.services.ontology_rerun import rerun_column_ontology
 
 router = APIRouter(prefix="/api/v1/mappings", tags=["mappings"])
-
-
-async def _study_target_schema(db: AsyncSession, study: dict | None) -> str:
-    if not study or not study.get("schema_version_id"):
-        return ""
-    ver = await schema_versions_repo.get_by_id(db, study["schema_version_id"])
-    return ld_repo.normalize_target_schema(ver.target_schema if ver else "")
 
 
 async def _sync_mapping_ontology(
@@ -121,7 +114,7 @@ async def accept_mapping(
     # else the suggestion. Anonymous sessions do not persist learned KB rules.
     field = mapping.get("curator_field") or mapping.get("matched_field")
     if remember and mapping.get("raw_column") and not getattr(user, "is_anonymous", False):
-        ts = await _study_target_schema(db, study)
+        ts = await resolve_study_target_schema(db, study)
         await ld_repo.record_personal(
             db,
             owner_id=user.id,
@@ -177,7 +170,7 @@ async def reject_mapping(
         curator=_actor_label(user),
     )
     if remember and mapping.get("raw_column") and not getattr(user, "is_anonymous", False):
-        ts = await _study_target_schema(db, study)
+        ts = await resolve_study_target_schema(db, study)
         await ld_repo.record_personal(
             db,
             owner_id=user.id,
@@ -238,7 +231,7 @@ async def edit_mapping(
         curator=_actor_label(user),
     )
     if remember and mapping.get("raw_column") and not getattr(user, "is_anonymous", False):
-        ts = await _study_target_schema(db, study)
+        ts = await resolve_study_target_schema(db, study)
         await ld_repo.record_personal(
             db,
             owner_id=user.id,
@@ -306,7 +299,7 @@ async def batch_update_mappings(
     if body.remember and not getattr(user, "is_anonymous", False):
         ts_by_study: dict[str, str] = {}
         for sid, st in checked.items():
-            ts_by_study[sid] = await _study_target_schema(db, st)
+            ts_by_study[sid] = await resolve_study_target_schema(db, st)
         for mapping in mappings:
             target = (
                 mapping.get("curator_field") or mapping.get("matched_field")
@@ -388,16 +381,12 @@ async def llm_rematch(
         raise HTTPException(status_code=404, detail="Study CSV not found")
 
     # Suggest fields of the schema the study was mapped against.
-    version = (
-        await schema_versions_repo.get_by_id(db, study["schema_version_id"])
-        if study.get("schema_version_id")
-        else None
-    )
+    target_schema = await resolve_study_target_schema(db, study) or None
     try:
         suggestions = llm_suggestions(
             study["file_path"],
             mapping["raw_column"],
-            target_schema=version.target_schema if version else None,
+            target_schema=target_schema,
         )
     except LLMMatchUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc

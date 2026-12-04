@@ -34,23 +34,26 @@ _ENGINE_REF_PATH = _BACKEND_DIR / "vendor" / "ENGINE_REF"
 
 def custom_alias_fingerprint() -> str:
     """Short SHA-256 fingerprint of admin custom aliases, or ``'none'``."""
-    if not _ADMIN_ALIAS.exists():
+    if not _ADMIN_ALIAS.is_file():
         return "none"
     try:
         return hashlib.sha256(_ADMIN_ALIAS.read_bytes()).hexdigest()[:12]
-    except OSError:
+    except OSError as exc:
+        logger.warning("Failed to hash admin alias file %s: %s", _ADMIN_ALIAS, exc)
         return "none"
 
 
 def engine_ref_fingerprint() -> str:
     """Short commit SHA from ``backend/vendor/ENGINE_REF``, or ``'local'``."""
+    if not _ENGINE_REF_PATH.is_file():
+        return "local"
     try:
         for line in _ENGINE_REF_PATH.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if line and not line.startswith("#"):
                 return line[:12]
-    except OSError:
-        pass
+    except OSError as exc:
+        logger.warning("Failed to read engine ref file %s: %s", _ENGINE_REF_PATH, exc)
     return "local"
 
 

@@ -1228,10 +1228,7 @@ async def _resolve_ontology_version(
     snap_id = study.get("ontology_snapshot_id")
     if not snap_id or db is None:
         return ""
-    try:
-        snap = await ontology_snapshots_repo.get_by_id(db, int(snap_id))
-    except Exception:  # noqa: BLE001 — unit tests may pass db=None/mock
-        return str(snap_id)
+    snap = await ontology_snapshots_repo.get_by_id(db, int(snap_id))
     if snap is None:
         return str(snap_id)
     if snap.source and snap.source not in snap.label:
@@ -1249,10 +1246,7 @@ async def _resolve_schema_pin(
             schema_catalog.default_schema_key(),
             "" if version_id is None else str(version_id),
         )
-    try:
-        ver = await schema_versions_repo.get_by_id(db, int(version_id))
-    except Exception:  # noqa: BLE001
-        return schema_catalog.default_schema_key(), str(version_id)
+    ver = await schema_versions_repo.get_by_id(db, int(version_id))
     if ver is None:
         return schema_catalog.default_schema_key(), str(version_id)
     return ver.target_schema, f"{ver.target_schema}:{ver.label}"

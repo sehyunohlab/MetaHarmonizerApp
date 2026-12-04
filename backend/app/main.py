@@ -165,6 +165,7 @@ async def health():
 async def config():
     """Public feature flags and data-handling metadata the SPA reads."""
     return {
+        "auth_mode": settings.auth_mode,
         "llm_enabled": settings.llm_enabled,
         "nci_offline_only": settings.nci_offline_only,
         "anonymous_access_enabled": settings.anonymous_access_enabled,

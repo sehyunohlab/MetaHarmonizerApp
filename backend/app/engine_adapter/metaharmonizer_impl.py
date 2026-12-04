@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import logging
 import math
 import os
 import re
@@ -20,6 +21,7 @@ import pandas as pd
 
 from .types import EngineHealth
 
+logger = logging.getLogger(__name__)
 _MISSING_CELLS = {"", "na", "nan", "none", "null"}
 
 
@@ -120,8 +122,14 @@ class MetaHarmonizerAdapter:
             if needs_build:
                 self._build_merged_alias(admin, merged, base_alias_path=base_alias_path)
             return str(merged)
-        except Exception:  # noqa: BLE001 — never break harmonize over aliases
-            return str(admin)  # fall back to admin-only
+        except Exception as exc:  # noqa: BLE001 — fall back to admin-only aliases
+            logger.warning(
+                "Failed to build merged alias dictionary %s; falling back to %s: %s",
+                merged,
+                admin,
+                exc,
+            )
+            return str(admin)
 
     def _build_merged_alias(
         self, admin_path: Path, merged_path: Path, *, base_alias_path: str | None = None
@@ -141,8 +149,12 @@ class MetaHarmonizerAdapter:
                 preset_path = preset.get("alias_dict_path") if preset else None
                 if preset_path and Path(preset_path).exists():
                     frames.append(pd.read_csv(preset_path))
-            except Exception:  # noqa: BLE001 — preset unavailable → admin-only merge
-                pass
+            except Exception as exc:  # noqa: BLE001 — preset unavailable → admin-only merge
+                logger.warning(
+                    "Preset alias dictionary unavailable for schema '%s': %s",
+                    self._schema,
+                    exc,
+                )
 
         admin_df = pd.read_csv(admin_path)  # columns: source, field_name
         if "is_numeric_field" not in admin_df.columns:
@@ -186,24 +198,14 @@ class MetaHarmonizerAdapter:
         if not src.is_file():
             return None, None
 
-        try:
-            resolved_src = src.resolve()
-        except OSError:
-            resolved_src = src
+        resolved_src = src.resolve()
 
         if registry_entry:
-            try:
-                if resolved_src == self._default_curated_meta_path().resolve():
-                    return None, None
-            except OSError:
-                pass
+            if resolved_src == self._default_curated_meta_path().resolve():
+                return None, None
             reg_path = registry_entry.get("target_schema_path")
-            if reg_path:
-                try:
-                    if resolved_src == Path(reg_path).resolve():
-                        return None, None
-                except OSError:
-                    pass
+            if reg_path and resolved_src == Path(reg_path).resolve():
+                return None, None
 
         df = pd.read_csv(resolved_src, dtype=str, keep_default_na=False)
         if "field_name" in df.columns:

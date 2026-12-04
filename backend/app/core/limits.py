@@ -67,7 +67,7 @@ RATE_LIMIT_EXEMPT_PREFIXES = (
 )
 
 
-def _client_ip(request: Request) -> str:
+def client_ip(request: Request) -> str:
     """Resolve the caller IP behind Caddy's reverse proxy.
 
     Caddy appends the TCP peer address to ``X-Forwarded-For``; taking the
@@ -123,7 +123,7 @@ async def _client_id(
             except (jwt.PyJWTError, TypeError, ValueError):
                 pass
 
-    ip = _client_ip(request)
+    ip = client_ip(request)
     if settings.auth_mode == "none":
         return f"dev:{ip}", "auth"
     return f"ip:{ip}", "anon"

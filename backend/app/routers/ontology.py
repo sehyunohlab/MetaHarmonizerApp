@@ -15,7 +15,6 @@ from app.repositories import audit as audit_repo
 from app.repositories import learned_decisions as ld_repo
 from app.repositories import ontology as ontology_repo
 from app.repositories import ontology_snapshots as onto_snap_repo
-from app.repositories import schema_versions as schema_versions_repo
 from app.repositories import studies as studies_repo
 from app.routers.deps import (
     actor_label as _actor_label,
@@ -25,15 +24,9 @@ from app.routers.deps import (
 )
 from app.schemas.ontology import OntologyEditRequest, OntologyMappingOut, OntologySearchResult
 from app.services.harmonizer import ONTOLOGY_MAP, _STATIC_NCIT, _load_field_value_dict
+from app.services.learned_apply import resolve_study_target_schema
 
 router = APIRouter(prefix="/api/v1/ontology", tags=["ontology"])
-
-
-async def _study_target_schema(db: AsyncSession, study: dict | None) -> str:
-    if not study or not study.get("schema_version_id"):
-        return ""
-    ver = await schema_versions_repo.get_by_id(db, study["schema_version_id"])
-    return ld_repo.normalize_target_schema(ver.target_schema if ver else "")
 
 
 # ---------------------------------------------------------------------------
@@ -265,7 +258,7 @@ async def accept_ontology_mapping(
         and result.get("raw_value")
         and not getattr(user, "is_anonymous", False)
     ):
-        ts = await _study_target_schema(db, study)
+        ts = await resolve_study_target_schema(db, study)
         await ld_repo.record_personal(
             db,
             owner_id=user.id,
@@ -317,7 +310,7 @@ async def reject_ontology_mapping(
         and result.get("raw_value")
         and not getattr(user, "is_anonymous", False)
     ):
-        ts = await _study_target_schema(db, study)
+        ts = await resolve_study_target_schema(db, study)
         await ld_repo.record_personal(
             db,
             owner_id=user.id,
@@ -387,7 +380,7 @@ async def edit_ontology_mapping(
         and result.get("raw_value")
         and not getattr(user, "is_anonymous", False)
     ):
-        ts = await _study_target_schema(db, study)
+        ts = await resolve_study_target_schema(db, study)
         await ld_repo.record_personal(
             db,
             owner_id=user.id,

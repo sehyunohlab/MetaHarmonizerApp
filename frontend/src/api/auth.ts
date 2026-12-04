@@ -118,14 +118,20 @@ export async function bootstrapSession(): Promise<User | null> {
             return res.user;
         } catch {
             setAccessToken(null);
-            // No session. If the API runs with auth disabled (AUTH_MODE=none — for
-            // local/dev use), /auth/me returns a synthetic admin, so the app can run
-            // without a login. In normal (jwt) mode this 401s and we fall to login.
+            // No session cookie. Only probe /auth/me when the server explicitly
+            // advertises AUTH_MODE=none (local dev); in JWT mode /config is
+            // rate-limit exempt and avoids a spurious 401 on every /login load.
             try {
-                return await apiFetch<User>('/auth/me', { skipAuthRetry: true });
+                const cfg = await apiFetch<{ auth_mode?: string }>('/config', {
+                    skipAuthRetry: true,
+                });
+                if (cfg.auth_mode === 'none') {
+                    return await apiFetch<User>('/auth/me', { skipAuthRetry: true });
+                }
             } catch {
-                return null;
+                // Server unreachable or auth-required; fall through to login screen.
             }
+            return null;
         } finally {
             // Allow a later, deliberate re-bootstrap (e.g. after logout) to run.
             bootstrapInFlight = null;

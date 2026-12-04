@@ -27,6 +27,8 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 /* ---------- Server config (public feature flags) ---------- */
 
 export interface ServerConfig {
+    /** Authentication mode configured on the server ('jwt' in production, 'none' in local dev). */
+    auth_mode?: 'jwt' | 'none';
     /** True only when the server has an LLM (Gemini) API key configured. */
     llm_enabled: boolean;
     /** True when outbound NCI EVS REST lookups are disabled server-wide. */

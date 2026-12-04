@@ -14,7 +14,6 @@ import {
     requestAdminAccess as apiRequestAdmin,
     startAnonymousSession,
 } from '../api/auth';
-import { setGuestMode } from '../api/http';
 import type { Role, User } from '../api/types';
 
 interface AuthContextValue {
@@ -38,7 +37,7 @@ interface AuthContextValue {
     logout: () => Promise<void>;
     setUser: (u: User | null) => void;
     /** Start a real, isolated ephemeral no-account guest session (24h TTL). */
-    startGuestPreview: () => Promise<User>;
+    startGuestSession: () => Promise<User>;
     /** Leave guest mode (clears the guest session cookie before login/register). */
     exitGuest: () => Promise<void>;
     /** Ask to be promoted from curator to admin (an admin approves). */
@@ -79,19 +78,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             isAuthenticated: !!user,
             isGuest,
             setUser,
-            startGuestPreview: async () => {
-                setGuestMode(false);
+            startGuestSession: async () => {
                 const res = await startAnonymousSession();
                 setUser(res.user);
                 return res.user;
             },
             exitGuest: async () => {
-                setGuestMode(false);
                 if (user?.is_anonymous) {
                     try {
                         await apiLogout();
-                    } catch {
-                        /* ignore logout failure when exiting guest */
+                    } catch (err) {
+                        console.warn('Guest logout request failed while switching accounts:', err);
                     }
                 }
                 setUser(null);
@@ -102,7 +99,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 return ROLE_RANK[user.role] >= ROLE_RANK[minimum];
             },
             login: async (email, password, remember) => {
-                setGuestMode(false);
                 const res = await apiLogin({ email, password, remember });
                 setUser(res.user);
                 return res.user;
@@ -121,7 +117,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 setUser(updated);
             },
             logout: async () => {
-                setGuestMode(false);
                 await apiLogout();
                 setUser(null);
             },

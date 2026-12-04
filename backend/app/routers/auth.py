@@ -32,6 +32,7 @@ from app.core.email import (
 )
 from app.core.errors import AppError, AuthError, ForbiddenError
 from app.core.hibp import password_breach_count
+from app.core.limits import client_ip
 from app.core.metrics import AUTH_FAILURES
 from app.core.redis import get_redis
 from app.core.security import (
@@ -110,13 +111,6 @@ def _domain_allowed(email: str) -> bool:
     return email.split("@")[-1].lower() in domains
 
 
-def _client_ip(request: Request) -> str | None:
-    fwd = request.headers.get("X-Forwarded-For")
-    if fwd:
-        return fwd.split(",")[0].strip()
-    return request.client.host if request.client else None
-
-
 def _set_refresh_cookie(
     response: Response,
     token: str,
@@ -154,7 +148,7 @@ async def _issue_tokens(
         db,
         user_id=user.id,
         refresh_jti=jti,
-        ip=_client_ip(request),
+        ip=client_ip(request),
         user_agent=request.headers.get("User-Agent"),
     )
     max_age_sec = (
