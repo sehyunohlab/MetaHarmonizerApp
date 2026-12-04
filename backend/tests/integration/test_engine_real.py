@@ -116,5 +116,7 @@ def test_real_ontology_mapping_uses_prebuilt_bundle(real_engine, monkeypatch):
     by_val = {r["raw_value"]: r for r in adapter_rows}
     assert set(by_val) == {"glioblastma", "splen", "pembrolizumabb"}
     assert str(by_val["glioblastma"]["ontology_id"]).startswith("NCIT:")
-    assert str(by_val["splen"]["ontology_id"]).startswith("UBERON:")
+    # omicsmlrepo_cbio v0.5.0 maps body_site via NCIT:C12219 (excluding non-anatomy);
+    # older KB bundles without that unit fall back to FIELD_ONTOLOGY UBERON.
+    assert str(by_val["splen"]["ontology_id"]).startswith(("NCIT:", "UBERON:"))
     assert str(by_val["pembrolizumabb"]["ontology_id"]).startswith("NCIT:")

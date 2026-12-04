@@ -68,7 +68,34 @@ def test_cache_scopes_are_version_isolated():
     assert a != c
     assert a[0] != diff_ref[0] and a[1] != diff_ref[1]
     assert a[0] != diff_alias[0]
-    assert a[0] != diff_offline[0] and a[1] != diff_offline[1]
+    # Stage-2 NCI EVS offline flag affects schema mapping, not offline OntoMapEngine.
+    assert a[0] != diff_offline[0] and a[1] == diff_offline[1]
+
+
+def test_ontology_cache_preserves_case_variant_raw_values_and_skips_rejected():
+    df = pd.DataFrame({"gender": ["Male", "MALE", "Female"], "bad": ["x", "y", "z"]})
+    schema_rows = [
+        {"raw_column": "gender", "matched_field": "sex", "status": "accepted"},
+        {"raw_column": "bad", "matched_field": "body_site", "status": "rejected"},
+    ]
+    inputs = cache.ontology_inputs_from_df(df, schema_rows, None)
+    # Rejected column is never included in ontology inputs.
+    assert all(
+        field == "sex" for pairs in inputs.values() for field, _raw in pairs
+    )
+    # Both "Male" and "MALE" share one normalized key and both hydrate back!
+    cached = {
+        key: {
+            "ontology_term": "Male" if "male" in key and "female" not in key else "Female",
+            "ontology_id": "NCIT:C20197" if "male" in key and "female" not in key else "NCIT:C16576",
+            "confidence_score": 1.0,
+            "status": "accepted",
+        }
+        for key in inputs
+    }
+    hydrated = cache.hydrate_ontology(inputs, cached)
+    assert hydrated is not None
+    assert {r["raw_value"] for r in hydrated} == {"Male", "MALE", "Female"}
 
 
 def test_schema_cache_keys_distinguish_different_column_values(monkeypatch, tmp_path):

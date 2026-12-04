@@ -55,6 +55,46 @@ async def test_ontology_search_filter_by_prefix() -> None:
     assert all(r.ontology == prefix for r in results)
 
 
+def test_search_index_has_no_placeholder_unknown_ids() -> None:
+    assert len(_SEARCH_INDEX) > 50
+    for entry in _SEARCH_INDEX:
+        assert entry["term"]
+        assert entry["ontology"]
+        assert entry["ontology_id"]
+        assert entry["ontology_id"].lower() != "ncit:unknown"
+        assert not entry["ontology_id"].lower().endswith(":unknown")
+        assert ":" in entry["ontology_id"]
+
+
+@pytest.mark.asyncio
+async def test_ontology_search_indexes_real_on_disk_corpora(tmp_path, monkeypatch) -> None:
+    from app.routers import ontology as onto_router
+    from app.services import harmonizer
+
+    corpus_dir = tmp_path / "corpus" / "retrieved_ontologies"
+    corpus_dir.mkdir(parents=True)
+    (corpus_dir / "ncit_disease_corpus.csv").write_text(
+        "label,obo_id\nPancreatic Ductal Adenocarcinoma,NCIT:C9120\nObsolete Fake Term,NCIT:C999999\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("METAHARMONIZER_DATA_DIR", str(tmp_path))
+    harmonizer._load_corpus_terms_cached.cache_clear()
+    onto_router._cached_search_index.cache_clear()
+    try:
+        results = await search_ontology(query="Pancreatic Ductal Adenocarcinoma", ontology="NCIT", limit=10)
+        assert any(
+            r.term == "Pancreatic Ductal Adenocarcinoma" and r.ontology_id == "NCIT:C9120"
+            for r in results
+        )
+        # Obsolete labels must be filtered out; CURIE auto-resolution works too.
+        assert harmonizer.resolve_term_curie("Pancreatic Ductal Adenocarcinoma") == "NCIT:C9120"
+        assert harmonizer.resolve_term_curie("Obsolete Fake Term") is None
+        assert not harmonizer.is_valid_ontology_curie("NCIT:unknown")
+    finally:
+        harmonizer._load_corpus_terms_cached.cache_clear()
+        onto_router._cached_search_index.cache_clear()
+
+
 def test_corpus_label_to_id_recovers_codes(tmp_path, monkeypatch) -> None:
     from app.engine_adapter import _ontology
 

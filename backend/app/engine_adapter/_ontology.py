@@ -258,9 +258,11 @@ def map_values_via_engine(
         logger.warning("could not read the field corpora of %s", target_schema, exc_info=True)
         corpora = {}
 
-    # Collect unique values per supported field.
+    # Collect unique values per supported field, skipping explicitly rejected columns.
     per_field: dict[str, list[str]] = {}
     for m in schema_mappings:
+        if (m.get("status") or "").strip().lower() == "rejected":
+            continue
         target = (m.get("curator_field") or m.get("matched_field") or "").strip().lower()
         if target not in corpora and target not in FIELD_ONTOLOGY:
             continue

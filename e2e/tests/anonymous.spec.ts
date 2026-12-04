@@ -25,10 +25,15 @@ test.describe('anonymous no-login workflow', () => {
     await expect(page.getByText(/Guest workspace/i)).toBeVisible();
     await expect(page.getByText(/Try an executable public sample/i)).toBeVisible();
 
-    // Verify dedicated About & Privacy page is linked from the footer.
-    await page.getByRole('link', { name: /About & Privacy/i }).click();
+    // Verify dedicated About & Privacy page and visual How-to-use Guide page
+    // are reachable directly from the top navigation without scrolling.
+    await page.getByRole('link', { name: /Guide/i }).first().click();
+    await expect(page).toHaveURL(/\/guide$/);
+    await expect(page.getByRole('heading', { name: /How to use MetaHarmonizer/i })).toBeVisible();
+
+    await page.getByRole('link', { name: /About & Privacy/i }).first().click();
     await expect(page).toHaveURL(/\/about$/);
-    await expect(page.getByText(/Data handling & retention/i)).toBeVisible();
+    await expect(page.getByText(/Privacy & data handling/i)).toBeVisible();
     await page.goto('/upload');
 
     // Execute the first bundled public sample via the real backend pipeline.
@@ -52,11 +57,16 @@ test.describe('anonymous no-login workflow', () => {
     await expect(page).toHaveURL(new RegExp(`/review/${studyId}$`));
     await expect(page.locator('#root')).toContainText(/CASE_ID|SAMPLE_ID|gender|sample_id/i);
 
-    // Open Export Preview and verify harmonized table renders.
+    // Open Export Preview, verify harmonized table renders, and verify the
+    // portaled Columns selector opens cleanly inside the viewport.
     await page.goto(`/export/${studyId}?view=preview`);
     await expect(page.getByRole('heading', { name: 'Harmonized metadata', exact: true })).toBeVisible({
       timeout: 15_000,
     });
+    const colsBtn = page.getByRole('button', { name: /Columns/i }).first();
+    await colsBtn.click();
+    await expect(page.getByPlaceholder('Search columns…')).toBeVisible();
+    await page.keyboard.press('Escape');
 
     // Switch to Downloads and download SSSOM TSV.
     await page.getByRole('tab', { name: /Downloads/ }).click();

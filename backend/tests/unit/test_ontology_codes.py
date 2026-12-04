@@ -90,3 +90,16 @@ def test_values_map_to_the_right_concepts():
         ("UC", "Ulcerative Colitis", "NCIT:C2952"),
         ("adenoma", "Adenoma", "NCIT:C2855"),
     }
+
+
+def test_run_ontology_mapping_honors_curator_field_and_skips_rejected():
+    raw = pd.DataFrame({"g": ["female"], "bad": ["lung"]})
+    mappings = [
+        {"raw_column": "g", "matched_field": "unknown", "curator_field": "Sex", "status": "accepted"},
+        {"raw_column": "bad", "matched_field": "body_site", "status": "rejected"},
+    ]
+    rows = run_ontology_mapping(raw, mappings)
+    assert len(rows) == 1
+    assert rows[0]["field_name"] == "Sex"
+    assert rows[0]["ontology_term"] == "Female"
+    assert rows[0]["ontology_id"] == "NCIT:C16576"

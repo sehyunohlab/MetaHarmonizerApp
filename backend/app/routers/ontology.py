@@ -3,6 +3,7 @@ study's ontology mappings, and apply curator overrides."""
 
 from __future__ import annotations
 
+from functools import lru_cache
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -23,58 +24,176 @@ from app.routers.deps import (
     require_role,
 )
 from app.schemas.ontology import OntologyEditRequest, OntologyMappingOut, OntologySearchResult
-from app.services.harmonizer import ONTOLOGY_MAP, _STATIC_NCIT, _load_field_value_dict
+from app.services.harmonizer import (
+    ONTOLOGY_MAP,
+    _STATIC_NCIT,
+    _load_field_value_dict,
+    corpus_files_stamp,
+    is_valid_ontology_curie,
+    load_corpus_terms,
+    resolve_term_curie,
+)
 from app.services.learned_apply import resolve_study_target_schema
 
 router = APIRouter(prefix="/api/v1/ontology", tags=["ontology"])
 
 
 # ---------------------------------------------------------------------------
-# Build a rich flat search index combining:
-#   1. All entries from ONTOLOGY_MAP (curated, with known NCIT IDs)
-#   2. All canonical terms in field_value_dict.json (resolved via _STATIC_NCIT)
+# Real ontology search index combining:
+#   1. Verified entries from ONTOLOGY_MAP and _STATIC_NCIT (with real CURIEs)
+#   2. Real on-disk ontology corpora (NCIt, UBERON, MONDO, EFO, per-field units)
+# Entries lacking a valid CURIE are never fabricated with "NCIT:unknown".
 # ---------------------------------------------------------------------------
 
-def _build_search_index() -> list[dict]:
+def _build_search_index(include_corpora: bool = True) -> list[dict]:
     seen_terms: set[str] = set()
     index: list[dict] = []
 
-    def _add(term: str, raw: str, ont_id: str | None) -> None:
-        key = term.lower()
+    def _add(term: str, extra: str, ont_id: str | None) -> None:
+        clean_term = (term or "").strip()
+        if not clean_term:
+            return
+        key = clean_term.lower()
         if key in seen_terms:
             return
-        seen_terms.add(key)
-        if not ont_id:
-            # Try _STATIC_NCIT
+        resolved = ont_id.strip() if ont_id else None
+        if not resolved:
             code = _STATIC_NCIT.get(key)
             if code:
-                ont_id = code if ":" in code else f"NCIT:{code}"
-        if ont_id:
-            prefix = ont_id.split(":")[0] if ":" in ont_id else "NCIT"
-        else:
-            prefix = "NCIT"
+                prefix = "UBERON" if code.startswith("UBERON") else "NCIT"
+                resolved = code if ":" in code else f"{prefix}:{code}"
+        if not is_valid_ontology_curie(resolved):
+            return
+        seen_terms.add(key)
+        assert resolved is not None
+        prefix = resolved.split(":", 1)[0].upper()
+        search_key = f"{clean_term} {extra} {resolved}".lower().strip() if extra else f"{clean_term} {resolved}".lower()
         index.append({
-            "term": term,
-            "ontology_id": ont_id or "NCIT:unknown",
+            "term": clean_term,
+            "ontology_id": resolved,
             "ontology": prefix,
-            "search_key": f"{term} {raw}".lower(),
+            "search_key": search_key,
+            "term_lower": key,
+            "id_lower": resolved.lower(),
         })
 
-    # 1. ONTOLOGY_MAP (has curated IDs)
+    # 1. Verified ONTOLOGY_MAP (has curated real CURIEs + raw synonyms)
     for _field, _vmap in ONTOLOGY_MAP.items():
         for _raw, (_term, _oid) in _vmap.items():
             _add(_term, _raw, _oid)
 
-    # 2. field_value_dict (broader vocabulary, up to 14 fields × many values)
+    # 2. Verified field_value_dict entries that resolve to a real CURIE
     fvd = _load_field_value_dict()
     for _field, _values in fvd.items():
         for v in _values:
             _add(v, _field, None)
 
+    # 3. Remaining verified _STATIC_NCIT entries
+    for term_lower, code in _STATIC_NCIT.items():
+        prefix = "UBERON" if code.startswith("UBERON") else "NCIT"
+        resolved = code if ":" in code else f"{prefix}:{code}"
+        _add(term_lower.title(), "", resolved)
+
+    # 4. Real on-disk ontology corpora (NCIt, UBERON, MONDO, EFO, per-field units)
+    if include_corpora:
+        for label, obo_id in load_corpus_terms():
+            _add(label, "", obo_id)
+
     return index
 
 
-_SEARCH_INDEX: list[dict] = _build_search_index()
+@lru_cache(maxsize=2)
+def _cached_search_index(
+    stamp: tuple[tuple[str, int, int], ...],
+) -> tuple[list[dict], dict[str, dict], dict[str, dict]]:
+    del stamp  # cache key only; _build_search_index reads the current on-disk stamp
+    entries = _build_search_index(include_corpora=True)
+    by_term: dict[str, dict] = {}
+    by_id: dict[str, dict] = {}
+    for e in entries:
+        by_term.setdefault(e["term_lower"], e)
+        by_id.setdefault(e["id_lower"], e)
+    return entries, by_term, by_id
+
+
+def _get_search_index() -> tuple[list[dict], dict[str, dict], dict[str, dict]]:
+    return _cached_search_index(corpus_files_stamp())
+
+
+# Eager baseline view (used by unit tests and fast cold reads; always real CURIEs).
+_SEARCH_INDEX: list[dict] = _get_search_index()[0]
+
+
+def _rank_search_candidates(
+    q: str,
+    entries: list[dict],
+    by_term: dict[str, dict],
+    by_id: dict[str, dict],
+    *,
+    ontology: str = "",
+    limit: int = 20,
+) -> list[tuple[dict, float]]:
+    """Fast tiered search over up to 100k+ real corpus terms."""
+    prefix = ontology.strip().upper()
+    matches: list[tuple[dict, float]] = []
+    seen_ids: set[str] = set()
+
+    def _allowed(entry: dict) -> bool:
+        return not prefix or entry["ontology"] == prefix
+
+    # Tier 1: O(1) exact label or exact CURIE match
+    for exact in (by_term.get(q), by_id.get(q)):
+        if exact and _allowed(exact) and exact["term_lower"] not in seen_ids:
+            seen_ids.add(exact["term_lower"])
+            matches.append((exact, 1.0))
+
+    if len(matches) >= limit:
+        return matches[:limit]
+
+    # Tier 2: Fast substring pre-filter (word-boundary & prefix hits ranked first)
+    pool = [e for e in entries if _allowed(e)] if prefix else entries
+    substr_hits: list[tuple[dict, float]] = []
+    word_re = re.compile(rf"\b{re.escape(q)}\b")
+    for e in pool:
+        if e["term_lower"] in seen_ids:
+            continue
+        sk = e["search_key"]
+        if q in sk:
+            if e["term_lower"].startswith(q):
+                score = 0.96
+            elif word_re.search(sk):
+                score = 0.92
+            else:
+                score = max(0.75, round(len(q) / max(len(e["term_lower"]), len(q)), 3))
+            substr_hits.append((e, score))
+            if len(substr_hits) >= 400:
+                break
+
+    if substr_hits:
+        substr_hits.sort(key=lambda item: (-item[1], len(item[0]["term"])))
+        for e, score in substr_hits:
+            if e["term_lower"] not in seen_ids:
+                seen_ids.add(e["term_lower"])
+                matches.append((e, score))
+                if len(matches) >= limit:
+                    return matches[:limit]
+
+    # Tier 3: RapidFuzz fallback over curated + bounded pool when substring hits < limit
+    fuzzy_pool = pool[:4000]
+    keys = [e["search_key"] for e in fuzzy_pool]
+    if keys:
+        results = process.extract(q, keys, scorer=fuzz.partial_ratio, limit=limit * 2)
+        for _match_key, raw_score, idx in results:
+            entry = fuzzy_pool[idx]
+            if entry["term_lower"] in seen_ids:
+                continue
+            seen_ids.add(entry["term_lower"])
+            matches.append((entry, round(raw_score / 100.0, 3)))
+            if len(matches) >= limit:
+                break
+
+    matches.sort(key=lambda item: (-item[1], len(item[0]["term"])))
+    return matches[:limit]
 
 
 # ---------------------------------------------------------------------------
@@ -84,30 +203,26 @@ _SEARCH_INDEX: list[dict] = _build_search_index()
 @router.get("/search", response_model=list[OntologySearchResult])
 async def search_ontology(
     query: str = Query(..., min_length=1),
-    ontology: str = Query(default="", description="Filter by ontology prefix: NCIT, UBERON"),
+    ontology: str = Query(default="", description="Filter by ontology prefix: NCIT, UBERON, MONDO, EFO"),
     limit: int = Query(default=20, ge=1, le=100),
 ):
-    """Fuzzy-search ontology terms by name, synonym, or ID."""
-    q = query.lower()
-    candidates = _SEARCH_INDEX
-    if ontology:
-        candidates = [c for c in candidates if c["ontology"] == ontology.upper()]
-
-    keys = [c["search_key"] for c in candidates]
-    if not keys:
+    """Search real ontology terms by name, synonym, or CURIE."""
+    q = query.strip().lower()
+    if not q:
         return []
-
-    results = process.extract(q, keys, scorer=fuzz.partial_ratio, limit=limit)
-    output = []
-    for _match_key, score, idx in results:
-        entry = candidates[idx]
-        output.append(OntologySearchResult(
+    entries, by_term, by_id = _get_search_index()
+    ranked = _rank_search_candidates(
+        q, entries, by_term, by_id, ontology=ontology, limit=limit
+    )
+    return [
+        OntologySearchResult(
             term=entry["term"],
             ontology_id=entry["ontology_id"],
             ontology=entry["ontology"],
-            score=round(score / 100, 3),
-        ))
-    return output
+            score=round(score, 3),
+        )
+        for entry, score in ranked
+    ]
 
 
 @router.get("/snapshots")
@@ -131,30 +246,25 @@ async def get_ontology_mappings(
 
 
 def _best_index_match(value: str) -> tuple[dict, float] | None:
-    """Return (index_entry, score 0..1) for the best ontology match of ``value``,
-    or None.
+    """Return (index_entry, score 0..1) for the best verified ontology match of
+    ``value``, or None.
 
-    Uses the same in-memory index as /search but guards against a common
-    false positive: ``partial_ratio`` treats a short value as a perfect match
-    when it's merely a *substring of a longer word* (e.g. "no" inside
-    "ade**no**ma"). We therefore only accept a hit when the normalized value
-    appears as a whole token (word boundary) in the matched entry — which keeps
-    legitimate abbreviations that are real tokens (e.g. "crc" in the entry
-    "colorectal cancer crc") while rejecting the substring noise.
+    Uses the same live index as /search (verified curated tables + installed
+    on-disk corpora) and requires a whole-token boundary match to prevent
+    substring false positives such as "no" inside "ade**no**ma".
     """
     q = value.lower().strip()
-    if not q or not _SEARCH_INDEX:
+    if not q:
         return None
-    keys = [c["search_key"] for c in _SEARCH_INDEX]
-    hit = process.extractOne(q, keys, scorer=fuzz.partial_ratio)
-    if not hit:
+    entries, by_term, by_id = _get_search_index()
+    if not entries:
         return None
-    _key, score, idx = hit
-    entry = _SEARCH_INDEX[idx]
-    # Token-boundary guard against substring-of-word false positives.
-    if not re.search(rf"\b{re.escape(q)}\b", entry["search_key"]):
-        return None
-    return entry, score / 100.0
+    ranked = _rank_search_candidates(q, entries, by_term, by_id, limit=5)
+    word_re = re.compile(rf"\b{re.escape(q)}\b")
+    for entry, score in ranked:
+        if word_re.search(entry["search_key"]):
+            return entry, score
+    return None
 
 
 def _is_term_like(value: str) -> bool:
@@ -338,12 +448,17 @@ async def edit_ontology_mapping(
     explicit ontology ID (new_id, e.g. 'NCIT:C20197').  If new_id is omitted,
     the endpoint attempts to auto-resolve it from the static NCIT lookup table.
     """
-    # Auto-resolve ID from static table if not provided
-    resolved_id = body.new_id
-    if not resolved_id:
-        code = _STATIC_NCIT.get(body.new_term.strip().lower())
-        if code:
-            resolved_id = code if ":" in code else f"NCIT:{code}"
+    # Validate explicit CURIE (reject placeholders like NCIT:unknown) or
+    # auto-resolve from verified static tables + installed on-disk corpora.
+    resolved_id = body.new_id.strip() if body.new_id else None
+    if resolved_id:
+        if not is_valid_ontology_curie(resolved_id):
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid ontology ID. Provide a valid CURIE such as 'NCIT:C20197' or 'UBERON:0002048'.",
+            )
+    else:
+        resolved_id = resolve_term_curie(body.new_term)
 
     _row = await db.get(OntologyMapping, mapping_id)
     if _row is None:

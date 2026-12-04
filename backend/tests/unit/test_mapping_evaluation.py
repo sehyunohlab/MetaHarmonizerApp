@@ -68,3 +68,17 @@ def test_curator_field_overrides_matched_field():
     res = evaluate_accuracy("s1", mappings, {"AGE": "age"})
     assert res["tp"] == 1 and res["fp"] == 0 and res["fn"] == 0 and res["wrong_target"] == 0
     assert res["recall"] == 1.0 and res["accuracy"] == 1.0
+
+
+def test_rejected_mappings_count_as_unpredicted():
+    mappings = [
+        {"raw_column": "NOTE", "matched_field": "body_site", "status": "rejected", "confidence_score": 0.65},
+        {"raw_column": "AGE", "matched_field": "age", "status": "accepted", "confidence_score": 0.95},
+        {"raw_column": "STAGE", "matched_field": "body_site", "status": "rejected", "confidence_score": 0.71},
+    ]
+    ground_truth = {"NOTE": "", "AGE": "age", "STAGE": "tumor_staging_ajcc"}
+    res = evaluate_accuracy("s1", mappings, ground_truth)
+    assert (res["tp"], res["fp"], res["fn"], res["tn"]) == (1, 0, 1, 1)
+    assert res["wrong_target"] == 0
+    assert res["precision"] == 1.0
+    assert res["recall"] == 0.5

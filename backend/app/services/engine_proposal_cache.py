@@ -47,9 +47,11 @@ def scopes(
         f"schema:v2:{schema_identity}:{engine_identity}:{ref_identity}"
         f":{alias_identity}:off{offline_flag}"
     )
+    # OntoMapEngine runs 100% locally against the offline FAISS/SQLite KB,
+    # independent of Stage-2 NCI EVS egress mode.
     ontology_scope = (
         f"ontology:v2:{schema_identity}:{ontology_snapshot_id or 0}"
-        f":{engine_identity}:{ref_identity}:off{offline_flag}"
+        f":{engine_identity}:{ref_identity}"
     )
     return schema_scope, ontology_scope
 
@@ -140,10 +142,18 @@ def ontology_inputs_from_df(
     schema_rows: list[dict],
     ontology_columns: list[str] | None,
     target_schema: str | None = None,
-) -> dict[str, tuple[str, str]]:
+) -> dict[str, list[tuple[str, str]]]:
+    """Map normalized ontology cache keys to all distinct ``(field, raw_value)``
+    spellings present in ``raw_df``. Keeping a list per cache key ensures
+    case-variant spellings such as ``"Male"`` and ``"MALE"`` share one cache
+    lookup without silently dropping either spelling on hydration.
+    """
     scope = {column.strip() for column in (ontology_columns or []) if column.strip()}
-    inputs: dict[str, tuple[str, str]] = {}
+    inputs: dict[str, list[tuple[str, str]]] = {}
+    seen_pairs: set[tuple[str, str]] = set()
     for mapping in schema_rows:
+        if (mapping.get("status") or "").strip().lower() == "rejected":
+            continue
         raw_column = mapping.get("raw_column")
         field = mapping.get("curator_field") or mapping.get("matched_field")
         if not raw_column or raw_column not in raw_df.columns:
@@ -152,12 +162,17 @@ def ontology_inputs_from_df(
             continue
         if not supports_ontology_mapping(field, target_schema):
             continue
+        field_name = str(field)
         for value in raw_df[raw_column].dropna().unique():
             raw_value = str(value)
             if not raw_value.strip():
                 continue
-            key = learned_repo.ontology_key(str(field), raw_value)
-            inputs[key] = (str(field), raw_value)
+            pair = (field_name, raw_value)
+            if pair in seen_pairs:
+                continue
+            seen_pairs.add(pair)
+            key = learned_repo.ontology_key(field_name, raw_value)
+            inputs.setdefault(key, []).append(pair)
     return inputs
 
 
@@ -167,7 +182,7 @@ def ontology_inputs(
     schema_rows: list[dict],
     ontology_columns: list[str] | None,
     target_schema: str | None = None,
-) -> dict[str, tuple[str, str]]:
+) -> dict[str, list[tuple[str, str]]]:
     sep = "\t" if suffix in (".tsv", ".txt") else ","
     with get_storage().local(file_key) as local_csv:
         raw_df = pd.read_csv(local_csv, sep=sep, low_memory=False)
@@ -175,16 +190,19 @@ def ontology_inputs(
 
 
 def hydrate_ontology(
-    inputs: dict[str, tuple[str, str]], cached: dict[str, dict]
+    inputs: dict[str, tuple[str, str] | list[tuple[str, str]]],
+    cached: dict[str, dict],
 ) -> list[dict] | None:
     if set(cached) != set(inputs):
         return None
     rows: list[dict] = []
-    for key, (field, raw_value) in inputs.items():
-        row = dict(cached[key])
-        row["field_name"] = field
-        row["raw_value"] = raw_value
-        rows.append(row)
+    for key, target in inputs.items():
+        pairs = target if isinstance(target, list) else [target]
+        for field, raw_value in pairs:
+            row = dict(cached[key])
+            row["field_name"] = field
+            row["raw_value"] = raw_value
+            rows.append(row)
     return rows
 
 

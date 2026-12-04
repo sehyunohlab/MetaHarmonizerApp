@@ -1,0 +1,31 @@
+{
+  "repo": "shbrief/MetaHarmonizerSchemaRegistry",
+  "commit": "98c3dfbdd3e11bb3d0cb8d9ba4bbd3f482ea507e",
+  "committed_at": "2026-12-01T21:15:16Z",
+  "schemas": {
+    "omicsmlrepo_cbio": {
+      "prefix": "omicsmlprepo_cbio",
+      "version": "0.5.0",
+      "date": "2026-12-01",
+      "fields": 44
+    },
+    "cbioportal": {
+      "prefix": "cbioportal",
+      "version": "0.2.0",
+      "date": "2026-11-24",
+      "fields": 52
+    },
+    "curatedmetagenomicdata": {
+      "prefix": "cmd",
+      "version": "0.4.0",
+      "date": "2026-12-01",
+      "fields": 71
+    },
+    "gdc": {
+      "prefix": "gdc",
+      "version": "",
+      "date": "",
+      "fields": 736
+    }
+  }
+}

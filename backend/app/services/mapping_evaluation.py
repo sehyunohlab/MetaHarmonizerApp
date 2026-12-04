@@ -28,7 +28,12 @@ def evaluate_accuracy(
             continue
 
         correct = (ground_truth[col] or "").strip().lower()
-        predicted = (m.get("curator_field") or m.get("matched_field") or "").strip().lower()
+        status = (m.get("status") or "").strip().lower()
+        predicted = (
+            ""
+            if status == "rejected"
+            else (m.get("curator_field") or m.get("matched_field") or "").strip().lower()
+        )
         score = m.get("confidence_score", 0)
 
         if correct and predicted:

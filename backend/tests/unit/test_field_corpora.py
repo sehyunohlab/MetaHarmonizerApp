@@ -90,26 +90,104 @@ def test_fields_without_a_corpus_the_engine_can_use(row):
 
 def test_the_lab_dictionaries_derive_their_units():
     cbio = fc.field_corpora("omicsmlprepo_cbio")
-    expected_cbio = {"age_group", "country", "disease_type", "target_condition"}
+    expected_cbio = {
+        "age_group",
+        "body_site",
+        "cancer_type",
+        "cancer_type_detailed",
+        "country",
+        "disease_type",
+        "histological_subtype",
+        "molecular_subtype",
+        "sample_type",
+        "sex",
+        "specimen_type",
+        "target_condition",
+        "treatment_name",
+        "treatment_type",
+        "tumor_staging_ajcc",
+        "vital_status",
+    }
     # Upstream >= 37066cc7 resolves SNOMED via OLS4, adding the `smoker` field.
     if fc.ontology_of("SNOMED:77176002") is not None:
         expected_cbio.add("smoker")
     assert set(cbio) == expected_cbio
+    # omicsmlrepo_cbio 0.5.0 replaced obsolete EFO:0000408 with MONDO:0000001
+    # and narrowed disease roots.
     assert [unit.key for unit in cbio["target_condition"].units] == [
-        "ncit_c7057_descendant",
-        "efo_0000408_descendant",
+        "ncit_c2991_descendant",
+        "ncit_c100104_descendant",
+        "ncit_c36278_descendant",
+        "mondo_0000001_descendant",
     ]
     assert [unit.key for unit in cbio["country"].units] == ["ncit_c25464_descendant"]
+    # dynamic.enum.exclude on body_site and specimen_type produces an excluded
+    # unit (never aliased to an un-excluded official corpus).
+    body_unit = cbio["body_site"].units[0]
+    assert body_unit.root == "NCIT:C12219"
+    assert body_unit.exclude == ("NCIT:C21599", "NCIT:C34070")
+    assert body_unit.official is None
+    assert "_ex_" in body_unit.key
+    assert cbio["cancer_type"].units[0].official == ("disease", "ncit")
 
     cmd = fc.field_corpora("cmd")
-    assert [unit.ontology for unit in cmd["disease"].units] == ["ncit", "mondo", "ncit"]
+    assert [unit.ontology for unit in cmd["disease"].units] == [
+        "ncit",
+        "ncit",
+        "ncit",
+        "mondo",
+        "ncit",
+    ]
     assert {unit.ontology for unit in cmd["body_site"].units} == {"uberon"}
     assert cmd["body_site_details"].units[0].official == ("bodysite", "uberon")
     assert [unit.key for unit in cmd["treatment"].units][0] == "ncit_c1908_descendant"
 
-    # No ontology ids or roots in these dictionaries (or no dictionary).
-    assert fc.field_corpora("cbioportal") == {}
+    # cBioPortal v0.2.0 includes static NCIt enum corpora for 3 clinical fields;
+    # GDC has no data dictionary CSV.
+    assert set(fc.field_corpora("cbioportal")) == {"dfs_status", "os_status", "treatment_type"}
     assert fc.field_corpora("gdc") == {}
+
+
+def test_dynamic_enum_exclude_hashes_key_disables_official_and_passes_to_builder(monkeypatch):
+    # Even for a root that matches an official engine corpus (UBERON:0001062),
+    # specifying dynamic.enum.exclude must create a distinct non-official unit
+    # and ignore exclusions from unrelated ontology prefixes.
+    row_plain = _row(dynamic_enum="UBERON:0001062")
+    row_excluded = _row(
+        dynamic_enum="UBERON:0001062",
+        **{"dynamic.enum.exclude": "UBERON:0000465|NCIT:C21599"},
+    )
+    plain_unit = fc.field_corpus(row_plain).units[0]
+    excl_unit = fc.field_corpus(row_excluded).units[0]
+
+    assert plain_unit.official == ("bodysite", "uberon")
+    assert excl_unit.official is None
+    assert excl_unit.exclude == ("UBERON:0000465",)
+    assert excl_unit.key != plain_unit.key
+    assert "_ex_" in excl_unit.key
+
+    # Verify build_unit_records forwards exclude= to CombinedCorpusBuilder.build.
+    seen_calls: list[dict] = []
+
+    class FakeBuilder:
+        def build(self, *, dynamic_roots, prop, exclude=()):
+            seen_calls.append(
+                {"dynamic_roots": dynamic_roots, "prop": prop, "exclude": tuple(exclude)}
+            )
+            return [{"label": "Lung", "obo_id": "UBERON:0002048"}]
+
+    import metaharmonizer.knowledge_db.combined_corpus_builder as ccb
+
+    monkeypatch.setattr(ccb, "CombinedCorpusBuilder", FakeBuilder)
+    recs = fc.build_unit_records(excl_unit)
+    assert len(recs) == 1
+    assert seen_calls == [
+        {
+            "dynamic_roots": ["UBERON:0001062"],
+            "prop": "descendant",
+            "exclude": ("UBERON:0000465",),
+        }
+    ]
 
 
 @pytest.fixture

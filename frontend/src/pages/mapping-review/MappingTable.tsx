@@ -207,7 +207,7 @@ export function MappingTable({
               {expandedRow === m.id && (
                 <tr>
                   <td colSpan={7} className="bg-slate-50 px-6 py-4 dark:bg-slate-800/40">
-                    <div className="grid grid-cols-2 gap-6 text-xs">
+                    <div className="grid grid-cols-1 gap-6 text-xs md:grid-cols-2">
                       <div>
                         <h4 className="font-semibold text-slate-700 mb-2 dark:text-slate-300">
                           Top-5 Alternative Matches

@@ -40,8 +40,10 @@ Only this module and ``_ontology`` touch the engine's corpus machinery.
 
 from __future__ import annotations
 
+import ast
 import csv
 import hashlib
+import importlib.util
 import io
 import json
 import logging
@@ -92,6 +94,7 @@ class Unit:
     ontology: str  # the engine's lower-case source name: ncit, mondo, uberon, ...
     root: str = ""  # dynamic root (OBO id); empty for fixed terms
     prop: str = "descendant"  # descendant | children
+    exclude: tuple[str, ...] = ()  # excluded sub-branches (dynamic.enum.exclude)
     terms: tuple[tuple[str, str], ...] = ()  # fixed terms: (OBO id, allowed-value label or "")
     official: tuple[str, str] | None = None  # (category, source) of the engine corpus with this root
 
@@ -147,17 +150,47 @@ def ontology_of(code: str) -> str | None:
     return PREFIX_TO_ONTOLOGY.get(prefix) or PREFIX_TO_ONTOLOGY.get(prefix.upper())
 
 
+@lru_cache(maxsize=1)
+def _upstream_corpus_registry() -> dict[tuple[str, str], str]:
+    """Read upstream ``_CORPUS_REGISTRY`` without importing torch/transformers.
+
+    Parses the dict literal directly from the installed ``metaharmonizer``
+    package's ``ontology_mapping_engine.py`` via ``ast.literal_eval`` (same
+    ``find_spec`` pattern as ``schema_dicts._bundled_schema_dir``), falling
+    back to importing the module only if the literal cannot be extracted.
+    """
+    try:
+        spec = importlib.util.find_spec("metaharmonizer.engine.ontology_mapping_engine")
+        if spec and spec.origin and Path(spec.origin).is_file():
+            tree = ast.parse(Path(spec.origin).read_text(encoding="utf-8"))
+            for node in tree.body:
+                target_id: str | None = None
+                value_node = None
+                if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                    target_id, value_node = node.target.id, node.value
+                elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                    target_id, value_node = node.targets[0].id, node.value
+                if target_id == "_CORPUS_REGISTRY" and value_node is not None:
+                    data = ast.literal_eval(value_node)
+                    if isinstance(data, dict):
+                        return data
+    except Exception:  # noqa: BLE001 — fall through to direct import
+        logger.debug("AST read of _CORPUS_REGISTRY failed; importing module", exc_info=True)
+    from metaharmonizer.engine.ontology_mapping_engine import _CORPUS_REGISTRY
+
+    return dict(_CORPUS_REGISTRY)
+
+
 def _official(root: str, ontology: str, prop: str) -> tuple[str, str] | None:
     """The engine corpus with this root, if the KB build installs it."""
     if prop != "descendant":
         return None
     _engine_ready()
-    from metaharmonizer.engine.ontology_mapping_engine import _CORPUS_REGISTRY
     from metaharmonizer.knowledge_db.combined_corpus_builder import normalize_obo_id
 
     from .kb_assets import KB_ONTOLOGY_TUPLES
 
-    for (category, source), registry_root in _CORPUS_REGISTRY.items():
+    for (category, source), registry_root in _upstream_corpus_registry().items():
         if (
             source == ontology
             and normalize_obo_id(registry_root) == root
@@ -171,10 +204,25 @@ def _safe(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
 
 
-def _root_unit(root: str, ontology: str, prop: str) -> Unit:
+def _root_unit(
+    root: str, ontology: str, prop: str, exclude: tuple[str, ...] = ()
+) -> Unit:
     local = root.split(":", 1)[-1]
+    base_key = f"{ontology}_{_safe(local)}_{prop}"
+    if exclude:
+        ex_digest = hashlib.sha1("|".join(exclude).encode()).hexdigest()[:8]
+        return Unit(
+            key=f"{base_key}_ex_{ex_digest}",
+            ontology=ontology,
+            root=root,
+            prop=prop,
+            exclude=exclude,
+            # An excluded branch is strictly a subset of the official corpus, so
+            # never alias it to an un-excluded official engine corpus.
+            official=None,
+        )
     return Unit(
-        key=f"{ontology}_{_safe(local)}_{prop}",
+        key=base_key,
         ontology=ontology,
         root=root,
         prop=prop,
@@ -211,6 +259,9 @@ def field_corpus(row: dict[str, Any]) -> FieldCorpus | None:
     left_out: list[str] = []
     prop = (row.get("dynamic.enum.property") or "").strip()
     prop = prop if prop in ("descendant", "children") else "descendant"
+    raw_excludes = [
+        normalize_obo_id(x) for x in _split_enum_field(row.get("dynamic.enum.exclude"))
+    ]
     for raw_root in _split_enum_field(row.get("dynamic.enum")):
         root = normalize_obo_id(raw_root)
         ontology = ontology_of(root)
@@ -219,7 +270,12 @@ def field_corpus(row: dict[str, Any]) -> FieldCorpus | None:
         elif ontology is None:
             left_out.append(f"{root}: the engine cannot fetch this ontology")
         else:
-            units.append(_root_unit(root, ontology, prop))
+            # Mirror upstream CombinedCorpusBuilder._excluded_ids: only exclusions
+            # from the same ontology prefix can remove descendants of this root.
+            root_excludes = tuple(
+                sorted({ex for ex in raw_excludes if ontology_of(ex) == ontology})
+            )
+            units.append(_root_unit(root, ontology, prop, exclude=root_excludes))
 
     labels = _split_allowedvalues_enum(row.get("allowedvalues"))
     static = [normalize_obo_id(t) for t in _split_enum_field(row.get("static.enum"))]
@@ -354,7 +410,12 @@ def build_unit_records(unit: Unit) -> list[dict]:
 
     builder = CombinedCorpusBuilder()
     if unit.root:
-        records = builder.build(dynamic_roots=[unit.root], prop=unit.prop)
+        if unit.exclude:
+            records = builder.build(
+                dynamic_roots=[unit.root], prop=unit.prop, exclude=unit.exclude
+            )
+        else:
+            records = builder.build(dynamic_roots=[unit.root], prop=unit.prop)
     else:
         labels = [label for _id, label in unit.terms]
         row = {
@@ -507,6 +568,7 @@ def build_units(units: list[Unit], *, rebuild: bool = False) -> dict[str, dict]:
             "ontology": unit.ontology,
             "root": unit.root,
             "prop": unit.prop,
+            **({"exclude": list(unit.exclude)} if unit.exclude else {}),
             "terms": [term_id for term_id, _label in unit.terms],
             "rows": int(len(corpus)),
             "bytes": path.stat().st_size,
