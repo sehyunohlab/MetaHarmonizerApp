@@ -173,3 +173,17 @@ def test_warm_model_uses_upstream_cached_loader(monkeypatch):
     )
     _perf.warm_model()
     assert loaded == [FIELD_MODEL]
+
+
+def test_txt_tab_separated_upload_is_adapted_to_tsv_for_upstream_engine(tmp_path):
+    """Upstream SchemaMapEngine only uses sep='\\t' when input_path ends with
+    '.tsv'. Verify .txt uploads are materialized as a temporary .tsv copy."""
+    txt_file = tmp_path / "data_clinical_patient.txt"
+    txt_file.write_text("PATIENT_ID\tSEX\nP1\tFemale\n", encoding="utf-8")
+
+    with MetaHarmonizerAdapter._engine_input_path(str(txt_file)) as adapted:
+        assert adapted.endswith(".tsv")
+        df = pd.read_csv(adapted, sep="\t", dtype=str)
+        assert list(df.columns) == ["PATIENT_ID", "SEX"]
+        assert df.iloc[0]["SEX"] == "Female"
+    assert not Path(adapted).exists()

@@ -3,9 +3,11 @@ rematch, and field suggestions."""
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +21,7 @@ from app.routers.deps import (
     actor_label as _actor_label,
     ensure_study_visible,
     owned_study,
+    require_registered_user,
     require_role,
 )
 from app.schemas.mappings import (
@@ -358,11 +361,12 @@ async def batch_update_mappings(
 @router.post("/{mapping_id}/llm")
 async def llm_rematch(
     mapping_id: int,
-    user: User = Depends(require_role("curator")),
+    user: User = Depends(require_registered_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Re-run Stage 4 (LLM / Gemini) for one mapping on demand (needs
-    GEMINI_API_KEY). Returns suggested matches without accepting them."""
+    GEMINI_API_KEY). Registered accounts only (prevents anonymous API-key
+    billing abuse). Returns suggested matches without accepting them."""
     from app.core.settings import settings
 
     if not settings.llm_enabled:
@@ -380,13 +384,17 @@ async def llm_rematch(
     if not study or not study.get("file_path"):
         raise HTTPException(status_code=404, detail="Study CSV not found")
 
-    # Suggest fields of the schema the study was mapped against.
+    # Suggest fields of the schema the study was mapped against; run off the
+    # event loop because constructing SchemaMapEngine + calling Gemini blocks.
     target_schema = await resolve_study_target_schema(db, study) or None
     try:
-        suggestions = llm_suggestions(
-            study["file_path"],
-            mapping["raw_column"],
-            target_schema=target_schema,
+        suggestions = await anyio.to_thread.run_sync(
+            functools.partial(
+                llm_suggestions,
+                study["file_path"],
+                mapping["raw_column"],
+                target_schema=target_schema,
+            )
         )
     except LLMMatchUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -468,20 +476,17 @@ async def get_column_context(
 @router.get("/{study_id}/suggestions")
 async def get_field_suggestions(
     study_id: str,
-    confidence_threshold: float = 0.5,
+    confidence_threshold: float = Query(0.5, ge=0.0, le=1.0),
+    _study: dict = Depends(owned_study),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Return columns that are unmapped or below the confidence threshold,
-    together with the engine's ranked alternative suggestions.
+    together with the engine's ranked alternative suggestions (owner-scoped).
 
     Use these as curator "work items" — the alternatives come from the
     `alternatives` JSON column written by the schema mapping pipeline.
     """
-    study = await studies_repo.get_study(db, study_id)
-    if not study:
-        raise HTTPException(status_code=404, detail="Study not found")
-
     all_mappings = await mappings_repo.get_mappings(db, study_id)
     suggestions = []
 

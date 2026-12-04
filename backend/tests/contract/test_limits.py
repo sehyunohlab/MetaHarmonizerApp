@@ -158,16 +158,32 @@ async def test_invalid_bearer_token_stays_on_anonymous_budget(_redis_clean, monk
 
 
 @skip_no_redis
-async def test_idempotent_post_replays_cached_response(_redis_clean):
+async def test_idempotent_post_replays_cached_response_and_isolates_principals(
+    _redis_clean,
+):
     app = _app()
-    headers = {"Idempotency-Key": "abc-123"}
+    tok_a = create_access_token(user_id=10, role="curator", email="a@example.com")
+    tok_b = create_access_token(user_id=20, role="curator", email="b@example.com")
+    headers_a = {"Authorization": f"Bearer {tok_a}", "Idempotency-Key": "abc-123"}
+    headers_b = {"Authorization": f"Bearer {tok_b}", "Idempotency-Key": "abc-123"}
+    headers_anon = {"Idempotency-Key": "abc-123"}
+
     async with _client(app) as client:
-        r1 = await client.post("/studies", headers=headers)
-        r2 = await client.post("/studies", headers=headers)
+        r1 = await client.post("/studies", headers=headers_a)
+        r2 = await client.post("/studies", headers=headers_a)
+        # Unauthenticated caller must NEVER receive User A's cached response.
+        r_anon = await client.post("/studies", headers=headers_anon)
+        # Different authenticated principal gets an isolated cache key.
+        r_b = await client.post("/studies", headers=headers_b)
+
     assert r1.status_code == 200 and r2.status_code == 200
-    assert r1.json() == r2.json()
-    assert app.state._calls["n"] == 1
+    assert r1.json() == r2.json() == {"created": 1}
     assert r2.headers.get("Idempotent-Replayed") == "true"
+    assert r_anon.headers.get("Idempotent-Replayed") is None
+    assert r_anon.json() == {"created": 2}
+    assert r_b.headers.get("Idempotent-Replayed") is None
+    assert r_b.json() == {"created": 3}
+    assert app.state._calls["n"] == 3
 
 
 @skip_no_redis

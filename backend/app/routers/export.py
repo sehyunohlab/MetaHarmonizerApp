@@ -7,6 +7,7 @@ Exports harmonized data in CSV, cBioPortal format, and JSON audit reports.
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -20,7 +21,7 @@ from app.repositories import studies as studies_repo
 from app.routers.deps import (
     current_user,
     ensure_study_visible,
-    require_registered_user,
+    require_role,
 )
 from app.schemas.export import ExportPreview
 from app.services.export_preview import UnknownColumnError, build_preview
@@ -39,6 +40,12 @@ from app.services.exporter import (
 router = APIRouter(prefix="/api/v1/export", tags=["export"])
 
 
+def _attachment_header(filename: str) -> dict[str, str]:
+    """Build a quoted, header-injection-safe Content-Disposition header."""
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(filename).name).strip("._") or "download"
+    return {"Content-Disposition": f'attachment; filename="{safe}"'}
+
+
 @router.get("/labeled")
 async def export_all_labeled_endpoint(
     format: str = "csv",
@@ -46,13 +53,14 @@ async def export_all_labeled_endpoint(
         False,
         description="When true, include only explicitly human-confirmed rows (excluding engine auto-accepted and rule-applied rows).",
     ),
-    _user: User = Depends(require_registered_user),
+    _admin: User = Depends(require_role("admin")),
     db: AsyncSession = Depends(get_db),
 ):
     """Pull the global labeled dataset — every study's accepted schema and
     ontology mappings as one corpus with explicit ``decision_source`` provenance
-    (G9/U16). ``format=csv`` (default) or ``jsonl``; set ``human_only=true`` to
-    restrict strictly to human-reviewed decisions.
+    (G9/U16). Admin-only because it spans all users' studies and sample values.
+    ``format=csv`` (default) or ``jsonl``; set ``human_only=true`` to restrict
+    strictly to human-reviewed decisions.
     """
     fmt = format.lower()
     if fmt not in ("csv", "jsonl"):
@@ -63,7 +71,7 @@ async def export_all_labeled_endpoint(
     return PlainTextResponse(
         content=content,
         media_type=media,
-        headers={"Content-Disposition": f"attachment; filename=labeled_all.{ext}"},
+        headers=_attachment_header(f"labeled_all.{ext}"),
     )
 
 
@@ -124,7 +132,7 @@ async def export_harmonized(
     return PlainTextResponse(
         content=csv_text,
         media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={study_id}_harmonized.csv"},
+        headers=_attachment_header(f"{study_id}_harmonized.csv"),
     )
 
 
@@ -176,9 +184,7 @@ async def export_cbioportal_format(
     return PlainTextResponse(
         content=tsv_text,
         media_type="text/tab-separated-values",
-        headers={
-            "Content-Disposition": f"attachment; filename=data_clinical_{study_id}.txt"
-        },
+        headers=_attachment_header(f"data_clinical_{study_id}.txt"),
     )
 
 
@@ -195,9 +201,7 @@ async def export_cbioportal_study_folder(
     return Response(
         content=zip_bytes,
         media_type="application/zip",
-        headers={
-            "Content-Disposition": f"attachment; filename={study_id}_cbioportal_study.zip"
-        },
+        headers=_attachment_header(f"{study_id}_cbioportal_study.zip"),
     )
 
 
@@ -230,9 +234,7 @@ async def export_labeled(
     return PlainTextResponse(
         content=content,
         media_type=media,
-        headers={
-            "Content-Disposition": f"attachment; filename={study_id}_labeled.{ext}"
-        },
+        headers=_attachment_header(f"{study_id}_labeled.{ext}"),
     )
 
 
@@ -264,9 +266,7 @@ async def export_sssom(
     return PlainTextResponse(
         content=tsv_text,
         media_type="text/tab-separated-values",
-        headers={
-            "Content-Disposition": f"attachment; filename={study_id}.sssom.tsv"
-        },
+        headers=_attachment_header(f"{study_id}.sssom.tsv"),
     )
 
 
@@ -303,7 +303,5 @@ async def export_report(
     return PlainTextResponse(
         content=report,
         media_type="application/json",
-        headers={
-            "Content-Disposition": f"attachment; filename={study_id}_report.json"
-        },
+        headers=_attachment_header(f"{study_id}_report.json"),
     )

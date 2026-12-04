@@ -268,3 +268,108 @@ def test_sssom_tsv_header_metadata_and_semapv_justifications(monkeypatch):
     human_rows = list(csv.DictReader(io.StringIO("\n".join(human_data)), delimiter="\t"))
     assert {r["subject_label"] for r in human_rows} == {"dx_desc", "stool"}
     assert all(r["mapping_justification"] == "semapv:ManualMappingCuration" for r in human_rows)
+
+
+def test_sssom_yaml_front_matter_is_valid_yaml_for_special_study_names():
+    """Study names containing YAML syntax characters must still produce valid
+    YAML front matter parseable by yaml.safe_load."""
+    import yaml
+
+    tsv = exporter.build_sssom_tsv(
+        study_id="study_1",
+        study_name="CPTAC: Cohort #1 [v2]",
+        mappings=[
+            {
+                "raw_column": "SEX",
+                "matched_field": "sex",
+                "status": "accepted",
+                "decision_source": "human",
+                "confidence_score": 1.0,
+            }
+        ],
+        ontology_mappings=[],
+        tool_version="0.4.1:beta",
+    )
+    yaml_block = "\n".join(line[1:] for line in tsv.splitlines() if line.startswith("#"))
+    parsed = yaml.safe_load(yaml_block)
+    assert parsed["mapping_set_title"] == "MetaHarmonizer mappings for CPTAC: Cohort #1 [v2]"
+    assert parsed["mapping_tool_version"] == "0.4.1:beta"
+    assert "NCIT" in parsed["curie_map"]
+
+
+def test_sssom_rejects_injected_curie_and_csv_neutralizes_formulas_and_email_escapes_html(
+    monkeypatch,
+):
+    import yaml
+    from app.core import email as email_mod
+
+    # 1. Malicious curator_id with newlines/YAML must NOT inject front-matter keys.
+    tsv = exporter.build_sssom_tsv(
+        study_id="s_inject",
+        study_name="Demo",
+        mappings=[],
+        ontology_mappings=[
+            {
+                "field_name": "disease",
+                "raw_value": "cancer",
+                "ontology_term": "Carcinoma",
+                "curator_id": "EVIL\n#injected_key: pwned:123",
+                "status": "accepted",
+                "decision_source": "human",
+                "confidence_score": 1.0,
+            }
+        ],
+    )
+    yaml_block = "\n".join(line[1:] for line in tsv.splitlines() if line.startswith("#"))
+    parsed = yaml.safe_load(yaml_block)
+    assert "injected_key" not in parsed
+    assert "EVIL" not in parsed["curie_map"]
+
+    # 2. Formula-triggering headers and labeled-export cells are neutralized in CSV.
+    raw_df = pd.DataFrame({"=CMD|' /C calc'!A0": ["=1+1"]})
+    table = exporter.harmonize_table(
+        raw_df,
+        raw_df,
+        [{"raw_column": "=CMD|' /C calc'!A0", "matched_field": "=SUM(A1)", "status": "accepted", "confidence_score": 0.9}],
+        {},
+    )
+    csv_out = table.to_csv()
+    assert csv_out.splitlines()[0].startswith("'=SUM(A1)")
+    assert "'=1+1" in csv_out
+
+    _patch_export_repos(
+        monkeypatch,
+        study={"id": "s_f", "name": "Formula", "schema_version_id": None, "ontology_snapshot_id": None},
+        mappings=[
+            {
+                "raw_column": "=1+1",
+                "matched_field": "@target",
+                "status": "accepted",
+                "decision_source": "human",
+                "confidence_score": 1.0,
+            }
+        ],
+        ontology=[],
+    )
+    labeled_csv = asyncio.run(exporter.export_labeled_dataset(object(), "s_f", raw_df, "csv"))
+    labeled_rows = list(csv.DictReader(io.StringIO(labeled_csv)))
+    assert labeled_rows[0]["raw_column"].startswith("'=")
+    assert labeled_rows[0]["accepted_target"].startswith("'@")
+
+    # 3. HTML emails escape user-controlled applicant names and emails.
+    captured_html: list[str] = []
+
+    async def _capture(_to: str, _subject: str, html_body: str) -> None:
+        captured_html.append(html_body)
+
+    monkeypatch.setattr(email_mod, "_send", _capture)
+    asyncio.run(
+        email_mod.send_admin_new_signup_email(
+            to="admin@example.com",
+            applicant_email="evil@example.com",
+            applicant_name='<a href="https://evil.test">Click</a>',
+        )
+    )
+    assert len(captured_html) == 1
+    assert '<a href="https://evil.test">' not in captured_html[0]
+    assert "&lt;a href=&quot;https://evil.test&quot;&gt;Click&lt;/a&gt;" in captured_html[0]

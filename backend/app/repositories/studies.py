@@ -164,6 +164,7 @@ async def list_studies(
     owner_id: int | None = None,
     *,
     include_completed: bool = True,
+    exclude_anonymous: bool = False,
 ) -> list[dict]:
     """List studies. When ``owner_id`` is given, return only that user's studies
     (per-user visibility); pass ``None`` for the global view.
@@ -173,6 +174,10 @@ async def list_studies(
     filed away and shouldn't clutter the work lists); the default keeps them for
     callers that need full history.
 
+    ``exclude_anonymous`` omits studies owned by ephemeral anonymous guest
+    sessions (used by global labeled-corpus exports so untrusted guests cannot
+    pollute shared training exports).
+
     Lazily enforces the idle-expiry policy first: a user's *non-completed*
     studies older than ``IDLE_STUDY_DAYS`` are deleted (completed studies are
     kept). Cleanup runs on the owner's own list load, so no scheduler
@@ -180,6 +185,11 @@ async def list_studies(
     if owner_id is not None:
         await purge_idle_studies(db, owner_id)
     stmt = select(Study).order_by(Study.created_at.desc())
+    if exclude_anonymous:
+        anon_owners = select(User.id).where(User.is_anonymous.is_(True))
+        stmt = stmt.where(
+            Study.owner_id.is_(None) | ~Study.owner_id.in_(anon_owners)
+        )
     if owner_id is not None:
         stmt = stmt.where(Study.owner_id == owner_id)
     if not include_completed:

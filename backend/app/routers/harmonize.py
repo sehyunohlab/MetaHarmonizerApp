@@ -6,6 +6,7 @@ Handles file upload, triggers the harmonization pipeline, and returns results.
 
 from __future__ import annotations
 
+from functools import lru_cache
 import hashlib
 import logging
 import shutil
@@ -381,10 +382,9 @@ async def _submit_harmonize(
     )
 
 
-@router.get("/samples")
-async def list_public_samples() -> list[dict]:
-    """List bundled, de-identified public sample datasets runnable end-to-end
-    without an account (Bioinformatics Application Notes executable examples)."""
+@lru_cache(maxsize=1)
+def _bundled_sample_catalog() -> tuple[dict, ...]:
+    """Read and cache metadata for the static bundled public sample CSVs once."""
     out: list[dict] = []
     for sample_id, meta in _BUNDLED_SAMPLES.items():
         path = SAMPLES_DIR / meta["filename"]
@@ -411,7 +411,14 @@ async def list_public_samples() -> list[dict]:
                 "download_url": f"/api/v1/samples/{sample_id}/download",
             }
         )
-    return out
+    return tuple(out)
+
+
+@router.get("/samples")
+async def list_public_samples() -> list[dict]:
+    """List bundled, de-identified public sample datasets runnable end-to-end
+    without an account (Bioinformatics Application Notes executable examples)."""
+    return [dict(item) for item in _bundled_sample_catalog()]
 
 
 @router.get("/samples/{sample_id}/download")
@@ -595,15 +602,9 @@ async def delete_study(
     user: User = Depends(require_role("curator")),
     db: AsyncSession = Depends(get_db),
 ):
-    """Delete one of the caller's studies (and its mappings/ontology rows)."""
-    study = await studies_repo.get_study(db, study_id)
-    if not study:
-        raise HTTPException(status_code=404, detail="Study not found")
-    if getattr(user, "is_anonymous", False):
-        if study.get("owner_id") != user.id:
-            raise HTTPException(status_code=404, detail="Study not found")
-    elif study.get("owner_id") not in (None, getattr(user, "id", None)):
-        raise HTTPException(status_code=403, detail="Not your study")
+    """Delete one of the caller's studies, its mappings/ontology rows, and its
+    stored upload blob."""
+    study = ensure_study_visible(await studies_repo.get_study(db, study_id), user)
     await studies_repo.delete_study(db, study_id)
     await audit_repo.add_audit_entry(
         db,
@@ -614,6 +615,12 @@ async def delete_study(
         curator=actor_label(user),
     )
     await db.commit()
+    file_key = study.get("file_path")
+    if file_key:
+        try:
+            get_storage().delete(file_key)
+        except Exception:  # noqa: BLE001 — DB deletion already committed; retention sweeps strays
+            logger.warning("Failed to remove stored upload %s after deleting study %s", file_key, study_id, exc_info=True)
 
 
 @router.post("/studies/{study_id}/complete", response_model=StudyOut)
@@ -625,14 +632,7 @@ async def complete_study(
     """Mark a study completed: it's kept (so its work still counts toward the
     dashboard) but filed away — excluded from the work-list pickers and exempt
     from idle-expiry."""
-    study = await studies_repo.get_study(db, study_id)
-    if not study:
-        raise HTTPException(status_code=404, detail="Study not found")
-    if getattr(user, "is_anonymous", False):
-        if study.get("owner_id") != user.id:
-            raise HTTPException(status_code=404, detail="Study not found")
-    elif study.get("owner_id") not in (None, getattr(user, "id", None)):
-        raise HTTPException(status_code=403, detail="Not your study")
+    study = ensure_study_visible(await studies_repo.get_study(db, study_id), user)
     result = await studies_repo.mark_completed(db, study_id)
     await audit_repo.add_audit_entry(
         db,

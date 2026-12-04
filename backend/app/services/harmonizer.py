@@ -461,7 +461,8 @@ def run_ontology_mapping(
 
 
 def generate_study_id(filename: str) -> str:
-    """Create a study ID from the filename."""
-    stem = Path(filename).stem
+    """Create a safe, URL- and header-safe study ID from an uploaded filename."""
+    raw_stem = Path(filename).stem
+    safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_stem).strip("._-")[:48] or "study"
     short_uuid = uuid.uuid4().hex[:8]
-    return f"{stem}_{short_uuid}"
+    return f"{safe_stem}_{short_uuid}"

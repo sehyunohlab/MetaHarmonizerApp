@@ -6,6 +6,7 @@ The ONLY file allowed to ``import metaharmonizer`` (enforced by
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import inspect
 import json
@@ -13,9 +14,11 @@ import logging
 import math
 import os
 import re
+import shutil
+import tempfile
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import pandas as pd
 
@@ -269,7 +272,26 @@ class MetaHarmonizerAdapter:
 
         return str(attrs_path), (str(values_path) if values_path.exists() else None)
 
-    @lru_cache(maxsize=8)
+    @staticmethod
+    @contextmanager
+    def _engine_input_path(csv_path: str) -> Iterator[str]:
+        """Adapt tab-separated ``.txt`` uploads for upstream ``SchemaMapEngine``.
+
+        Upstream ``SchemaMapEngine.__init__`` switches to ``sep='\\t'`` only when
+        ``input_path.endswith('.tsv')`` and otherwise parses with ``sep=','``.
+        When a curator uploads a cBioPortal/tab-separated ``.txt`` file, give
+        the engine a temporary ``.tsv`` copy so column headers stay intact.
+        """
+        src = Path(csv_path)
+        if src.suffix.lower() != ".txt":
+            yield csv_path
+            return
+        with tempfile.TemporaryDirectory(prefix="mh_tsv_") as tmp_dir:
+            tsv_path = Path(tmp_dir) / f"{src.stem}.tsv"
+            shutil.copyfile(src, tsv_path)
+            yield str(tsv_path)
+
+    @lru_cache(maxsize=2)
     def _engine_for(
         self,
         csv_path: str,
@@ -354,14 +376,15 @@ class MetaHarmonizerAdapter:
         from . import _perf
 
         effective_offline = bool(no_egress or _perf.is_nci_offline())
-        engine = self._engine_for(
-            csv_path,
-            self._schema_key(target_schema),
-            schema_version_path=schema_version_path,
-            nci_offline=effective_offline,
-        )
-        with _perf.nci_offline_context(effective_offline):
-            raw = engine.run_schema_mapping()
+        with self._engine_input_path(csv_path) as engine_path:
+            engine = self._engine_for(
+                engine_path,
+                self._schema_key(target_schema),
+                schema_version_path=schema_version_path,
+                nci_offline=effective_offline,
+            )
+            with _perf.nci_offline_context(effective_offline):
+                raw = engine.run_schema_mapping()
         # Persist new NCI EVS lookups so later studies reuse them (skipped when
         # offline since no remote calls were made).
         if not effective_offline:
@@ -422,12 +445,20 @@ class MetaHarmonizerAdapter:
                 LLMMatcher,
             )
         # Suggest fields of the schema the study was mapped against.
-        engine = self._engine_for(csv_path, self._schema_key(target_schema))
-        matcher = LLMMatcher(engine)
-        return [
-            {"field": f, "confidence": round(float(s), 4), "reasoning": src}
-            for (f, s, src) in matcher.match(raw_column)
-        ]
+        from . import _perf
+
+        effective_offline = _perf.is_nci_offline()
+        with self._engine_input_path(csv_path) as engine_path:
+            engine = self._engine_for(
+                engine_path,
+                self._schema_key(target_schema),
+                nci_offline=effective_offline,
+            )
+            matcher = LLMMatcher(engine)
+            return [
+                {"field": f, "confidence": round(float(s), 4), "reasoning": src}
+                for (f, s, src) in matcher.match(raw_column)
+            ]
 
     def pre_warm(self) -> None:
         # Pay the import + model-load cost at startup, not on the first user

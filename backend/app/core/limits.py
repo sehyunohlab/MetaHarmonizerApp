@@ -205,6 +205,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
 
 class IdempotencyMiddleware(BaseHTTPMiddleware):
+    def __init__(self, app, api_token_owner: ApiTokenOwner | None = None) -> None:
+        super().__init__(app)
+        self.api_token_owner = api_token_owner
+
     async def dispatch(self, request: Request, call_next):
         key = request.headers.get(IDEMPOTENCY_HEADER)
         applies = (
@@ -215,7 +219,14 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         if not applies:
             return await call_next(request)
 
-        cache_key = f"idem:{request.url.path}:{key}"
+        # Scope idempotency strictly to the verified authenticated principal so
+        # unauthenticated callers cannot replay cached responses before route
+        # auth runs and tenants cannot collide or poison each other's keys.
+        identity, tier = await _client_id(request, self.api_token_owner)
+        if tier == "anon":
+            return await call_next(request)
+
+        cache_key = f"idem:{identity}:{request.url.path}:{key}"
         try:
             r = get_redis()
             cached = await r.get(cache_key)
@@ -266,6 +277,7 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
 def install_limits(app, *, api_token_owner: ApiTokenOwner | None) -> None:
     """Attach rate-limit + idempotency middleware (registered inside the
     request-id scope set by install_observability). ``api_token_owner`` maps a
-    personal API token to its owner so token callers are limited per user."""
-    app.add_middleware(IdempotencyMiddleware)
+    personal API token to its owner so token callers are limited and
+    idempotency-scoped per user."""
+    app.add_middleware(IdempotencyMiddleware, api_token_owner=api_token_owner)
     app.add_middleware(RateLimitMiddleware, api_token_owner=api_token_owner)

@@ -9,6 +9,8 @@ returned so protected routes stay reachable.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import jwt
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.exc import IntegrityError
@@ -58,6 +60,11 @@ async def _ensure_dev_admin(db: AsyncSession) -> User:
     return user
 
 
+# Routes allowed for read-only personal API tokens even though they use POST
+# (WebSocket ticket minting is a read-only progress-stream handshake).
+_READ_TOKEN_POST_ALLOWLIST = frozenset({"/api/v1/ws/ticket"})
+
+
 async def _user_from_api_token(request: Request, db: AsyncSession, token: str) -> User:
     """Resolve a personal API token (Bearer ``mh_...``) to its owner."""
     record = await api_tokens_repo.get_active_by_hash(db, hash_api_token(token))
@@ -66,6 +73,12 @@ async def _user_from_api_token(request: Request, db: AsyncSession, token: str) -
     user = await users_repo.get_by_id(db, record.user_id)
     if not user or not user.is_active:
         raise AuthError("Account not found or disabled.")
+    if (
+        record.scope == "read"
+        and request.method not in ("GET", "HEAD", "OPTIONS")
+        and request.url.path not in _READ_TOKEN_POST_ALLOWLIST
+    ):
+        raise ForbiddenError("This API token is read-only.")
     request.state.user_id = user.id
     request.state.token_scope = record.scope  # "read" | "write"
     return user
@@ -114,6 +127,15 @@ async def current_user(request: Request, db: AsyncSession = Depends(get_db)) -> 
     user = await users_repo.get_by_id(db, int(payload["sub"]))
     if not user or not user.is_active:
         raise AuthError("Account not found or disabled.")
+    if getattr(user, "is_anonymous", False) and settings.anonymous_session_ttl_hours > 0:
+        cutoff = datetime.now(timezone.utc) - timedelta(
+            hours=settings.anonymous_session_ttl_hours
+        )
+        created = user.created_at
+        if created is not None and created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        if created is not None and created < cutoff:
+            raise AuthError("Guest session expired. Start a new guest session or sign in.")
     request.state.user_id = user.id
     request.state.is_anonymous = bool(getattr(user, "is_anonymous", False))
     # Interactive sessions have full write scope.

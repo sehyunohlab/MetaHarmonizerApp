@@ -146,16 +146,25 @@ async def lookup_batch(
 ) -> dict[str, dict[str, Any]]:
     """Resolve many keys at once within ``target_schema``. Returns ``{source_key: decision-dict}``.
 
-    Personal rows (for ``owner_id``) take precedence over shared rows.
+    Precedence (highest to lowest):
+      1. personal rule matching exact ``target_schema``
+      2. shared rule matching exact ``target_schema``
+      3. legacy pre-migration unscoped (``target_schema == ''``) personal rule
+      4. legacy pre-migration unscoped (``target_schema == ''``) shared rule
+
+    Rules learned against one explicit target schema never match a different
+    target schema; falling back only to ``''`` preserves pre-migration
+    production rules whose origin studies were already purged.
     """
     if not keys:
         return {}
     ts = normalize_target_schema(target_schema)
+    allowed_schemas = [ts, ""] if ts else [""]
     rows = (
         await db.execute(
             select(LearnedDecision).where(
                 LearnedDecision.kind == kind,
-                LearnedDecision.target_schema == ts,
+                LearnedDecision.target_schema.in_(allowed_schemas),
                 LearnedDecision.source_key.in_(keys),
                 (
                     (LearnedDecision.scope == "shared")
@@ -165,12 +174,17 @@ async def lookup_batch(
         )
     ).scalars().all()
 
+    def _priority(row_ts: str, row_scope: str) -> tuple[int, int]:
+        return (1 if (ts and row_ts == ts) else 0, 1 if row_scope == "personal" else 0)
+
     out: dict[str, dict[str, Any]] = {}
+    best_rank: dict[str, tuple[int, int]] = {}
     for r in rows:
-        prev = out.get(r.source_key)
-        # personal wins over shared
-        if prev is not None and prev["scope"] == "personal" and r.scope == "shared":
+        rank = _priority(r.target_schema, r.scope)
+        prev_rank = best_rank.get(r.source_key)
+        if prev_rank is not None and prev_rank >= rank:
             continue
+        best_rank[r.source_key] = rank
         out[r.source_key] = {
             "id": r.id,
             "scope": r.scope,

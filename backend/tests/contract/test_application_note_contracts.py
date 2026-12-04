@@ -66,7 +66,7 @@ async def app_env(database_url, monkeypatch):
     from fastapi import FastAPI
 
     from app.core.middleware import install_observability
-    from app.routers import admin, auth, export, harmonize, mappings, ontology, tokens
+    from app.routers import admin, auth, export, harmonize, mappings, ontology, tokens, ws
 
     app = FastAPI()
     install_observability(app)
@@ -78,6 +78,7 @@ async def app_env(database_url, monkeypatch):
         mappings.router,
         ontology.router,
         export.router,
+        ws.router,
     ):
         app.include_router(router)
 
@@ -366,3 +367,166 @@ async def test_anonymous_session_isolation_caps_samples_and_ttl_purge(app_env, m
             assert await s.get(Study, sid) is None
             assert await s.get(User, g2["user"]["id"]) is not None
             assert await s.get(User, first_real["user"]["id"]) is not None
+
+
+async def test_security_rbac_idor_token_scope_and_legacy_data_preservation(
+    app_env, monkeypatch
+):
+    """Regression suite for round-2 security, access-control, and data-preservation audit:
+    - GET /export/labeled is admin-only (blocks regular curators as well as guests)
+    - POST /mappings/{id}/llm rejects anonymous guests (prevents API-key billing abuse)
+    - POST /jobs/{study_id}/cancel is owner-scoped (404 for foreign curator/guest)
+    - Read-only personal API tokens (scope='read') cannot call mutating routes
+    - Expired anonymous sessions are rejected immediately by current_user()
+    - Legacy unscoped learned_decisions (target_schema='') remain active after upgrade,
+      while exact-schema rules take precedence over legacy rules and never leak across schemas.
+    """
+    make_client, domain = app_env
+    monkeypatch.setattr(settings_mod.settings, "gemini_api_key", "test-key", raising=False)
+
+    async with make_client() as c:
+        admin_user = await register_and_login(c, f"sec_admin@{domain}")
+        curator_a = await register_and_login(c, f"sec_cura@{domain}")
+        curator_b = await register_and_login(c, f"sec_curb@{domain}")
+        guest = (await c.post("/api/v1/auth/anonymous")).json()
+
+        admin_h = {"Authorization": f"Bearer {admin_user['access_token']}"}
+        ha = {"Authorization": f"Bearer {curator_a['access_token']}"}
+        hb = {"Authorization": f"Bearer {curator_b['access_token']}"}
+        hg = {"Authorization": f"Bearer {guest['access_token']}"}
+
+        # 1. Global labeled export is admin-only (cross-tenant raw sample data).
+        assert (await c.get("/api/v1/export/labeled", headers=ha)).status_code == 403
+        assert (await c.get("/api/v1/export/labeled", headers=hg)).status_code == 403
+        assert (await c.get("/api/v1/export/labeled", headers=admin_h)).status_code == 200
+
+        # 2. Seed a study + mapping for Curator A and verify cancel IDOR,
+        #    suggestions auth/IDOR, Content-Disposition sanitization, and LLM guest guard.
+        up = await c.post(
+            "/api/v1/harmonize",
+            headers=ha,
+            files={"file": ('evil;filename="pwn.exe".csv', b"SEX\nMale\n", "text/csv")},
+            data={"mode": "schema"},
+        )
+        assert up.status_code == 202
+        sid = up.json()["study_id"]
+        assert ";" not in sid and '"' not in sid
+
+        # Suggestions endpoint must require auth and enforce owner isolation.
+        assert (await c.get(f"/api/v1/mappings/{sid}/suggestions")).status_code == 401
+        assert (await c.get(f"/api/v1/mappings/{sid}/suggestions", headers=hb)).status_code == 404
+        assert (await c.get(f"/api/v1/mappings/{sid}/suggestions", headers=hg)).status_code == 404
+        assert (await c.get(f"/api/v1/mappings/{sid}/suggestions", headers=ha)).status_code == 200
+        assert (
+            await c.get(f"/api/v1/mappings/{sid}/suggestions?confidence_threshold=2.0", headers=ha)
+        ).status_code == 422
+
+        # Export Content-Disposition header is strictly quoted and sanitized.
+        report_res = await c.get(f"/api/v1/export/{sid}/report", headers=ha)
+        assert report_res.status_code == 200
+        cd = report_res.headers["content-disposition"]
+        assert cd.startswith('attachment; filename="') and cd.endswith('"')
+        assert "pwn.exe" not in cd or ";" not in cd.split('filename="', 1)[1]
+
+        # Foreign curator & guest cannot cancel Curator A's job (404 anti-enumeration).
+        assert (await c.post(f"/api/v1/jobs/{sid}/cancel", headers=hb)).status_code == 404
+        assert (await c.post(f"/api/v1/jobs/{sid}/cancel", headers=hg)).status_code == 404
+        # Owner can cancel their own job.
+        assert (await c.post(f"/api/v1/jobs/{sid}/cancel", headers=ha)).status_code == 202
+
+        # Guest cannot invoke paid Gemini LLM rematch even with a guest-owned mapping.
+        assert (await c.post("/api/v1/mappings/999999/llm", headers=hg)).status_code == 403
+
+        # Malformed/injected ontology ID is rejected at schema validation.
+        bad_onto = await c.patch(
+            "/api/v1/ontology/mappings/999999",
+            headers=ha,
+            json={"new_term": "Male", "new_id": "BAD\n#evil: true"},
+        )
+        assert bad_onto.status_code == 422
+
+        # 3. Read-only personal API token allows GET reads + WS ticket (carrying
+        #    scope='read'), blocks mutating POST/DELETE.
+        tok = (
+            await c.post("/api/v1/tokens", json={"scope": "read"}, headers=ha)
+        ).json()["token"]
+        read_h = {"Authorization": f"Bearer {tok}"}
+        assert (await c.get("/api/v1/studies", headers=read_h)).status_code == 200
+        assert (await c.delete(f"/api/v1/studies/{sid}", headers=read_h)).status_code == 403
+        assert (await c.post(f"/api/v1/studies/{sid}/complete", headers=read_h)).status_code == 403
+        ws_ticket_res = await c.post("/api/v1/ws/ticket", headers=read_h)
+        assert ws_ticket_res.status_code == 200
+        from app.core.jobs import redeem_ws_ticket_info
+
+        ticket = ws_ticket_res.json()["ticket"]
+        assert await redeem_ws_ticket_info(ticket) == (curator_a["user"]["id"], "read")
+        assert await redeem_ws_ticket_info(ticket) is None  # one-time atomic GETDEL
+
+        # Guest study with formula payload must NOT appear in admin global labeled export.
+        guest_up = await c.post(
+            "/api/v1/harmonize",
+            headers=hg,
+            files={"file": ("guest.csv", b"SEX\nMale\n", "text/csv")},
+            data={"mode": "schema"},
+        )
+        assert guest_up.status_code == 202
+        guest_sid = guest_up.json()["study_id"]
+        async with db_session.SessionLocal() as s:
+            s.add(
+                Mapping(
+                    study_id=guest_sid,
+                    raw_column="=HYPERLINK(\"http://evil\")",
+                    matched_field="sex",
+                    status="accepted",
+                    decision_source="human",
+                    confidence_score=1.0,
+                )
+            )
+            await s.commit()
+        global_csv = (await c.get("/api/v1/export/labeled", headers=admin_h)).text
+        assert guest_sid not in global_csv
+        assert "HYPERLINK" not in global_csv
+
+        # 4. Expired anonymous session is rejected immediately by current_user().
+        async with db_session.SessionLocal() as s:
+            expired_ts = datetime.now(timezone.utc) - timedelta(hours=48)
+            await s.execute(
+                sa.update(User)
+                .where(User.id == guest["user"]["id"])
+                .values(created_at=expired_ts)
+            )
+            await s.commit()
+        assert (await c.get("/api/v1/studies", headers=hg)).status_code == 401
+
+    # 5. Legacy unscoped learned_decisions (target_schema='') still apply post-migration,
+    #    and exact-schema rules override legacy rules without leaking to other schemas.
+    async with db_session.SessionLocal() as s:
+        uid = curator_a["user"]["id"]
+        legacy_key = ld_repo.schema_key("legacy_patient_sex")
+        override_key = ld_repo.schema_key("shared_col")
+        await ld_repo.record_personal(
+            s, owner_id=uid, kind="schema", target_schema="",
+            source_key=legacy_key, decision="accept", target_field="sex",
+        )
+        await ld_repo.record_personal(
+            s, owner_id=uid, kind="schema", target_schema="",
+            source_key=override_key, decision="accept", target_field="legacy_field",
+        )
+        await ld_repo.record_personal(
+            s, owner_id=uid, kind="schema", target_schema="gdc",
+            source_key=override_key, decision="accept", target_field="gdc_field",
+        )
+        await s.commit()
+
+        hits_gdc = await ld_repo.lookup_batch(
+            s, kind="schema", keys=[legacy_key, override_key], owner_id=uid, target_schema="gdc"
+        )
+        assert hits_gdc[legacy_key]["target_field"] == "sex"
+        assert hits_gdc[override_key]["target_field"] == "gdc_field"
+
+        hits_cbio = await ld_repo.lookup_batch(
+            s, kind="schema", keys=[legacy_key, override_key], owner_id=uid, target_schema="cbioportal"
+        )
+        assert hits_cbio[legacy_key]["target_field"] == "sex"
+        assert hits_cbio[override_key]["target_field"] == "legacy_field"
+

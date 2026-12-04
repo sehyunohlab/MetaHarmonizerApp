@@ -352,7 +352,10 @@ class HarmonizedTable:
     original: pd.DataFrame
 
     def to_csv(self) -> str:
-        return self.frame.to_csv(index=False)
+        safe_frame = self.frame.rename(
+            columns=lambda col: _guard_formula_injection(str(col))
+        )
+        return safe_frame.to_csv(index=False)
 
 
 def _text_view(raw_df: pd.DataFrame) -> pd.DataFrame:
@@ -1357,7 +1360,7 @@ async def export_labeled_dataset(
     writer = csv.DictWriter(buf, fieldnames=LABELED_FIELDNAMES, lineterminator="\n")
     writer.writeheader()
     for r in rows:
-        writer.writerow(r)
+        writer.writerow({k: _guard_formula_injection(v) for k, v in r.items()})
     return buf.getvalue()
 
 
@@ -1386,11 +1389,15 @@ async def _load_study_raw_df(study: dict[str, Any]) -> pd.DataFrame:
 async def export_all_labeled(
     db: AsyncSession, fmt: str = "csv", *, human_only: bool = False
 ) -> str:
-    """Every study's accepted mappings as one labeled dataset (G9/U16).
+    """Every registered study's accepted mappings as one labeled dataset (G9/U16).
 
-    Same row shape as the per-study export, prefixed with ``study_id``.
-    Per-study failures are skipped so one bad study can't abort the corpus."""
-    studies = await studies_repo.list_studies(db, owner_id=None)
+    Excludes ephemeral anonymous guest studies so unauthenticated visitors
+    cannot pollute shared training corpora. Same row shape as the per-study
+    export, prefixed with ``study_id``. Per-study failures are skipped so one
+    bad study can't abort the corpus."""
+    studies = await studies_repo.list_studies(
+        db, owner_id=None, exclude_anonymous=True
+    )
     all_rows: list[dict[str, Any]] = []
     for study in studies:
         sid = study.get("id")
@@ -1413,7 +1420,7 @@ async def export_all_labeled(
     writer = csv.DictWriter(buf, fieldnames=GLOBAL_LABELED_FIELDNAMES, lineterminator="\n")
     writer.writeheader()
     for r in all_rows:
-        writer.writerow(r)
+        writer.writerow({k: _guard_formula_injection(v) for k, v in r.items()})
     return buf.getvalue()
 
 
@@ -1461,19 +1468,36 @@ def _sssom_slug(value: str) -> str:
     return quote(str(value).strip(), safe="._-~")
 
 
+def _sssom_yaml_scalar(value: Any) -> str:
+    """Emit a safe YAML scalar (quoted via JSON when special YAML chars appear)."""
+    cleaned = _sssom_clean(value)
+    if not cleaned or any(ch in cleaned for ch in (":", "#", '"', "'", "[", "]", "{", "}", "&", "*", "!", "|", ">", "%", "@", "`")):
+        return json.dumps(cleaned, ensure_ascii=False)
+    return cleaned
+
+
+_CURIE_PREFIX_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,31}$")
+_CURIE_LOCAL_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
 def _normalize_curie(raw_id: str | None) -> str | None:
     if not raw_id:
         return None
     text = str(raw_id).strip()
-    if not text:
+    if not text or any(ch in text for ch in ("\r", "\n", "\t")):
         return None
     if ":" in text:
         prefix, local = text.split(":", 1)
-        if prefix and local:
+        if _CURIE_PREFIX_RE.fullmatch(prefix) and _CURIE_LOCAL_RE.fullmatch(local):
             return f"{prefix}:{local}"
+        return None
     if "_" in text:
         prefix, local = text.split("_", 1)
-        if prefix.isalpha() and local:
+        if (
+            prefix.isalpha()
+            and _CURIE_PREFIX_RE.fullmatch(prefix)
+            and _CURIE_LOCAL_RE.fullmatch(local)
+        ):
             return f"{prefix}:{local}"
     return None
 
@@ -1642,19 +1666,20 @@ def build_sssom_tsv(
 
     curie_map = dict(_DEFAULT_SSSOM_CURIE_MAP)
     for prefix in sorted(extra_prefixes):
-        curie_map[prefix] = f"http://purl.obolibrary.org/obo/{prefix}_"
+        if _CURIE_PREFIX_RE.fullmatch(prefix):
+            curie_map[prefix] = f"http://purl.obolibrary.org/obo/{prefix}_"
 
     date_str = mapping_date or date.today().isoformat()
     meta_lines = ["#curie_map:"]
     for prefix, uri in curie_map.items():
-        meta_lines.append(f"#  {prefix}: {uri}")
+        meta_lines.append(f"#  {_sssom_yaml_scalar(prefix)}: {_sssom_yaml_scalar(uri)}")
     meta_lines.extend(
         [
             f"#mapping_set_id: https://w3id.org/metaharmonizer/mappings/{safe_study}",
-            f"#mapping_set_title: MetaHarmonizer mappings for {_sssom_clean(study_name or study_id)}",
+            f"#mapping_set_title: {_sssom_yaml_scalar(f'MetaHarmonizer mappings for {study_name or study_id}')}",
             f"#mapping_date: {date_str}",
             "#mapping_tool: MetaHarmonizerApp",
-            f"#mapping_tool_version: {_sssom_clean(tool_version)}",
+            f"#mapping_tool_version: {_sssom_yaml_scalar(tool_version)}",
             "#license: https://opensource.org/licenses/MIT",
         ]
     )

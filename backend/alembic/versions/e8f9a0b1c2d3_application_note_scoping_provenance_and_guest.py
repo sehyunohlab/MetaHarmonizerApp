@@ -67,8 +67,44 @@ def upgrade() -> None:
     )
 
     # Backfill existing accepted/rejected rows conservatively:
-    # unreviewed accepted rows came from engine_auto; reviewed rows from human
-    # unless a kb_apply audit event recorded personal/shared rule application.
+    # 1. Rows applied by the two-layer curation KB (recorded in audit_events as
+    #    action='kb_apply' with details->>'curator' = 'learned:personal#...' / 'learned:shared#...').
+    # 2. Unreviewed accepted rows came from engine_auto.
+    # 3. Remaining reviewed rows came from human curation.
+    op.execute(
+        sa.text(
+            """
+            UPDATE mappings m
+            SET decision_source = CASE
+                WHEN (ae.details->>'curator') LIKE 'learned:personal#%' THEN 'personal_rule'
+                ELSE 'shared_rule'
+            END
+            FROM audit_events ae
+            WHERE ae.mapping_id = m.id
+              AND ae.study_id = m.study_id
+              AND ae.action = 'kb_apply'
+              AND m.decision_source IS NULL
+              AND m.reviewed_at IS NOT NULL
+            """
+        )
+    )
+    op.execute(
+        sa.text(
+            """
+            UPDATE ontology_mappings om
+            SET decision_source = CASE
+                WHEN (ae.details->>'curator') LIKE 'learned:personal#%' THEN 'personal_rule'
+                ELSE 'shared_rule'
+            END
+            FROM audit_events ae
+            WHERE ae.mapping_id = om.id
+              AND ae.study_id = om.study_id
+              AND ae.action = 'kb_apply'
+              AND om.decision_source IS NULL
+              AND om.reviewed_at IS NOT NULL
+            """
+        )
+    )
     op.execute(
         sa.text(
             "UPDATE mappings SET decision_source = 'engine_auto' "

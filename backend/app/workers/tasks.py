@@ -84,6 +84,27 @@ async def _set_status(study_id: str, status: str) -> None:
         await session.commit()
 
 
+def _load_study_table(file_path: str, suffix: str) -> tuple[pd.DataFrame, list[str], dict[str, str]]:
+    """Download, validate, and parse the uploaded table once per harmonize job."""
+    sep = "\t" if suffix in (".tsv", ".txt") else ","
+    with get_storage().local(file_path) as local_csv:
+        max_bytes = settings.max_upload_mb * 1024 * 1024
+        size = local_csv.stat().st_size
+        if size > max_bytes:
+            raise PermanentJobError(
+                f"Stored upload is {size} bytes, exceeding the {max_bytes}-byte limit."
+            )
+        raw_df = pd.read_csv(local_csv, sep=sep, low_memory=False)
+        if settings.max_upload_rows and len(raw_df) > settings.max_upload_rows:
+            raise PermanentJobError(
+                f"Stored upload has {len(raw_df)} rows, exceeding the "
+                f"{settings.max_upload_rows}-row limit."
+            )
+        str_df = pd.read_csv(local_csv, sep=sep, dtype=str, keep_default_na=True)
+    columns, value_fingerprints = proposal_cache.column_signatures_from_df(str_df)
+    return raw_df, columns, value_fingerprints
+
+
 def _run_pipeline(
     study_id: str,
     file_path: str,
@@ -96,6 +117,7 @@ def _run_pipeline(
     no_egress: bool = False,
     cached_schema: list[dict] | None = None,
     cached_ontology: list[dict] | None = None,
+    raw_df: pd.DataFrame | None = None,
 ) -> dict:
     """Synchronous, CPU-heavy engine work — executed in a worker thread.
 
@@ -120,67 +142,66 @@ def _run_pipeline(
     Returns the raw engine results; persistence happens back on the event loop
     via async repositories (a worker thread can't use the async session)."""
     sep = "\t" if suffix in (".tsv", ".txt") else ","
-    with get_storage().local(file_path) as local_csv:
-        max_bytes = settings.max_upload_mb * 1024 * 1024
-        size = local_csv.stat().st_size
-        if size > max_bytes:
-            raise PermanentJobError(
-                f"Stored upload is {size} bytes, exceeding the {max_bytes}-byte limit."
-            )
-        raw_df = pd.read_csv(local_csv, sep=sep, low_memory=False)
-        if settings.max_upload_rows and len(raw_df) > settings.max_upload_rows:
-            raise PermanentJobError(
-                f"Stored upload has {len(raw_df)} rows, exceeding the "
-                f"{settings.max_upload_rows}-row limit."
-            )
+    scope = {c.strip() for c in (ontology_columns or []) if c and c.strip()}
+    need_schema_run = cached_schema is None and mode in ("both", "schema", "ontology")
 
-        scope = {c.strip() for c in (ontology_columns or []) if c and c.strip()}
+    schema_results: list[dict] = []
+    onto_results: list[dict] = []
+    schema_all: list[dict] = cached_schema if cached_schema is not None else []
 
-        schema_results: list[dict] = []
-        onto_results: list[dict] = []
+    if raw_df is None or need_schema_run:
+        with get_storage().local(file_path) as local_csv:
+            if raw_df is None:
+                max_bytes = settings.max_upload_mb * 1024 * 1024
+                size = local_csv.stat().st_size
+                if size > max_bytes:
+                    raise PermanentJobError(
+                        f"Stored upload is {size} bytes, exceeding the {max_bytes}-byte limit."
+                    )
+                raw_df = pd.read_csv(local_csv, sep=sep, low_memory=False)
+                if settings.max_upload_rows and len(raw_df) > settings.max_upload_rows:
+                    raise PermanentJobError(
+                        f"Stored upload has {len(raw_df)} rows, exceeding the "
+                        f"{settings.max_upload_rows}-row limit."
+                    )
+            if need_schema_run:
+                curated_df = pd.read_csv(curated_path, low_memory=False)
+                schema_all = get_engine().harmonize_schema(
+                    raw_df,
+                    curated_df,
+                    csv_path=str(local_csv),
+                    target_schema=target_schema,
+                    schema_version_path=curated_path,
+                    no_egress=bool(no_egress or settings.nci_offline_only),
+                )
 
-        # Schema mapping is needed for every mode except a pure ontology run with
-        # no work — even "ontology" needs it to resolve each column's curated
-        # field so the value pass routes to the right vocabulary.
-        schema_all: list[dict] = cached_schema if cached_schema is not None else []
-        if cached_schema is None and mode in ("both", "schema", "ontology"):
-            curated_df = pd.read_csv(curated_path, low_memory=False)
-            schema_all = get_engine().harmonize_schema(
-                raw_df,
-                curated_df,
-                csv_path=str(local_csv),
-                target_schema=target_schema,
-                schema_version_path=curated_path,
-                no_egress=bool(no_egress or settings.nci_offline_only),
-            )
+    # Only "both" and "schema" expose the schema mappings to the curator.
+    if mode in ("both", "schema"):
+        schema_results = schema_all
 
-        # Only "both" and "schema" expose the schema mappings to the curator.
-        if mode in ("both", "schema"):
-            schema_results = schema_all
+    if cached_ontology is not None:
+        onto_results = cached_ontology
+    elif mode in ("both", "ontology"):
+        schema_for_onto = schema_all
+        if scope:
+            schema_for_onto = [
+                m for m in schema_all if m.get("raw_column") in scope
+            ]
+        onto_results = (
+            get_engine().map_values(raw_df, schema_for_onto, target_schema=target_schema) or []
+        )
 
-        if cached_ontology is not None:
-            onto_results = cached_ontology
-        elif mode in ("both", "ontology"):
-            schema_for_onto = schema_all
-            if scope:
-                schema_for_onto = [
-                    m for m in schema_all if m.get("raw_column") in scope
-                ]
-            onto_results = (
-                get_engine().map_values(raw_df, schema_for_onto, target_schema=target_schema) or []
-            )
-
-        return {
-            "schema_results": schema_results,
-            "onto_results": onto_results,
-            "mode": mode,
-            "columns": len(schema_results),
-            "rows": int(len(raw_df)),
-            "ontology_values": len(onto_results),
-            "cache_schema_results": schema_all,
-            "schema_cache_hit": cached_schema is not None,
-            "ontology_cache_hit": cached_ontology is not None,
-        }
+    return {
+        "schema_results": schema_results,
+        "onto_results": onto_results,
+        "mode": mode,
+        "columns": len(schema_results),
+        "rows": int(len(raw_df)),
+        "ontology_values": len(onto_results),
+        "cache_schema_results": schema_all,
+        "schema_cache_hit": cached_schema is not None,
+        "ontology_cache_hit": cached_ontology is not None,
+    }
 
 
 async def run_harmonize(
@@ -233,6 +254,9 @@ async def run_harmonize(
         await _emit(study_id, stage="schema", message=_schema_msg, pct=30)
 
         effective_no_egress = bool(no_egress or settings.nci_offline_only)
+        raw_df, columns, value_fingerprints = await anyio.to_thread.run_sync(
+            _load_study_table, file_path, suffix
+        )
         async with SessionLocal() as session:
             study = await studies_repo.get_study(session, study_id)
             if study is None:
@@ -245,9 +269,6 @@ async def run_harmonize(
                 target_schema=target_schema,
                 engine_version=health.version,
                 nci_offline=effective_no_egress,
-            )
-            columns, value_fingerprints = await anyio.to_thread.run_sync(
-                proposal_cache.read_column_signatures, file_path, suffix
             )
             schema_key_map = proposal_cache.schema_keys(columns, value_fingerprints)
             schema_cached = await proposal_repo.lookup(
@@ -264,9 +285,8 @@ async def run_harmonize(
             if cached_schema is not None and mode in ("both", "ontology"):
                 ontology_inputs = await anyio.to_thread.run_sync(
                     functools.partial(
-                        proposal_cache.ontology_inputs,
-                        file_path,
-                        suffix,
+                        proposal_cache.ontology_inputs_from_df,
+                        raw_df,
                         cached_schema,
                         ontology_columns,
                         target_schema,
@@ -298,6 +318,7 @@ async def run_harmonize(
                 no_egress=effective_no_egress,
                 cached_schema=cached_schema,
                 cached_ontology=cached_ontology,
+                raw_df=raw_df,
             )
         )
         await _checkpoint(study_id)
@@ -332,7 +353,14 @@ async def run_harmonize(
             await session.flush()
             from app.services.learned_apply import apply_learned_decisions
 
-            n_kb = await apply_learned_decisions(session, study_id, owner_id)
+            n_kb = await apply_learned_decisions(
+                session,
+                study_id,
+                owner_id,
+                target_schema=(
+                    None if study.get("schema_version_id") else target_schema
+                ),
+            )
             await session.commit()
         if n_kb:
             logger.info("kb: pre-applied %d learned decision(s) for study %s",
