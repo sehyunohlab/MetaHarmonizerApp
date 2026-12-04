@@ -24,7 +24,12 @@ test.describe('anonymous no-login workflow', () => {
     await expect(page).toHaveURL(/\/upload$/, { timeout: 15_000 });
     await expect(page.getByText(/Guest workspace/i)).toBeVisible();
     await expect(page.getByText(/Try an executable public sample/i)).toBeVisible();
-    await expect(page.getByText(/Data handling, external services/i)).toBeVisible();
+
+    // Verify dedicated About & Privacy page is linked from the footer.
+    await page.getByRole('link', { name: /About & Privacy/i }).click();
+    await expect(page).toHaveURL(/\/about$/);
+    await expect(page.getByText(/Data handling & retention/i)).toBeVisible();
+    await page.goto('/upload');
 
     // Execute the first bundled public sample via the real backend pipeline.
     const harmonizeResponse = page.waitForResponse(

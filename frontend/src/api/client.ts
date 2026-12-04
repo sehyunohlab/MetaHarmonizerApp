@@ -33,6 +33,8 @@ export interface ServerConfig {
     llm_enabled: boolean;
     /** True when outbound NCI EVS REST lookups are disabled server-wide. */
     nci_offline_only?: boolean;
+    /** True only when external Stage-2 NCI EVS web lookups are actively enabled on the server. */
+    nci_evs_enabled?: boolean;
     /** True when isolated no-login guest sessions are enabled. */
     anonymous_access_enabled?: boolean;
     anonymous_session_ttl_hours?: number;

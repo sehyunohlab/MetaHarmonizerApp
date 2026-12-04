@@ -1,4 +1,4 @@
-import { Routes, Route, NavLink, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Routes, Route, NavLink, Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Upload, Table2, BarChart3, Download, Shield, Activity } from 'lucide-react';
 import { lazy, Suspense, type ComponentType, type ReactNode } from 'react';
 import Brand from './components/Brand';
@@ -26,6 +26,7 @@ const ExportPage = lazy(() => import('./pages/ExportPage'));
 const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 const AdminPage = lazy(() => import('./pages/AdminPage'));
 const ActivityPage = lazy(() => import('./pages/ActivityPage'));
+const AboutPage = lazy(() => import('./pages/AboutPage'));
 
 const NAV_ITEMS: {
   to: string;
@@ -174,30 +175,30 @@ function AppLayout({ children }: { children: ReactNode }) {
 
       <TopNav />
       {isGuest && (
-        <div className="sticky top-16 z-30 flex flex-wrap items-center justify-center gap-x-1.5 border-b border-amber-200 bg-amber-50/95 px-4 py-2 text-center text-xs font-medium text-amber-900 backdrop-blur-sm dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-          <span>Guest workspace (isolated, auto-purged after 24h) — upload or run samples, review, preview, and export.</span>
+        <div className="border-b border-slate-200/80 bg-slate-100/80 px-4 py-1.5 text-center text-xs text-slate-600 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-300">
+          <span>Guest workspace (isolated · auto-purged after 24h) — </span>
           <button
             type="button"
             onClick={async () => {
               await exitGuest();
               navigate('/register');
             }}
-            className="font-semibold underline underline-offset-2 hover:text-amber-950"
+            className="font-semibold text-primary-600 hover:underline dark:text-primary-400"
           >
-            Create an account
+            create an account
           </button>
-          <span>or</span>
+          <span> or </span>
           <button
             type="button"
             onClick={async () => {
               await exitGuest();
               navigate('/login');
             }}
-            className="font-semibold underline underline-offset-2 hover:text-amber-950"
+            className="font-semibold text-primary-600 hover:underline dark:text-primary-400"
           >
             sign in
           </button>
-          <span>to save persistent personal/shared curation rules.</span>
+          <span> to keep studies and personal curation rules.</span>
         </div>
       )}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8">
@@ -205,8 +206,43 @@ function AppLayout({ children }: { children: ReactNode }) {
           <div className="animate-fade-in">{children}</div>
         </Suspense>
       </main>
+      <footer className="border-t border-slate-200/70 bg-white/60 backdrop-blur-xs dark:border-slate-800/80 dark:bg-slate-900/50">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3.5 text-xs text-slate-500 sm:px-6 lg:px-8 dark:text-slate-400">
+          <span>MetaHarmonizer · De-identified metadata only · Local server processing</span>
+          <nav className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <Link to="/about" className="font-medium transition hover:text-slate-900 dark:hover:text-slate-100">
+              About &amp; Privacy
+            </Link>
+            <a
+              href="https://github.com/sehyunohlab/MetaHarmonizerApp/blob/main/docs/curator-guide.md"
+              target="_blank"
+              rel="noreferrer"
+              className="transition hover:text-slate-900 dark:hover:text-slate-100"
+            >
+              Curator Guide
+            </a>
+            <a
+              href="https://github.com/sehyunohlab/MetaHarmonizerApp/blob/main/LICENSE"
+              target="_blank"
+              rel="noreferrer"
+              className="transition hover:text-slate-900 dark:hover:text-slate-100"
+            >
+              MIT License
+            </a>
+          </nav>
+        </div>
+      </footer>
     </div>
   );
+}
+
+/** Render a public page inside the app shell when signed in, or standalone when logged out. */
+function MaybeShell({ children }: { children: ReactNode }) {
+  const { isAuthenticated } = useAuth();
+  if (isAuthenticated) {
+    return <AppLayout>{children}</AppLayout>;
+  }
+  return <Suspense fallback={<LoadingBlock />}>{children}</Suspense>;
 }
 
 /** Wrap an authenticated, shell-rendered page. */
@@ -238,6 +274,8 @@ export default function App() {
       <Route path="/verify" element={<VerifyEmailPage />} />
       <Route path="/forgot" element={<PublicOnly><ForgotPasswordPage /></PublicOnly>} />
       <Route path="/reset" element={<ResetPasswordPage />} />
+      <Route path="/about" element={<MaybeShell><AboutPage /></MaybeShell>} />
+      <Route path="/privacy" element={<Navigate to="/about" replace />} />
 
       <Route path="/" element={<Navigate to="/upload" replace />} />
       <Route path="/upload" element={<Shell role="curator"><UploadPage /></Shell>} />

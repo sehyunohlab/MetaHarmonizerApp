@@ -2,6 +2,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import { Check, ChevronRight, Loader2, Pencil, X } from 'lucide-react';
 import type { OntologyMapping } from '../../api/types';
 import ConfidenceBadge from '../../components/ConfidenceBadge';
+import ProvenanceBadge from '../../components/ProvenanceBadge';
 import StatusBadge from '../../components/StatusBadge';
 import { Card, CardBody } from '../../components/ui/Card';
 import type { EditState, StatusFilter } from './types';
@@ -59,6 +60,7 @@ export function MatchedMappingsList({
                     </div>
                     <ConfidenceBadge score={om.confidence_score} size="sm" />
                     <StatusBadge status={om.status} />
+                    <ProvenanceBadge source={om.decision_source} status={om.status} />
                     <div className="flex items-center gap-1">
                       {isBusy ? (
                         <Loader2 className="h-4 w-4 animate-spin text-slate-400" />

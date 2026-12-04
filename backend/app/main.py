@@ -5,6 +5,7 @@ Main entry point. Configures logging, the unified error envelope + request-id
 middleware, then registers all routers.
 """
 
+import os
 import threading
 from contextlib import asynccontextmanager
 
@@ -164,10 +165,20 @@ async def health():
 @app.get("/api/v1/config", tags=["config"])
 async def config():
     """Public feature flags and data-handling metadata the SPA reads."""
+    # Upstream metaharmonizer >= def791593fca disables live NCI EVS Stage-2
+    # lookups by default unless SM_NCI_ONTOLOGY is explicitly opted in.
+    nci_opted_in = os.getenv("SM_NCI_ONTOLOGY", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    nci_evs_enabled = nci_opted_in and not settings.nci_offline_only
     return {
         "auth_mode": settings.auth_mode,
         "llm_enabled": settings.llm_enabled,
         "nci_offline_only": settings.nci_offline_only,
+        "nci_evs_enabled": nci_evs_enabled,
         "anonymous_access_enabled": settings.anonymous_access_enabled,
         "anonymous_session_ttl_hours": settings.anonymous_session_ttl_hours,
         "anonymous_max_upload_mb": settings.anonymous_max_upload_mb,
