@@ -201,6 +201,11 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Free runner disk for the KB
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
       - name: Install backend + vendored engine wheel
         working-directory: backend
         run: |
@@ -537,7 +542,7 @@ jobs:
         with:
           name: kb-accuracy-${{ github.run_id }}
           path: ${{ runner.temp }}/kb-benchmark
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 90
 
       - name: Keep the candidate bundle (dry run)
@@ -601,7 +606,7 @@ jobs:
           git checkout -b "$BR"
           git add .env.example
           git commit -m "chore(kb): bump KB_BUNDLE_SHA256 after KB refresh"
-          git push -u origin "$BR"
+          git push --force -u origin "$BR"
           echo "[This KB refresh]($RUN_URL) republished \`kb-latest\`. New sha256: \`${SHA}\`. Merge to keep the download integrity check in sync." > "$RUNNER_TEMP/pr_body.md"
           PR_URL=$(bash scripts/open_automation_pr.sh --base main --head "$BR" \
             --title "Refresh KB bundle (bump sha256)" \

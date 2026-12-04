@@ -205,7 +205,8 @@ def deployment_pause_limit_minutes() -> float:
 def database_metrics(repo: Path) -> dict[str, int]:
     sql = """select json_build_object(
       'database_bytes', pg_database_size(current_database()),
-    'registered_users', (select count(*) from users),
+      'registered_users', (select count(*) from users where is_anonymous is false),
+      'anonymous_users', (select count(*) from users where is_anonymous is true),
       'studies', (select count(*) from studies),
       'queued_jobs', (select count(*) from job_runs where state='queued'),
       'oldest_queued_seconds', (select coalesce(round(extract(epoch from now() - min(created_at))), 0) from job_runs where state='queued'),
