@@ -42,6 +42,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
       - name: Verify unused NLTK dependency stays removed
         run: python scripts/strip_unused_nltk_dependency.py
       - name: Normalize local wheel path

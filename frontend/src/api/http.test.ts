@@ -1,13 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { bootstrapSession } from './auth';
 import {
   ApiError,
   apiFetch,
   apiFetchResponse,
   getAccessToken,
-  isGuestMode,
   onTokenChange,
   setAccessToken,
-  setGuestMode,
 } from './http';
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -19,7 +18,6 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 afterEach(() => {
   setAccessToken(null);
-  setGuestMode(false);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -113,30 +111,42 @@ describe('apiFetch', () => {
   });
 });
 
-describe('guest preview gate', () => {
-  it('toggles the guest flag', () => {
-    expect(isGuestMode()).toBe(false);
-    setGuestMode(true);
-    expect(isGuestMode()).toBe(true);
+describe('bootstrapSession', () => {
+  it('skips /auth/me when refresh fails in jwt mode (no spurious 401 or anon rate-limit hit)', async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url === '/api/v1/auth/refresh') {
+        return Promise.resolve(jsonResponse({ error: { code: 'UNAUTHORIZED', message: 'no cookie' } }, 401));
+      }
+      if (url === '/api/v1/config') {
+        return Promise.resolve(jsonResponse({ auth_mode: 'jwt', llm_enabled: false }));
+      }
+      throw new Error(`unexpected fetch to ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(bootstrapSession()).resolves.toBeNull();
+    expect(fetchMock.mock.calls.map(([u]) => u)).toEqual([
+      '/api/v1/auth/refresh',
+      '/api/v1/config',
+    ]);
   });
 
-  it('blocks writes without touching the network', async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
-    setGuestMode(true);
-    await expect(apiFetch('/mappings/1/accept', { method: 'POST' })).rejects.toMatchObject({
-      code: 'GUEST_PREVIEW',
+  it('probes /auth/me when server advertises auth_mode=none (local dev)', async () => {
+    const devUser = { id: 1, email: 'dev@local', name: 'Dev', role: 'admin', is_active: true };
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url === '/api/v1/auth/refresh') {
+        return Promise.resolve(jsonResponse({ error: { code: 'UNAUTHORIZED', message: 'no cookie' } }, 401));
+      }
+      if (url === '/api/v1/config') {
+        return Promise.resolve(jsonResponse({ auth_mode: 'none', llm_enabled: false }));
+      }
+      if (url === '/api/v1/auth/me') {
+        return Promise.resolve(jsonResponse(devUser));
+      }
+      throw new Error(`unexpected fetch to ${url}`);
     });
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
+    vi.stubGlobal('fetch', fetchMock);
 
-  it('blocks unknown reads without touching the network', async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
-    setGuestMode(true);
-    await expect(apiFetch('/definitely/not/a/fixture')).rejects.toMatchObject({
-      code: 'GUEST_PREVIEW',
-    });
-    expect(fetchMock).not.toHaveBeenCalled();
+    await expect(bootstrapSession()).resolves.toEqual(devUser);
   });
 });

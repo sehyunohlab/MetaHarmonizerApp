@@ -56,9 +56,14 @@ class User(Base, TimestampMixin):
     admin_requested: Mapped[bool] = mapped_column(
         nullable=False, default=False, server_default="false"
     )
+    # Ephemeral no-login session account (isolated per visitor, auto-purged).
+    is_anonymous: Mapped[bool] = mapped_column(
+        nullable=False, default=False, server_default="false"
+    )
 
     __table_args__ = (
         CheckConstraint("role in ('curator','admin')", name="role_valid"),
+        Index("ix_users_anonymous_created", "is_anonymous", "created_at"),
     )
 
 
@@ -108,13 +113,14 @@ class Study(Base, TimestampMixin, OptimisticVersionMixin):
     __tablename__ = "studies"
     __table_args__ = (
         # Idempotency: at most one ACTIVE (pre-review) study per (owner, upload
-        # content-hash) — blocks accidental duplicates from a double-click or a
-        # network retry, while still allowing the same file to be re-harmonized
-        # once the prior run leaves these states.
+        # content-hash, dedup_scope) — blocks accidental duplicates from a
+        # double-click or a network retry, while allowing the same file to run
+        # concurrently against different target schemas, modes, or options.
         Index(
             "uq_studies_active_content",
             "owner_id",
             "content_sha256",
+            "dedup_scope",
             unique=True,
             postgresql_where=text("status in ('pending','queued','processing')"),
         ),
@@ -128,6 +134,11 @@ class Study(Base, TimestampMixin, OptimisticVersionMixin):
     file_path: Mapped[str | None] = mapped_column(Text)
     # sha256 of the uploaded file bytes — backs the active-dedup index above.
     content_sha256: Mapped[str | None] = mapped_column(String(64))
+    # Fingerprint of (target_schema, schema_version_id, mode, ontology_columns,
+    # no_egress) so the same file submitted with different settings doesn't collide.
+    dedup_scope: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="", server_default=""
+    )
     row_count: Mapped[int | None] = mapped_column(Integer)
     column_count: Mapped[int | None] = mapped_column(Integer)
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
@@ -162,6 +173,9 @@ class Mapping(Base, TimestampMixin, OptimisticVersionMixin):
     method: Mapped[str | None] = mapped_column(String(40))
     alternatives: Mapped[list | None] = mapped_column(JSONB)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    # Explicit provenance for accepted/rejected decisions:
+    # 'human' | 'personal_rule' | 'shared_rule' | 'engine_auto' (NULL while pending).
+    decision_source: Mapped[str | None] = mapped_column(String(20))
     curator_field: Mapped[str | None] = mapped_column(Text)
     curator_note: Mapped[str | None] = mapped_column(Text)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -173,6 +187,11 @@ class Mapping(Base, TimestampMixin, OptimisticVersionMixin):
         Index("ix_mappings_study_id", "study_id"),
         CheckConstraint(
             "status in ('pending','accepted','rejected','new_field')", name="status_valid"
+        ),
+        CheckConstraint(
+            "decision_source is null or decision_source in "
+            "('human','personal_rule','shared_rule','engine_auto')",
+            name="mapping_decision_source_valid",
         ),
     )
 
@@ -212,12 +231,21 @@ class OntologyMapping(Base, TimestampMixin, OptimisticVersionMixin):
     ontology_id: Mapped[str | None] = mapped_column(String(100))
     confidence_score: Mapped[float | None] = mapped_column(Float)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    # Explicit provenance: 'human' | 'personal_rule' | 'shared_rule' | 'engine_auto'.
+    decision_source: Mapped[str | None] = mapped_column(String(20))
     curator_term: Mapped[str | None] = mapped_column(Text)
     curator_id: Mapped[str | None] = mapped_column(String(100))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
-    __table_args__ = (Index("ix_ontology_mappings_study_id", "study_id"),)
+    __table_args__ = (
+        Index("ix_ontology_mappings_study_id", "study_id"),
+        CheckConstraint(
+            "decision_source is null or decision_source in "
+            "('human','personal_rule','shared_rule','engine_auto')",
+            name="ontology_decision_source_valid",
+        ),
+    )
 
 
 # Two-layer curation KB (ADR-0002 — learned curator decisions)
@@ -226,8 +254,10 @@ class LearnedDecision(Base, TimestampMixin):
 
     A ``personal`` row applies only for its owning curator; a ``shared`` row
     (admin-promoted, ``owner_id`` NULL) applies for everyone. When both match,
-    the personal row wins for that curator. ``source_key`` is a normalized
-    lookup key: the raw column name for ``kind='schema'`` and
+    the personal row wins for that curator. Rows are scoped by
+    ``target_schema`` so rules learned on one standard (e.g. ``cbioportal``)
+    cannot collide with another (e.g. ``gdc`` or ``cmd``). ``source_key`` is a
+    normalized lookup key: the raw column name for ``kind='schema'`` and
     ``'field_name::normalized_raw_value'`` for ``kind='ontology'``.
     """
 
@@ -239,6 +269,9 @@ class LearnedDecision(Base, TimestampMixin):
         ForeignKey("users.id", ondelete="CASCADE")
     )
     kind: Mapped[str] = mapped_column(String(10), nullable=False)  # schema|ontology
+    target_schema: Mapped[str] = mapped_column(
+        String(100), nullable=False, default="", server_default=""
+    )
     source_key: Mapped[str] = mapped_column(Text, nullable=False)
     decision: Mapped[str] = mapped_column(String(10), nullable=False)  # accept|reject
     target_field: Mapped[str | None] = mapped_column(Text)
@@ -256,14 +289,14 @@ class LearnedDecision(Base, TimestampMixin):
         # Partial unique indexes: NULL owner_id on shared rows would defeat a
         # plain composite UNIQUE (NULLs compare distinct), so scope them.
         Index(
-            "uq_learned_personal", "owner_id", "kind", "source_key",
+            "uq_learned_personal", "owner_id", "kind", "target_schema", "source_key",
             unique=True, postgresql_where=text("scope = 'personal'"),
         ),
         Index(
-            "uq_learned_shared", "kind", "source_key",
+            "uq_learned_shared", "kind", "target_schema", "source_key",
             unique=True, postgresql_where=text("scope = 'shared'"),
         ),
-        Index("ix_learned_decisions_lookup", "kind", "source_key"),
+        Index("ix_learned_decisions_lookup", "kind", "target_schema", "source_key"),
         CheckConstraint("scope in ('personal','shared')", name="learned_scope_valid"),
         CheckConstraint("kind in ('schema','ontology')", name="learned_kind_valid"),
         CheckConstraint("decision in ('accept','reject')", name="learned_decision_valid"),
@@ -276,6 +309,9 @@ class LearnedDecisionDismissal(Base, TimestampMixin):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     candidate_key: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    target_schema: Mapped[str] = mapped_column(
+        String(100), nullable=False, default="", server_default=""
+    )
     source_key: Mapped[str] = mapped_column(Text, nullable=False)
     decision: Mapped[str] = mapped_column(String(10), nullable=False)
     target_field: Mapped[str | None] = mapped_column(Text)
@@ -286,7 +322,7 @@ class LearnedDecisionDismissal(Base, TimestampMixin):
     )
 
     __table_args__ = (
-        Index("ix_learned_dismissals_source", "kind", "source_key"),
+        Index("ix_learned_dismissals_source", "kind", "target_schema", "source_key"),
         CheckConstraint("kind in ('schema','ontology')", name="learned_dismissal_kind_valid"),
         CheckConstraint("decision in ('accept','reject')", name="learned_dismissal_decision_valid"),
     )
@@ -490,6 +526,9 @@ class FederationMapping(Base):
     )
     source_instance: Mapped[str] = mapped_column(String(120), nullable=False)
     record_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    target_schema: Mapped[str] = mapped_column(
+        String(100), nullable=False, default="", server_default=""
+    )
     raw_key: Mapped[str] = mapped_column(Text, nullable=False)
     decision: Mapped[str] = mapped_column(
         String(10), nullable=False, default="accept", server_default="accept"
@@ -505,14 +544,11 @@ class FederationMapping(Base):
     parent: Mapped["FederationImport"] = relationship(back_populates="mappings")
 
     __table_args__ = (
-        CheckConstraint("decision in ('accept','reject')", name="fed_mapping_decision_valid"),
-    )
-
-    __table_args__ = (
         UniqueConstraint(
             "source_instance", "dedup_key", name="federation_mapping_source_dedup"
         ),
         Index("ix_federation_mappings_import_id", "import_id"),
+        CheckConstraint("decision in ('accept','reject')", name="fed_mapping_decision_valid"),
         CheckConstraint(
             "record_type in ('schema_mapping','ontology_mapping')",
             name="fed_mapping_type_valid",

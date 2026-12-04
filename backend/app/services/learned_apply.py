@@ -17,21 +17,52 @@ from app.repositories import audit as audit_repo
 from app.repositories import learned_decisions as ld_repo
 from app.repositories import mappings as mappings_repo
 from app.repositories import ontology as ontology_repo
+from app.repositories import schema_versions as schema_versions_repo
 from app.repositories import studies as studies_repo
+from app.repositories import users as users_repo
 from app.services.ontology_rerun import rerun_column_ontology
 
 logger = logging.getLogger(__name__)
 
 
+async def resolve_study_target_schema(
+    db: AsyncSession, study: dict | None
+) -> str:
+    """Resolve the normalized target_schema string for a study, or ``''``."""
+    if not study or not study.get("schema_version_id"):
+        return ""
+    version = await schema_versions_repo.get_by_id(db, study["schema_version_id"])
+    return ld_repo.normalize_target_schema(version.target_schema if version else "")
+
+
 async def apply_learned_decisions(
-    db: AsyncSession, study_id: str, owner_id: int | None
+    db: AsyncSession,
+    study_id: str,
+    owner_id: int | None,
+    *,
+    target_schema: str | None = None,
 ) -> int:
     """Pre-apply remembered decisions to ``study_id``'s pending mappings.
+
+    Scoped to the study's ``target_schema`` so rules learned on one standard
+    never collide when harmonizing against another. Anonymous sessions do not
+    participate in persistent Personal/Shared learned knowledge.
 
     Returns the number of rows the KB touched. The caller commits.
     """
     if owner_id is None:
         return 0
+
+    owner = await users_repo.get_by_id(db, owner_id)
+    if owner is not None and getattr(owner, "is_anonymous", False):
+        return 0
+
+    study = await studies_repo.get_study(db, study_id)
+    effective_schema = (
+        ld_repo.normalize_target_schema(target_schema)
+        if target_schema is not None
+        else await resolve_study_target_schema(db, study)
+    )
 
     applied = 0
 
@@ -43,7 +74,11 @@ async def apply_learned_decisions(
         if m.get("raw_column")
     }
     schema_hits = await ld_repo.lookup_batch(
-        db, kind="schema", keys=list(set(schema_keys.values())), owner_id=owner_id
+        db,
+        kind="schema",
+        keys=list(set(schema_keys.values())),
+        owner_id=owner_id,
+        target_schema=effective_schema,
     )
     schema_sync: list[tuple[dict, str | None]] = []
     for m in schema:
@@ -52,17 +87,25 @@ async def apply_learned_decisions(
         hit = schema_hits.get(schema_keys.get(m["id"]))
         if not hit:
             continue
+        source_tag = "personal_rule" if hit["scope"] == "personal" else "shared_rule"
         if hit["decision"] == "reject":
             await mappings_repo.update_mapping_status(
-                db, m["id"], "rejected", reviewed_by=owner_id
+                db,
+                m["id"],
+                "rejected",
+                reviewed_by=owner_id,
+                decision_source=source_tag,
             )
             schema_sync.append((m, None))
         else:
             target_field = hit.get("target_field") or m.get("matched_field")
             await mappings_repo.update_mapping_status(
-                db, m["id"], "accepted",
+                db,
+                m["id"],
+                "accepted",
                 curator_field=target_field or None,
                 reviewed_by=owner_id,
+                decision_source=source_tag,
             )
             schema_sync.append((m, target_field))
         await audit_repo.add_audit_entry(
@@ -72,7 +115,6 @@ async def apply_learned_decisions(
         )
         applied += 1
 
-    study = await studies_repo.get_study(db, study_id)
     for mapping, new_field in schema_sync:
         await rerun_column_ontology(
             db,
@@ -90,7 +132,11 @@ async def apply_learned_decisions(
         for o in onto
     }
     onto_hits = await ld_repo.lookup_batch(
-        db, kind="ontology", keys=list(set(onto_keys.values())), owner_id=owner_id
+        db,
+        kind="ontology",
+        keys=list(set(onto_keys.values())),
+        owner_id=owner_id,
+        target_schema=effective_schema,
     )
     for o in onto:
         if o.get("reviewed_at"):
@@ -98,16 +144,24 @@ async def apply_learned_decisions(
         hit = onto_hits.get(onto_keys.get(o["id"]))
         if not hit:
             continue
+        source_tag = "personal_rule" if hit["scope"] == "personal" else "shared_rule"
         if hit["decision"] == "reject":
             await ontology_repo.update_ontology_mapping(
-                db, o["id"], status="rejected", reviewed_by=owner_id
+                db,
+                o["id"],
+                status="rejected",
+                reviewed_by=owner_id,
+                decision_source=source_tag,
             )
         else:
             await ontology_repo.update_ontology_mapping(
-                db, o["id"], status="accepted",
+                db,
+                o["id"],
+                status="accepted",
                 curator_term=hit.get("target_term"),
                 curator_id=hit.get("target_id"),
                 reviewed_by=owner_id,
+                decision_source=source_tag,
             )
         await audit_repo.add_audit_entry(
             db, study_id=study_id, action="kb_apply", mapping_id=o["id"],

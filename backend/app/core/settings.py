@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     # is flagged for review ("pending"). Env-tunable per the spec's auto-accept /
     # flag-for-review bands (configurable via env var + restart).
     auto_accept_threshold: float = 0.9
+    # Strict no-egress / offline mode for NCI EVS REST lookups during Stage-2
+    # schema mapping: serves cached local/Redis hits and never makes outbound
+    # HTTP calls to api-evsrest.nci.nih.gov.
+    nci_offline_only: bool = False
     gemini_api_key: str | None = None
     umls_api_key: str | None = None
 
@@ -103,6 +107,15 @@ class Settings(BaseSettings):
     login_lockout_min: int = 15
     # Reject signups whose password appears in a known breach (HIBP, fail-open).
     hibp_check: bool = True
+    # Ephemeral no-login sessions (Bioinformatics Application Notes access):
+    # each visitor gets an isolated anonymous principal backed by an httpOnly
+    # cookie with strict upload/row/job caps and automatic TTL purge.
+    anonymous_access_enabled: bool = True
+    anonymous_session_ttl_hours: int = 24
+    anonymous_max_upload_mb: int = 5
+    anonymous_max_upload_rows: int = 500
+    anonymous_max_active_jobs: int = 1
+    anonymous_max_studies: int = 3
 
     # ── Web / CORS ──────────────────────────────────────────────────────────
     cors_origins: str = "http://localhost:5173,http://localhost:8080"
@@ -114,6 +127,7 @@ class Settings(BaseSettings):
     # polled, so a tight budget would 429 legitimate use. Anonymous traffic
     # (login/register) stays small to blunt credential-stuffing.
     rate_limit_auth: int = 600
+    rate_limit_guest: int = 120
     rate_limit_anon: int = 20
     rate_limit_window_sec: int = 60
 

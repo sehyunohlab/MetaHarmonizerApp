@@ -60,6 +60,7 @@ class UserOut(BaseModel):
     email_verified: bool
     approved: bool = False
     admin_requested: bool = False
+    is_anonymous: bool = False
 
 
 class TokenResponse(BaseModel):

@@ -3,9 +3,11 @@ rematch, and field suggestions."""
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,12 +16,12 @@ from app.db.session import get_db
 from app.repositories import audit as audit_repo
 from app.repositories import learned_decisions as ld_repo
 from app.repositories import mappings as mappings_repo
-from app.repositories import schema_versions as schema_versions_repo
 from app.repositories import studies as studies_repo
 from app.routers.deps import (
     actor_label as _actor_label,
     ensure_study_visible,
     owned_study,
+    require_registered_user,
     require_role,
 )
 from app.schemas.mappings import (
@@ -29,6 +31,7 @@ from app.schemas.mappings import (
     MappingOut,
 )
 from app.services import active_learning
+from app.services.learned_apply import resolve_study_target_schema
 from app.services.llm_rematch import LLMMatchUnavailable, llm_suggestions
 from app.services.ontology_rerun import rerun_column_ontology
 
@@ -90,14 +93,14 @@ async def accept_mapping(
     mapping = await mappings_repo.get_mapping(db, mapping_id)
     if not mapping:
         raise HTTPException(status_code=404, detail="Mapping not found")
-    ensure_study_visible(
+    study = ensure_study_visible(
         await studies_repo.get_study(db, mapping["study_id"]), user,
         detail="Mapping not found",
     )
 
     old_status = mapping["status"]
     result = await mappings_repo.update_mapping_status(
-        db, mapping_id, "accepted", reviewed_by=user.id
+        db, mapping_id, "accepted", reviewed_by=user.id, decision_source="human"
     )
 
     await audit_repo.add_audit_entry(
@@ -111,13 +114,18 @@ async def accept_mapping(
         curator=_actor_label(user),
     )
     # The accepted field is the one the review page shows: the curator's edit,
-    # else the suggestion.
+    # else the suggestion. Anonymous sessions do not persist learned KB rules.
     field = mapping.get("curator_field") or mapping.get("matched_field")
-    if remember and mapping.get("raw_column"):
+    if remember and mapping.get("raw_column") and not getattr(user, "is_anonymous", False):
+        ts = await resolve_study_target_schema(db, study)
         await ld_repo.record_personal(
-            db, owner_id=user.id, kind="schema",
+            db,
+            owner_id=user.id,
+            kind="schema",
+            target_schema=ts,
             source_key=ld_repo.schema_key(mapping["raw_column"]),
-            decision="accept", target_field=field,
+            decision="accept",
+            target_field=field,
             origin_study_id=mapping["study_id"],
         )
     await db.commit()
@@ -144,14 +152,14 @@ async def reject_mapping(
     mapping = await mappings_repo.get_mapping(db, mapping_id)
     if not mapping:
         raise HTTPException(status_code=404, detail="Mapping not found")
-    ensure_study_visible(
+    study = ensure_study_visible(
         await studies_repo.get_study(db, mapping["study_id"]), user,
         detail="Mapping not found",
     )
 
     old_status = mapping["status"]
     result = await mappings_repo.update_mapping_status(
-        db, mapping_id, "rejected", reviewed_by=user.id
+        db, mapping_id, "rejected", reviewed_by=user.id, decision_source="human"
     )
 
     await audit_repo.add_audit_entry(
@@ -164,11 +172,16 @@ async def reject_mapping(
         actor_id=user.id,
         curator=_actor_label(user),
     )
-    if remember and mapping.get("raw_column"):
+    if remember and mapping.get("raw_column") and not getattr(user, "is_anonymous", False):
+        ts = await resolve_study_target_schema(db, study)
         await ld_repo.record_personal(
-            db, owner_id=user.id, kind="schema",
+            db,
+            owner_id=user.id,
+            kind="schema",
+            target_schema=ts,
             source_key=ld_repo.schema_key(mapping["raw_column"]),
-            decision="reject", origin_study_id=mapping["study_id"],
+            decision="reject",
+            origin_study_id=mapping["study_id"],
         )
     await db.commit()
     try:
@@ -194,7 +207,7 @@ async def edit_mapping(
     mapping = await mappings_repo.get_mapping(db, mapping_id)
     if not mapping:
         raise HTTPException(status_code=404, detail="Mapping not found")
-    ensure_study_visible(
+    study = ensure_study_visible(
         await studies_repo.get_study(db, mapping["study_id"]), user,
         detail="Mapping not found",
     )
@@ -207,6 +220,7 @@ async def edit_mapping(
         curator_field=body.new_field,
         curator_note=body.note,
         reviewed_by=user.id,
+        decision_source="human",
     )
 
     await audit_repo.add_audit_entry(
@@ -219,11 +233,16 @@ async def edit_mapping(
         actor_id=user.id,
         curator=_actor_label(user),
     )
-    if remember and mapping.get("raw_column"):
+    if remember and mapping.get("raw_column") and not getattr(user, "is_anonymous", False):
+        ts = await resolve_study_target_schema(db, study)
         await ld_repo.record_personal(
-            db, owner_id=user.id, kind="schema",
+            db,
+            owner_id=user.id,
+            kind="schema",
+            target_schema=ts,
             source_key=ld_repo.schema_key(mapping["raw_column"]),
-            decision="accept", target_field=body.new_field,
+            decision="accept",
+            target_field=body.new_field,
             origin_study_id=mapping["study_id"],
         )
     await db.commit()
@@ -263,25 +282,27 @@ async def batch_update_mappings(
 
     # Per-owner isolation: every id must belong to one of the caller's studies,
     # else a curator could mutate another owner's mappings by guessing ids.
-    checked: set[str] = set()
+    checked: dict[str, dict] = {}
     mappings: list[dict] = []
     for mid in body.mapping_ids:
         m = await mappings_repo.get_mapping(db, mid)
         if not m:
             raise HTTPException(status_code=404, detail="Mapping not found")
         if m["study_id"] not in checked:
-            ensure_study_visible(
+            checked[m["study_id"]] = ensure_study_visible(
                 await studies_repo.get_study(db, m["study_id"]), user,
                 detail="Mapping not found",
             )
-            checked.add(m["study_id"])
         mappings.append(m)
 
     updated = await mappings_repo.batch_update_mapping_status(
-        db, body.mapping_ids, body.action, reviewed_by=user.id
+        db, body.mapping_ids, body.action, reviewed_by=user.id, decision_source="human"
     )
 
-    if body.remember:
+    if body.remember and not getattr(user, "is_anonymous", False):
+        ts_by_study: dict[str, str] = {}
+        for sid, st in checked.items():
+            ts_by_study[sid] = await resolve_study_target_schema(db, st)
         for mapping in mappings:
             target = (
                 mapping.get("curator_field") or mapping.get("matched_field")
@@ -289,10 +310,14 @@ async def batch_update_mappings(
                 else None
             )
             await ld_repo.record_personal(
-                db, owner_id=user.id, kind="schema",
+                db,
+                owner_id=user.id,
+                kind="schema",
+                target_schema=ts_by_study.get(mapping["study_id"], ""),
                 source_key=ld_repo.schema_key(mapping["raw_column"]),
                 decision="accept" if body.action == "accepted" else "reject",
-                target_field=target, origin_study_id=mapping["study_id"],
+                target_field=target,
+                origin_study_id=mapping["study_id"],
             )
 
     # Audit log for batch
@@ -336,11 +361,12 @@ async def batch_update_mappings(
 @router.post("/{mapping_id}/llm")
 async def llm_rematch(
     mapping_id: int,
-    user: User = Depends(require_role("curator")),
+    user: User = Depends(require_registered_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Re-run Stage 4 (LLM / Gemini) for one mapping on demand (needs
-    GEMINI_API_KEY). Returns suggested matches without accepting them."""
+    GEMINI_API_KEY). Registered accounts only (prevents anonymous API-key
+    billing abuse). Returns suggested matches without accepting them."""
     from app.core.settings import settings
 
     if not settings.llm_enabled:
@@ -358,17 +384,17 @@ async def llm_rematch(
     if not study or not study.get("file_path"):
         raise HTTPException(status_code=404, detail="Study CSV not found")
 
-    # Suggest fields of the schema the study was mapped against.
-    version = (
-        await schema_versions_repo.get_by_id(db, study["schema_version_id"])
-        if study.get("schema_version_id")
-        else None
-    )
+    # Suggest fields of the schema the study was mapped against; run off the
+    # event loop because constructing SchemaMapEngine + calling Gemini blocks.
+    target_schema = await resolve_study_target_schema(db, study) or None
     try:
-        suggestions = llm_suggestions(
-            study["file_path"],
-            mapping["raw_column"],
-            target_schema=version.target_schema if version else None,
+        suggestions = await anyio.to_thread.run_sync(
+            functools.partial(
+                llm_suggestions,
+                study["file_path"],
+                mapping["raw_column"],
+                target_schema=target_schema,
+            )
         )
     except LLMMatchUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -450,20 +476,17 @@ async def get_column_context(
 @router.get("/{study_id}/suggestions")
 async def get_field_suggestions(
     study_id: str,
-    confidence_threshold: float = 0.5,
+    confidence_threshold: float = Query(0.5, ge=0.0, le=1.0),
+    _study: dict = Depends(owned_study),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Return columns that are unmapped or below the confidence threshold,
-    together with the engine's ranked alternative suggestions.
+    together with the engine's ranked alternative suggestions (owner-scoped).
 
     Use these as curator "work items" — the alternatives come from the
     `alternatives` JSON column written by the schema mapping pipeline.
     """
-    study = await studies_repo.get_study(db, study_id)
-    if not study:
-        raise HTTPException(status_code=404, detail="Study not found")
-
     all_mappings = await mappings_repo.get_mappings(db, study_id)
     suggestions = []
 

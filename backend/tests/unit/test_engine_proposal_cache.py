@@ -14,22 +14,93 @@ def test_cache_scopes_are_version_isolated():
         ontology_snapshot_id=2,
         target_schema="cbioportal",
         engine_version="0.4.1",
+        engine_ref="aaa111111111",
+        alias_hash="none",
+        nci_offline=False,
     )
     b = cache.scopes(
         schema_version_id=1,
         ontology_snapshot_id=3,
         target_schema="cbioportal",
         engine_version="0.4.1",
+        engine_ref="aaa111111111",
+        alias_hash="none",
+        nci_offline=False,
     )
     c = cache.scopes(
         schema_version_id=1,
         ontology_snapshot_id=2,
         target_schema="cbioportal",
         engine_version="0.5.0",
+        engine_ref="aaa111111111",
+        alias_hash="none",
+        nci_offline=False,
+    )
+    diff_ref = cache.scopes(
+        schema_version_id=1,
+        ontology_snapshot_id=2,
+        target_schema="cbioportal",
+        engine_version="0.4.1",
+        engine_ref="bbb222222222",
+        alias_hash="none",
+        nci_offline=False,
+    )
+    diff_alias = cache.scopes(
+        schema_version_id=1,
+        ontology_snapshot_id=2,
+        target_schema="cbioportal",
+        engine_version="0.4.1",
+        engine_ref="aaa111111111",
+        alias_hash="abc123456789",
+        nci_offline=False,
+    )
+    diff_offline = cache.scopes(
+        schema_version_id=1,
+        ontology_snapshot_id=2,
+        target_schema="cbioportal",
+        engine_version="0.4.1",
+        engine_ref="aaa111111111",
+        alias_hash="none",
+        nci_offline=True,
     )
     assert a[0] == b[0]
     assert a[1] != b[1]
     assert a != c
+    assert a[0] != diff_ref[0] and a[1] != diff_ref[1]
+    assert a[0] != diff_alias[0]
+    assert a[0] != diff_offline[0] and a[1] != diff_offline[1]
+
+
+def test_schema_cache_keys_distinguish_different_column_values(monkeypatch, tmp_path):
+    """Stage 2 inspects cell values: two columns with the same header name but
+    different value distributions must produce different schema cache keys."""
+    f1 = tmp_path / "study1.csv"
+    f2 = tmp_path / "study2.csv"
+    pd.DataFrame({"code": ["USA", "CAN", "ITA"]}).to_csv(f1, index=False)
+    pd.DataFrame({"code": ["C34.9", "C50.9", "C64.9"]}).to_csv(f2, index=False)
+
+    class Storage:
+        @contextmanager
+        def local(self, key):
+            yield f1 if key == "s1.csv" else f2
+
+    monkeypatch.setattr(cache, "get_storage", lambda: Storage())
+
+    cols1, fp1 = cache.read_column_signatures("s1.csv", ".csv")
+    cols2, fp2 = cache.read_column_signatures("s2.csv", ".csv")
+    assert cols1 == cols2 == ["code"]
+    assert fp1["code"] != fp2["code"]
+
+    keys1 = cache.schema_keys(cols1, fp1)
+    keys2 = cache.schema_keys(cols2, fp2)
+    assert set(keys1) != set(keys2)
+
+    # Proposal cached for study1 must NOT hydrate for study2.
+    cached = cache.schema_proposals(
+        [{"raw_column": "code", "matched_field": "country"}], fp1
+    )
+    assert cache.hydrate_schema(cols1, cached, fp1) is not None
+    assert cache.hydrate_schema(cols2, cached, fp2) is None
 
 
 def test_hydration_requires_complete_schema_hit():

@@ -23,6 +23,7 @@ class MappingOut(BaseModel):
     method: Optional[str] = None
     alternatives: list[AlternativeMatch] = []
     status: str = "pending"
+    decision_source: Optional[str] = None
     curator_field: Optional[str] = None
     curator_note: Optional[str] = None
     reviewed_at: Optional[str] = None

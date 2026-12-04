@@ -21,9 +21,19 @@ from app.db.models import (
 )
 
 
-def _dedup_key(record_type: str, raw_key: str, target: str, ontology_id: str | None) -> str:
+def _dedup_key(
+    record_type: str,
+    raw_key: str,
+    target: str,
+    ontology_id: str | None,
+    target_schema: str = "",
+) -> str:
     """Stable content identity for a mapping (per-source dedup)."""
-    basis = f"{record_type}|{raw_key.strip().lower()}|{target.strip().lower()}|{(ontology_id or '').strip().lower()}"
+    ts = (target_schema or "").strip().lower()
+    basis = (
+        f"{record_type}|{ts}|{raw_key.strip().lower()}|"
+        f"{target.strip().lower()}|{(ontology_id or '').strip().lower()}"
+    )
     return hashlib.sha256(basis.encode("utf-8")).hexdigest()
 
 
@@ -40,9 +50,11 @@ async def build_export_records(db: AsyncSession) -> list[dict[str, Any]]:
         target = (
             decision.target_field if decision.kind == "schema" else decision.target_term
         ) or ""
-        key = _dedup_key(record_type, decision.source_key, target, decision.target_id)
+        ts = decision.target_schema or ""
+        key = _dedup_key(record_type, decision.source_key, target, decision.target_id, ts)
         records[key] = {
             "record_type": record_type,
+            "target_schema": ts,
             "raw_key": decision.source_key,
             "decision": decision.decision,
             "accepted_target": target,
@@ -136,6 +148,7 @@ async def record_import(
                 import_id=imp.id,
                 source_instance=source,
                 record_type=record_type,
+                target_schema=str(rec.get("target_schema") or "").strip().lower(),
                 raw_key=str(rec.get("raw_key") or ""),
                 decision=decision,
                 accepted_target=str(rec.get("accepted_target") or ""),
@@ -192,6 +205,7 @@ async def get_import(db: AsyncSession, import_id: int) -> dict[str, Any] | None:
     out["mappings"] = [
         {
             "record_type": r.record_type,
+            "target_schema": r.target_schema,
             "raw_key": r.raw_key,
             "decision": r.decision,
             "accepted_target": r.accepted_target,
@@ -218,6 +232,7 @@ async def promote_imported_decisions(
         await learned_repo.promote(
             db,
             kind=kind,
+            target_schema=row.target_schema or "",
             source_key=row.raw_key,
             decision=row.decision,
             admin_id=admin_id,

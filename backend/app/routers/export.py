@@ -7,6 +7,7 @@ Exports harmonized data in CSV, cBioPortal format, and JSON audit reports.
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -17,7 +18,11 @@ from app.db.session import get_db
 from app.core.storage import get_storage
 from app.db.models import User
 from app.repositories import studies as studies_repo
-from app.routers.deps import current_user, ensure_study_visible, require_role
+from app.routers.deps import (
+    current_user,
+    ensure_study_visible,
+    require_role,
+)
 from app.schemas.export import ExportPreview
 from app.services.export_preview import UnknownColumnError, build_preview
 from app.services.exporter import (
@@ -28,32 +33,45 @@ from app.services.exporter import (
     export_harmonized_csv,
     export_labeled_dataset,
     export_mapping_report,
+    export_sssom_tsv,
     linkml_check,
 )
 
 router = APIRouter(prefix="/api/v1/export", tags=["export"])
 
 
+def _attachment_header(filename: str) -> dict[str, str]:
+    """Build a quoted, header-injection-safe Content-Disposition header."""
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(filename).name).strip("._") or "download"
+    return {"Content-Disposition": f'attachment; filename="{safe}"'}
+
+
 @router.get("/labeled")
 async def export_all_labeled_endpoint(
     format: str = "csv",
-    _user: User = Depends(require_role("curator")),
+    human_only: bool = Query(
+        False,
+        description="When true, include only explicitly human-confirmed rows (excluding engine auto-accepted and rule-applied rows).",
+    ),
+    _admin: User = Depends(require_role("admin")),
     db: AsyncSession = Depends(get_db),
 ):
-    """Pull the global labeled dataset — every study's curator-confirmed schema
-    and ontology mappings as one corpus (G9/U16). ``format=csv`` (default) or
-    ``jsonl``. This is the same artifact the nightly job persists.
+    """Pull the global labeled dataset — every study's accepted schema and
+    ontology mappings as one corpus with explicit ``decision_source`` provenance
+    (G9/U16). Admin-only because it spans all users' studies and sample values.
+    ``format=csv`` (default) or ``jsonl``; set ``human_only=true`` to restrict
+    strictly to human-reviewed decisions.
     """
     fmt = format.lower()
     if fmt not in ("csv", "jsonl"):
         raise HTTPException(status_code=400, detail="format must be 'csv' or 'jsonl'")
-    content = await export_all_labeled(db, fmt)
+    content = await export_all_labeled(db, fmt, human_only=human_only)
     media = "text/csv" if fmt == "csv" else "application/x-ndjson"
     ext = "csv" if fmt == "csv" else "jsonl"
     return PlainTextResponse(
         content=content,
         media_type=media,
-        headers={"Content-Disposition": f"attachment; filename=labeled_all.{ext}"},
+        headers=_attachment_header(f"labeled_all.{ext}"),
     )
 
 
@@ -114,7 +132,7 @@ async def export_harmonized(
     return PlainTextResponse(
         content=csv_text,
         media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={study_id}_harmonized.csv"},
+        headers=_attachment_header(f"{study_id}_harmonized.csv"),
     )
 
 
@@ -166,9 +184,7 @@ async def export_cbioportal_format(
     return PlainTextResponse(
         content=tsv_text,
         media_type="text/tab-separated-values",
-        headers={
-            "Content-Disposition": f"attachment; filename=data_clinical_{study_id}.txt"
-        },
+        headers=_attachment_header(f"data_clinical_{study_id}.txt"),
     )
 
 
@@ -185,9 +201,7 @@ async def export_cbioportal_study_folder(
     return Response(
         content=zip_bytes,
         media_type="application/zip",
-        headers={
-            "Content-Disposition": f"attachment; filename={study_id}_cbioportal_study.zip"
-        },
+        headers=_attachment_header(f"{study_id}_cbioportal_study.zip"),
     )
 
 
@@ -195,29 +209,64 @@ async def export_cbioportal_study_folder(
 async def export_labeled(
     study_id: str,
     format: str = "csv",
+    human_only: bool = Query(
+        False,
+        description="When true, include only explicitly human-confirmed rows.",
+    ),
     user: User = Depends(current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Export curator-confirmed mappings as a labeled dataset (G9).
+    """Export accepted mappings as a labeled dataset with explicit provenance (G9).
 
-    ``format=csv`` (default) or ``format=jsonl``. Only accepted (human-confirmed)
-    schema and ontology mappings are included — a labeled corpus for engine
-    retraining, not the raw engine output.
+    ``format=csv`` (default) or ``format=jsonl``. Every row records
+    ``decision_source`` (``human``, ``personal_rule``, ``shared_rule``, or
+    ``engine_auto``) and the study's ``ontology_version`` snapshot. Pass
+    ``human_only=true`` to export only human-confirmed decisions.
     """
     fmt = format.lower()
     if fmt not in ("csv", "jsonl"):
         raise HTTPException(status_code=400, detail="format must be 'csv' or 'jsonl'")
     raw_df = await _load_raw_df(db, study_id, user)
-    content = await export_labeled_dataset(db, study_id, raw_df, fmt)
+    content = await export_labeled_dataset(db, study_id, raw_df, fmt, human_only=human_only)
     await db.commit()
     media = "text/csv" if fmt == "csv" else "application/x-ndjson"
     ext = "csv" if fmt == "csv" else "jsonl"
     return PlainTextResponse(
         content=content,
         media_type=media,
-        headers={
-            "Content-Disposition": f"attachment; filename={study_id}_labeled.{ext}"
-        },
+        headers=_attachment_header(f"{study_id}_labeled.{ext}"),
+    )
+
+
+@router.get("/{study_id}/sssom")
+async def export_sssom(
+    study_id: str,
+    include_pending: bool = Query(
+        False,
+        description="Include pending (unreviewed) suggestions alongside accepted mappings.",
+    ),
+    human_only: bool = Query(
+        False,
+        description="Export only human-confirmed mappings.",
+    ),
+    user: User = Depends(current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Export schema and ontology mappings in SSSOM 1.0 TSV format with YAML
+    front-matter metadata and SEMAPV mapping justifications."""
+    ensure_study_visible(await studies_repo.get_study(db, study_id), user)
+    await studies_repo.mark_exported(db, study_id)
+    tsv_text = await export_sssom_tsv(
+        db,
+        study_id,
+        include_pending=include_pending,
+        human_only=human_only,
+    )
+    await db.commit()
+    return PlainTextResponse(
+        content=tsv_text,
+        media_type="text/tab-separated-values",
+        headers=_attachment_header(f"{study_id}.sssom.tsv"),
     )
 
 
@@ -254,7 +303,5 @@ async def export_report(
     return PlainTextResponse(
         content=report,
         media_type="application/json",
-        headers={
-            "Content-Disposition": f"attachment; filename={study_id}_report.json"
-        },
+        headers=_attachment_header(f"{study_id}_report.json"),
     )

@@ -13,7 +13,7 @@ export default function ProtectedRoute({
   children: ReactNode;
   role?: Role;
 }) {
-  const { isAuthenticated, initializing, hasRole, isGuest } = useAuth();
+  const { isAuthenticated, initializing, hasRole } = useAuth();
   const location = useLocation();
 
   if (initializing) {
@@ -24,9 +24,7 @@ export default function ProtectedRoute({
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   }
 
-  // Guests are previewing the whole journey (read-only), so they may view
-  // curator/admin pages; write actions are still disabled per-page + server-side.
-  if (role && !hasRole(role) && !isGuest) {
+  if (role && !hasRole(role)) {
     return (
       <EmptyState
         icon={<ShieldAlert className="h-6 w-6 text-rose-500" />}

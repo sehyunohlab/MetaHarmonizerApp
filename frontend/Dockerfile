@@ -29,7 +29,8 @@ WORKDIR /dist
 ARG SOURCE_COMMIT=unknown
 LABEL org.opencontainers.image.revision="${SOURCE_COMMIT}"
 COPY --from=build /app/dist ./
-RUN addgroup -g 1000 app \
+RUN apk upgrade --no-cache \
+	&& addgroup -g 1000 app \
 	&& adduser -D -u 1000 -G app app \
 	&& chown -R app:app /dist
 USER app:app

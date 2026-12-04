@@ -1,23 +1,79 @@
 name: Dependency Auto-Merge
 
+# Enables squash auto-merge on Dependabot minor/patch PRs carrying the
+# `automerge` label (configured in .github/dependabot.yml).
+#
+# Uses `workflow_run` (not `pull_request_target`, which GitHub restricts on
+# public repositories and fails at startup) plus a daily sweep that nudges
+# behind Dependabot PRs via `@dependabot rebase` so strict branch protection
+# never leaves them stalled behind `main`. Untrusted PR code is never checked
+# out or executed.
+
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, labeled]
+  workflow_run:
+    workflows: ["Application CI"]
+    types: [completed]
+  schedule:
+    - cron: "17 6 * * *" # daily 06:17 UTC
+  workflow_dispatch: {}
 
 permissions:
   contents: write
   pull-requests: write
+  issues: write # post `@dependabot rebase` when a PR falls behind main
+
+concurrency:
+  group: dependabot-automerge
+  cancel-in-progress: false
 
 jobs:
   enable-automerge:
-    name: Queue Safe Dependency Update
+    name: Queue Safe Dependency Updates
     if: >-
-      github.actor == 'dependabot[bot]' &&
-      contains(github.event.pull_request.labels.*.name, 'automerge')
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.actor.login == 'dependabot[bot]')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Enable squash auto-merge after required checks
+      - name: Queue auto-merge on labeled Dependabot PRs
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
-        run: gh pr merge "$PR_URL" --auto --squash --delete-branch
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          prs=$(gh pr list --repo "$REPO" --state open --author "app/dependabot" --label automerge \
+            --json number,url,isDraft,mergeStateStatus,autoMergeRequest,headRefOid)
+          count=$(jq 'length' <<< "$prs")
+          echo "Found $count open labeled Dependabot PR(s)." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$count" = "0" ]; then
+            exit 0
+          fi
+
+          rebased=0
+          while IFS= read -r pr; do
+            num=$(jq -r '.number' <<< "$pr")
+            url=$(jq -r '.url' <<< "$pr")
+            draft=$(jq -r '.isDraft' <<< "$pr")
+            state=$(jq -r '.mergeStateStatus' <<< "$pr")
+            has_auto=$(jq -r '.autoMergeRequest != null' <<< "$pr")
+            if [ "$draft" = "true" ]; then
+              continue
+            fi
+            if [ "$has_auto" != "true" ]; then
+              gh pr merge "$url" --auto --squash --delete-branch ||
+                echo "::warning::Could not enable auto-merge on #$num"
+              echo "- Enabled auto-merge on #$num" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            # On scheduled/manual sweeps, rebase at most one behind PR at a time
+            # so Dependabot refreshes against main and triggers required checks.
+            if [ "$EVENT_NAME" != "workflow_run" ] && [ "$state" = "BEHIND" ] && [ "$rebased" = "0" ]; then
+              last_comment=$(gh pr view "$num" --repo "$REPO" --json comments --jq '.comments[-1].body // ""')
+              if [ "$last_comment" != "@dependabot rebase" ]; then
+                gh pr comment "$num" --repo "$REPO" --body "@dependabot rebase"
+                echo "- Requested \`@dependabot rebase\` on #$num (BEHIND main)" >> "$GITHUB_STEP_SUMMARY"
+                rebased=1
+              fi
+            fi
+          done < <(jq -c '.[]' <<< "$prs")

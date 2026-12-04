@@ -112,8 +112,8 @@ function TopNav() {
             <>
               <button
                 type="button"
-                onClick={() => {
-                  exitGuest();
+                onClick={async () => {
+                  await exitGuest();
                   navigate('/login');
                 }}
                 className="rounded-xl px-3 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
@@ -122,8 +122,8 @@ function TopNav() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  exitGuest();
+                onClick={async () => {
+                  await exitGuest();
                   navigate('/register');
                 }}
                 className="rounded-xl bg-primary-600 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-primary-700"
@@ -175,11 +175,11 @@ function AppLayout({ children }: { children: ReactNode }) {
       <TopNav />
       {isGuest && (
         <div className="sticky top-16 z-30 flex flex-wrap items-center justify-center gap-x-1.5 border-b border-amber-200 bg-amber-50/95 px-4 py-2 text-center text-xs font-medium text-amber-900 backdrop-blur-sm dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-          <span>Preview mode — no account, read-only.</span>
+          <span>Guest workspace (isolated, auto-purged after 24h) — upload or run samples, review, preview, and export.</span>
           <button
             type="button"
-            onClick={() => {
-              exitGuest();
+            onClick={async () => {
+              await exitGuest();
               navigate('/register');
             }}
             className="font-semibold underline underline-offset-2 hover:text-amber-950"
@@ -189,15 +189,15 @@ function AppLayout({ children }: { children: ReactNode }) {
           <span>or</span>
           <button
             type="button"
-            onClick={() => {
-              exitGuest();
+            onClick={async () => {
+              await exitGuest();
               navigate('/login');
             }}
             className="font-semibold underline underline-offset-2 hover:text-amber-950"
           >
             sign in
           </button>
-          <span>to harmonize studies.</span>
+          <span>to save persistent personal/shared curation rules.</span>
         </div>
       )}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8">

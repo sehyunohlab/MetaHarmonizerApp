@@ -18,7 +18,6 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -427,8 +426,7 @@ const FEATURE_SLIDES: Slide[] = [
 /* ------------------------------------------------------------------ */
 
 export function TourProvider({ children }: { children: ReactNode }) {
-  const { user, isGuest, exitGuest } = useAuth();
-  const navigate = useNavigate();
+  const { user, isGuest } = useAuth();
   const [open, setOpen] = useState(false);
   const [idx, setIdx] = useState(0);
 
@@ -444,16 +442,12 @@ export function TourProvider({ children }: { children: ReactNode }) {
     } catch {
       /* ignore */
     }
-    // A guest has no account to return to, so send them to sign in / sign up.
-    if (isGuest) {
-      exitGuest();
-      navigate('/login');
-    }
-  }, [isGuest, exitGuest, navigate]);
+  }, []);
 
-  // Auto-open once for a newly-signed-in curator who hasn't seen it.
+  // Auto-open once for a newly-signed-in registered curator who hasn't seen it.
+  // Ephemeral guest visitors go straight to the live Upload + Sample workspace.
   useEffect(() => {
-    if (!user) return;
+    if (!user || isGuest) return;
     let seen = false;
     try {
       seen = localStorage.getItem(SEEN_KEY) === '1';
@@ -464,15 +458,7 @@ export function TourProvider({ children }: { children: ReactNode }) {
       setIdx(0);
       setOpen(true);
     }
-  }, [user]);
-
-  // The no-account preview always opens the showcase on entry.
-  useEffect(() => {
-    if (isGuest) {
-      setIdx(0);
-      setOpen(true);
-    }
-  }, [isGuest]);
+  }, [user, isGuest]);
 
   // Closing slide adapts to who's viewing.
   const closingSlide = useMemo<Slide>(() => {
@@ -480,14 +466,14 @@ export function TourProvider({ children }: { children: ReactNode }) {
       return {
         icon: <Rocket className="h-5 w-5" />,
         tone: 'bg-primary-50 text-primary-700 dark:bg-primary-500/15 dark:text-primary-300',
-        title: 'Ready to try it for real?',
-        action: 'Create an account with any email to start curating — trusted-domain emails are approved instantly.',
+        title: 'Your guest workspace is ready',
+        action: 'Run a bundled public sample in one click or upload your own de-identified CSV/TSV — no account needed.',
         visual: (
           <Frame label="Get started">
             <div className="flex flex-col items-center gap-2 py-2 text-center">
               <ShieldCheck className="h-8 w-8 text-primary-600" />
               <p className="text-xs text-slate-500">
-                You&apos;ve been exploring a read-only demo study. Sign in to work with your own data.
+                Your session is isolated and automatically purged after 24 hours. Sign in anytime to save persistent curation rules.
               </p>
             </div>
           </Frame>
@@ -623,7 +609,7 @@ export function TourProvider({ children }: { children: ReactNode }) {
                     onClick={finish}
                     className="flex items-center gap-1 rounded-lg bg-primary-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-primary-700"
                   >
-                    {isGuest ? 'Sign in' : 'Done'}
+                    Done
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 ) : (

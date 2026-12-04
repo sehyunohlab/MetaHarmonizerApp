@@ -75,31 +75,44 @@ def _hf_hub_root() -> Path:
     return Path.home() / ".cache" / "huggingface" / "hub"
 
 
-def _copy_hf_hub(source: Path, destination: Path) -> int:
-    """Copy a HuggingFace hub cache tree, keeping its snapshot symlinks.
+def _has_valid_schema_snapshot(hf_hub_root: Path) -> bool:
+    from app.engine_adapter.kb_assets import SCHEMA_MODEL_DIR
 
-    The destination may already hold the same model (the KB build downloads
-    it), where ``snapshots/`` entries are symlinks into ``blobs/`` and blobs
-    copied from a bundle can be read-only. Each entry is therefore replaced
-    rather than written through, which would follow the link into a read-only
-    blob and fail with EACCES.
+    snaps = hf_hub_root / SCHEMA_MODEL_DIR / "snapshots"
+    return snaps.is_dir() and any(
+        p.is_file() and p.stat().st_size > 0 for p in snaps.glob("*/model.safetensors")
+    )
+
+
+def _copy_hf_hub(source: Path, destination: Path) -> int:
+    """Carry the schema embedding model forward when ``destination`` does not
+    already hold a freshly warmed snapshot.
+
+    Skips ``blobs/`` and dereferences symlinks under ``snapshots/`` and ``refs/``
+    so legacy symlink-based bundles never clobber a clean snapshot or propagate
+    dangling symlinks into the newly packaged bundle.
     """
+    if _has_valid_schema_snapshot(destination):
+        print(f"[graft] schema model cache already present at {destination}; keeping fresh snapshot")
+        return 0
     if not source.exists():
         print("[graft] WARNING: no hf_hub in source bundle")
         return 0
     copied = 0
     for item in sorted(source.rglob("*")):
-        target = destination / item.relative_to(source)
-        if item.is_dir() and not item.is_symlink():
-            target.mkdir(parents=True, exist_ok=True)
+        rel = item.relative_to(source)
+        if "blobs" in rel.parts:
             continue
+        if item.is_dir() and not item.is_symlink():
+            continue
+        resolved = item.resolve()
+        if not resolved.is_file():
+            continue
+        target = destination / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.is_symlink() or target.is_file():
             target.unlink()
-        if item.is_symlink():
-            target.symlink_to(os.readlink(item))
-        else:
-            shutil.copy2(item, target)
+        shutil.copy2(resolved, target)
         copied += 1
     print(f"[graft] schema model cache: {copied} file(s) -> {destination}")
     return copied

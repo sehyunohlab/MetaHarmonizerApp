@@ -9,6 +9,8 @@ returned so protected routes stay reachable.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import jwt
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.exc import IntegrityError
@@ -58,6 +60,11 @@ async def _ensure_dev_admin(db: AsyncSession) -> User:
     return user
 
 
+# Routes allowed for read-only personal API tokens even though they use POST
+# (WebSocket ticket minting is a read-only progress-stream handshake).
+_READ_TOKEN_POST_ALLOWLIST = frozenset({"/api/v1/ws/ticket"})
+
+
 async def _user_from_api_token(request: Request, db: AsyncSession, token: str) -> User:
     """Resolve a personal API token (Bearer ``mh_...``) to its owner."""
     record = await api_tokens_repo.get_active_by_hash(db, hash_api_token(token))
@@ -66,6 +73,12 @@ async def _user_from_api_token(request: Request, db: AsyncSession, token: str) -
     user = await users_repo.get_by_id(db, record.user_id)
     if not user or not user.is_active:
         raise AuthError("Account not found or disabled.")
+    if (
+        record.scope == "read"
+        and request.method not in ("GET", "HEAD", "OPTIONS")
+        and request.url.path not in _READ_TOKEN_POST_ALLOWLIST
+    ):
+        raise ForbiddenError("This API token is read-only.")
     request.state.user_id = user.id
     request.state.token_scope = record.scope  # "read" | "write"
     return user
@@ -114,7 +127,17 @@ async def current_user(request: Request, db: AsyncSession = Depends(get_db)) -> 
     user = await users_repo.get_by_id(db, int(payload["sub"]))
     if not user or not user.is_active:
         raise AuthError("Account not found or disabled.")
+    if getattr(user, "is_anonymous", False) and settings.anonymous_session_ttl_hours > 0:
+        cutoff = datetime.now(timezone.utc) - timedelta(
+            hours=settings.anonymous_session_ttl_hours
+        )
+        created = user.created_at
+        if created is not None and created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        if created is not None and created < cutoff:
+            raise AuthError("Guest session expired. Start a new guest session or sign in.")
     request.state.user_id = user.id
+    request.state.is_anonymous = bool(getattr(user, "is_anonymous", False))
     # Interactive sessions have full write scope.
     request.state.token_scope = "write"
     return user
@@ -125,11 +148,22 @@ def require_role(minimum: str):
     threshold = ROLE_RANK[minimum]
 
     async def _checker(user: User = Depends(current_user)) -> User:
+        if minimum == "admin" and getattr(user, "is_anonymous", False):
+            raise ForbiddenError("Anonymous sessions cannot access admin routes.")
         if ROLE_RANK.get(user.role, 0) < threshold:
             raise ForbiddenError(f"Requires '{minimum}' role or higher.")
         return user
 
     return _checker
+
+
+async def require_registered_user(user: User = Depends(current_user)) -> User:
+    """Reject ephemeral anonymous guest sessions on account-only features."""
+    if getattr(user, "is_anonymous", False):
+        raise ForbiddenError(
+            "Sign in with a registered account to use this feature."
+        )
+    return user
 
 
 def ensure_study_visible(
@@ -139,12 +173,17 @@ def ensure_study_visible(
 
     Every upload is one curator's private study (two curators never share one,
     even for the same file). Return the study only when the caller may see it —
-    they own it, it is unowned (local/anonymous/dev studies carry a NULL owner),
-    or they are an admin. Otherwise raise 404 (never 403) so another owner's
-    study — and the sequential mapping ids behind it — cannot be probed for
-    existence.
+    they own it, it is unowned (local/dev studies carry a NULL owner, only
+    visible to registered users), or they are an admin. Anonymous guest
+    sessions are strictly isolated to studies they own. Otherwise raise 404
+    (never 403) so another owner's study — and the sequential mapping ids
+    behind it — cannot be probed for existence.
     """
     owner = (study or {}).get("owner_id")
+    if getattr(user, "is_anonymous", False):
+        if study is not None and owner is not None and owner == user.id:
+            return study
+        raise HTTPException(status_code=404, detail=detail)
     if study is not None and (
         owner is None or owner == user.id or getattr(user, "role", None) == "admin"
     ):

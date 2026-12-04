@@ -44,6 +44,8 @@ class EngineProtocol(Protocol):
         *,
         csv_path: str | None = None,
         target_schema: str | None = None,
+        schema_version_path: str | None = None,
+        no_egress: bool = False,
     ) -> list[dict[str, Any]]:
         """
         Map every column in ``raw_df`` to a curated schema field.

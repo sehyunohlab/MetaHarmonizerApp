@@ -26,6 +26,7 @@ export interface Mapping {
     method: string | null;
     alternatives: AlternativeMatch[];
     status: string;
+    decision_source?: string | null;
     curator_field: string | null;
     curator_note: string | null;
     reviewed_at: string | null;
@@ -41,8 +42,22 @@ export interface OntologyMapping {
     ontology_id: string | null;
     confidence_score: number | null;
     status: string;
+    decision_source?: string | null;
     curator_term: string | null;
     curator_id: string | null;
+}
+
+export interface PublicSample {
+    id: string;
+    name: string;
+    description: string;
+    filename: string;
+    target_schema: string;
+    license: string;
+    rows: number;
+    columns: number;
+    column_names: string[];
+    download_url: string;
 }
 
 export interface StageBreakdown {
@@ -120,6 +135,7 @@ export interface User {
     email_verified: boolean;
     approved?: boolean;
     admin_requested?: boolean;
+    is_anonymous?: boolean;
 }
 
 export interface TokenResponse {

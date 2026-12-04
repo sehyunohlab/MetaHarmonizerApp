@@ -41,6 +41,10 @@ async def get_current(db: AsyncSession) -> OntologySnapshot | None:
     ).scalar_one_or_none()
 
 
+async def get_by_id(db: AsyncSession, snapshot_id: int) -> OntologySnapshot | None:
+    return await db.get(OntologySnapshot, snapshot_id)
+
+
 async def get_by_label(db: AsyncSession, label: str) -> OntologySnapshot | None:
     return (
         await db.execute(select(OntologySnapshot).where(OntologySnapshot.label == label))

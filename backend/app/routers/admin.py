@@ -304,6 +304,7 @@ async def upload_schema_version(
         curator=actor_label(admin),
     )
     await db.commit()
+    schema_catalog.invalidate_engine_cache()
     return {
         "id": version.id,
         "target_schema": version.target_schema,
@@ -480,6 +481,7 @@ async def promote_schema_version(
         curator=actor_label(admin),
     )
     await db.commit()
+    schema_catalog.invalidate_engine_cache()
     return {"id": version.id, "label": version.label, "is_current": True}
 
 
@@ -516,12 +518,15 @@ async def diff_schema_versions(
 @router.get("/learned-decisions/candidates")
 async def learned_promotion_candidates(
     min_support: int = 1,
+    target_schema: str | None = None,
     _admin: User = Depends(require_role("admin")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Promotion queue: personal decisions with agreement analytics (distinct
     curators, total support), excluding entries already promoted to shared."""
-    candidates = await ld_repo.promotion_candidates(db, min_support=min_support)
+    candidates = await ld_repo.promotion_candidates(
+        db, min_support=min_support, target_schema=target_schema
+    )
     return {"count": len(candidates), "candidates": candidates}
 
 
@@ -546,9 +551,15 @@ async def promote_learned_decision(
     if body.kind not in ("schema", "ontology") or body.decision not in ("accept", "reject"):
         raise HTTPException(status_code=422, detail="Invalid kind or decision.")
     row = await ld_repo.promote(
-        db, kind=body.kind, source_key=body.source_key, decision=body.decision,
-        admin_id=admin.id, target_field=body.target_field,
-        target_term=body.target_term, target_id=body.target_id,
+        db,
+        kind=body.kind,
+        target_schema=body.target_schema,
+        source_key=body.source_key,
+        decision=body.decision,
+        admin_id=admin.id,
+        target_field=body.target_field,
+        target_term=body.target_term,
+        target_id=body.target_id,
     )
     await audit_repo.add_audit_entry(
         db, study_id=None, action="kb_promote",

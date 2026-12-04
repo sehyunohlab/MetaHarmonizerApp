@@ -88,25 +88,45 @@ async def clear_cancel(study_id: str) -> None:
         logger.debug("clear_cancel failed for %s", study_id, exc_info=True)
 
 
-# ── WS auth tickets (one-time, short-lived) ───────────────────────────────────
-async def mint_ws_ticket(user_id: int) -> str:
+# ── WS auth tickets (one-time, short-lived, scope-carrying) ──────────────────
+async def mint_ws_ticket(user_id: int, *, scope: str = "write") -> str:
     ticket = secrets.token_urlsafe(32)
-    await get_redis().set(f"ws:ticket:{ticket}", str(user_id), ex=settings.ws_ticket_ttl_sec)
+    payload = json.dumps({"uid": int(user_id), "scope": scope})
+    await get_redis().set(
+        f"ws:ticket:{ticket}", payload, ex=settings.ws_ticket_ttl_sec
+    )
     return ticket
+
+
+async def redeem_ws_ticket_info(ticket: str) -> tuple[int, str] | None:
+    """Atomically validate + consume a ticket. Returns ``(user_id, scope)``."""
+    try:
+        r = get_redis()
+        key = f"ws:ticket:{ticket}"
+        async with r.pipeline(transaction=True) as pipe:
+            pipe.get(key)
+            pipe.delete(key)
+            raw, _ = await pipe.execute()
+        if raw is None:
+            return None
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8")
+        try:
+            data = json.loads(raw)
+            if isinstance(data, dict) and "uid" in data:
+                return int(data["uid"]), str(data.get("scope") or "write")
+        except (ValueError, TypeError):
+            pass
+        return int(raw), "write"
+    except Exception:
+        logger.debug("redeem_ws_ticket_info failed", exc_info=True)
+        return None
 
 
 async def redeem_ws_ticket(ticket: str) -> int | None:
     """Validate + consume a ticket. Returns the user id, or None if invalid."""
-    try:
-        r = get_redis()
-        key = f"ws:ticket:{ticket}"
-        uid = await r.get(key)
-        if uid is None:
-            return None
-        await r.delete(key)  # one-time use
-        return int(uid)
-    except Exception:
-        return None
+    info = await redeem_ws_ticket_info(ticket)
+    return info[0] if info is not None else None
 
 
 class JobCancelled(Exception):

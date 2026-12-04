@@ -56,19 +56,56 @@ ACTIVE_USERS_WINDOW_SECONDS = 5 * 60
 #   - /ws/ticket is requested to open each live-progress WebSocket.
 # Login/register stay limited.
 RATE_LIMIT_EXEMPT_PREFIXES = (
+    "/healthz",
+    "/readyz",
+    "/health",
+    "/config",
+    "/api/v1/config",
     "/api/v1/auth/refresh",
     "/api/v1/jobs/",
     "/api/v1/ws/ticket",
 )
 
 
+def client_ip(request: Request) -> str:
+    """Resolve the caller IP behind Caddy's reverse proxy.
+
+    Caddy appends the TCP peer address to ``X-Forwarded-For``; taking the
+    rightmost entry prevents clients behind a single proxy from spoofing their
+    own leftmost header while giving each external user an independent bucket
+    instead of collapsing everyone onto Caddy's Docker bridge IP.
+    """
+    fwd = request.headers.get("X-Forwarded-For")
+    if fwd:
+        parts = [part.strip() for part in fwd.split(",") if part.strip()]
+        if parts:
+            return parts[-1]
+    return request.client.host if request.client else "unknown"
+
+
+def _is_rate_limit_exempt(request: Request) -> bool:
+    path = request.url.path
+    if path.startswith(RATE_LIMIT_EXEMPT_PREFIXES):
+        return True
+    # Public read-only sample catalog / downloads do not consume the 20/min
+    # anti-brute-force auth budget (mutations like POST /samples/{id}/harmonize
+    # still require an authenticated session and remain rate-limited).
+    if request.method == "GET" and (
+        path == "/api/v1/samples"
+        or (path.startswith("/api/v1/samples/") and path.endswith("/download"))
+    ):
+        return True
+    return False
+
+
 async def _client_id(
     request: Request, api_token_owner: ApiTokenOwner | None
-) -> tuple[str, bool]:
-    """Return (identity, is_authenticated). User id when available, else IP."""
+) -> tuple[str, str]:
+    """Return ``(identity, tier)`` where tier is ``'auth'``, ``'guest'``, or ``'anon'``."""
     user = getattr(request.state, "user_id", None)
     if user:
-        return f"user:{user}", True
+        is_guest = bool(getattr(request.state, "is_anonymous", False))
+        return f"user:{user}", ("guest" if is_guest else "auth")
 
     auth = request.headers.get("Authorization", "")
     if auth.startswith("Bearer "):
@@ -76,20 +113,20 @@ async def _client_id(
         if token.startswith(API_TOKEN_PREFIX):
             owner_id = await api_token_owner(token) if api_token_owner else None
             if owner_id is not None:
-                return f"user:{owner_id}", True
+                return f"user:{owner_id}", "auth"
         else:
             try:
                 payload = decode_token(token)
                 if payload.get("type") == "access" and payload.get("sub"):
-                    return f"user:{int(payload['sub'])}", True
+                    tier = "guest" if payload.get("anon") else "auth"
+                    return f"user:{int(payload['sub'])}", tier
             except (jwt.PyJWTError, TypeError, ValueError):
                 pass
 
+    ip = client_ip(request)
     if settings.auth_mode == "none":
-        ip = request.client.host if request.client else "unknown"
-        return f"dev:{ip}", True
-    ip = request.client.host if request.client else "unknown"
-    return f"ip:{ip}", False
+        return f"dev:{ip}", "auth"
+    return f"ip:{ip}", "anon"
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -98,8 +135,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self.api_token_owner = api_token_owner
 
     async def dispatch(self, request: Request, call_next):
-        identity, is_auth = await _client_id(request, self.api_token_owner)
-        if request.url.path.startswith(RATE_LIMIT_EXEMPT_PREFIXES):
+        identity, tier = await _client_id(request, self.api_token_owner)
+        is_auth = tier in ("auth", "guest")
+        if _is_rate_limit_exempt(request):
             if is_auth:
                 now = time.time()
                 try:
@@ -116,7 +154,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         window = settings.rate_limit_window_sec
-        limit = settings.rate_limit_auth if is_auth else settings.rate_limit_anon
+        if tier == "auth":
+            limit = settings.rate_limit_auth
+        elif tier == "guest":
+            limit = settings.rate_limit_guest
+        else:
+            limit = settings.rate_limit_anon
         now = time.time()
         key = f"ratelimit:{identity}"
 
@@ -162,6 +205,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
 
 class IdempotencyMiddleware(BaseHTTPMiddleware):
+    def __init__(self, app, api_token_owner: ApiTokenOwner | None = None) -> None:
+        super().__init__(app)
+        self.api_token_owner = api_token_owner
+
     async def dispatch(self, request: Request, call_next):
         key = request.headers.get(IDEMPOTENCY_HEADER)
         applies = (
@@ -172,7 +219,14 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         if not applies:
             return await call_next(request)
 
-        cache_key = f"idem:{request.url.path}:{key}"
+        # Scope idempotency strictly to the verified authenticated principal so
+        # unauthenticated callers cannot replay cached responses before route
+        # auth runs and tenants cannot collide or poison each other's keys.
+        identity, tier = await _client_id(request, self.api_token_owner)
+        if tier == "anon":
+            return await call_next(request)
+
+        cache_key = f"idem:{identity}:{request.url.path}:{key}"
         try:
             r = get_redis()
             cached = await r.get(cache_key)
@@ -223,6 +277,7 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
 def install_limits(app, *, api_token_owner: ApiTokenOwner | None) -> None:
     """Attach rate-limit + idempotency middleware (registered inside the
     request-id scope set by install_observability). ``api_token_owner`` maps a
-    personal API token to its owner so token callers are limited per user."""
-    app.add_middleware(IdempotencyMiddleware)
+    personal API token to its owner so token callers are limited and
+    idempotency-scoped per user."""
+    app.add_middleware(IdempotencyMiddleware, api_token_owner=api_token_owner)
     app.add_middleware(RateLimitMiddleware, api_token_owner=api_token_owner)

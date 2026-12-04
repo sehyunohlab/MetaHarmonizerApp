@@ -1,7 +1,9 @@
-import { Database, Download, FileJson, FileText, FolderArchive, Tags } from 'lucide-react';
+import { useState } from 'react';
+import { Database, Download, FileJson, FileText, FolderArchive, Share2, Tags } from 'lucide-react';
 import { downloadExport, downloadLabeledExport } from '../../api/client';
 import { Card, CardBody } from '../../components/ui/Card';
 import CompleteStudyButton from '../../components/CompleteStudyButton';
+import { useAuth } from '../../context/AuthContext';
 import { useExportDownload } from './useExportDownload';
 
 const EXPORTS = [
@@ -27,6 +29,13 @@ const EXPORTS = [
     tone: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300',
   },
   {
+    icon: Share2,
+    title: 'SSSOM Mapping TSV',
+    desc: 'Standardized SSSOM 1.0 TSV with YAML curie_map metadata and SEMAPV curation justifications.',
+    format: 'sssom' as const,
+    tone: 'bg-teal-50 text-teal-600 dark:bg-teal-500/15 dark:text-teal-300',
+  },
+  {
     icon: FileJson,
     title: 'Mapping Report (JSON)',
     desc: 'Full audit trail of mapping decisions, curator edits, and metadata.',
@@ -37,6 +46,8 @@ const EXPORTS = [
 
 export function ExportDownloads({ studyId, studyName }: { studyId: string; studyName?: string }) {
   const { downloading, run } = useExportDownload();
+  const { isGuest } = useAuth();
+  const [humanOnly, setHumanOnly] = useState(false);
 
   return (
     <>
@@ -67,9 +78,9 @@ export function ExportDownloads({ studyId, studyName }: { studyId: string; study
           </Card>
         ))}
 
-        {/* Labeled dataset (G9) — confirmed mappings as a training corpus */}
+        {/* Labeled dataset (G9) — accepted mappings with explicit provenance */}
         <Card className="transition hover:shadow-card">
-          <CardBody className="flex items-center justify-between gap-4">
+          <CardBody className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-start gap-4">
               <div className="grid h-12 w-12 place-items-center rounded-2xl bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300">
                 <Tags className="h-6 w-6" />
@@ -77,8 +88,17 @@ export function ExportDownloads({ studyId, studyName }: { studyId: string; study
               <div>
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Labeled Dataset</h2>
                 <p className="mt-1 max-w-md text-xs text-slate-500">
-                  Curator-confirmed mappings only — a labeled corpus for engine training/evaluation.
+                  Accepted mappings with explicit decision provenance (human, personal rule, shared rule, engine auto) and ontology snapshot version.
                 </p>
+                <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    className="checkbox"
+                    checked={humanOnly}
+                    onChange={(e) => setHumanOnly(e.target.checked)}
+                  />
+                  Human-confirmed decisions only
+                </label>
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
@@ -86,7 +106,7 @@ export function ExportDownloads({ studyId, studyName }: { studyId: string; study
                 type="button"
                 aria-label="Download Labeled Dataset CSV"
                 disabled={downloading !== null}
-                onClick={() => run('labeled-csv', () => downloadLabeledExport(studyId, 'csv'))}
+                onClick={() => run('labeled-csv', () => downloadLabeledExport(studyId, 'csv', humanOnly))}
                 className="btn-secondary btn-sm disabled:cursor-wait disabled:opacity-60"
               >
                 <Download className="h-4 w-4" />
@@ -96,7 +116,7 @@ export function ExportDownloads({ studyId, studyName }: { studyId: string; study
                 type="button"
                 aria-label="Download Labeled Dataset JSONL"
                 disabled={downloading !== null}
-                onClick={() => run('labeled-jsonl', () => downloadLabeledExport(studyId, 'jsonl'))}
+                onClick={() => run('labeled-jsonl', () => downloadLabeledExport(studyId, 'jsonl', humanOnly))}
                 className="btn-secondary btn-sm disabled:cursor-wait disabled:opacity-60"
               >
                 <Download className="h-4 w-4" />
@@ -110,8 +130,9 @@ export function ExportDownloads({ studyId, studyName }: { studyId: string; study
       {/* Study lifecycle action — completing files the study away */}
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-800/40">
         <p className="text-xs text-slate-500">
-          Completing files this study away and clears it from your work list.
-          Studies left incomplete are auto-removed after a week.
+          {isGuest
+            ? 'Guest sessions and their studies are automatically purged after 24 hours. Download any outputs you want to keep.'
+            : 'Completing files this study away and clears it from your work list. Studies left incomplete are auto-removed after a week.'}
         </p>
         <CompleteStudyButton studyId={studyId} studyName={studyName} redirectTo="/export" />
       </div>
