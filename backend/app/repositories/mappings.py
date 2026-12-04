@@ -31,6 +31,7 @@ def _to_dict(m: Mapping) -> dict:
         "method": m.method,
         "alternatives": m.alternatives or [],
         "status": m.status,
+        "decision_source": m.decision_source,
         "curator_field": m.curator_field,
         "curator_note": m.curator_note,
         "reviewed_at": _iso(m.reviewed_at),
@@ -42,6 +43,10 @@ async def insert_mappings(
     db: AsyncSession, study_id: str, mappings_list: list[dict]
 ) -> None:
     for m in mappings_list:
+        status = m.get("status", "pending")
+        decision_source = m.get("decision_source") or (
+            "engine_auto" if status == "accepted" else None
+        )
         db.add(
             Mapping(
                 study_id=study_id,
@@ -51,7 +56,8 @@ async def insert_mappings(
                 stage=m.get("stage"),
                 method=m.get("method"),
                 alternatives=m.get("alternatives", []),
-                status=m.get("status", "pending"),
+                status=status,
+                decision_source=decision_source,
             )
         )
     await db.flush()
@@ -85,6 +91,7 @@ async def update_mapping_status(
     curator_field: str | None | _Keep = _KEEP,
     curator_note: str | None | _Keep = _KEEP,
     reviewed_by: int | None = None,
+    decision_source: str | None = "human",
 ) -> dict | None:
     """Record a curator decision on one mapping.
 
@@ -96,6 +103,7 @@ async def update_mapping_status(
     if not m:
         return None
     m.status = status
+    m.decision_source = decision_source
     if not isinstance(curator_field, _Keep):
         m.curator_field = curator_field
     if not isinstance(curator_note, _Keep):
@@ -107,7 +115,11 @@ async def update_mapping_status(
 
 
 async def batch_update_mapping_status(
-    db: AsyncSession, mapping_ids: list[int], status: str, reviewed_by: int | None = None
+    db: AsyncSession,
+    mapping_ids: list[int],
+    status: str,
+    reviewed_by: int | None = None,
+    decision_source: str | None = "human",
 ) -> int:
     if not mapping_ids:
         return 0
@@ -115,6 +127,11 @@ async def batch_update_mapping_status(
     res = await db.execute(
         update(Mapping)
         .where(Mapping.id.in_(mapping_ids))
-        .values(status=status, reviewed_at=now, reviewed_by=reviewed_by)
+        .values(
+            status=status,
+            decision_source=decision_source,
+            reviewed_at=now,
+            reviewed_by=reviewed_by,
+        )
     )
     return res.rowcount or 0

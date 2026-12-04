@@ -62,6 +62,7 @@ async def enqueue_harmonize(
     mode: str = "both",
     ontology_columns: list[str] | None = None,
     target_schema: str | None = None,
+    no_egress: bool = False,
 ) -> None:
     kwargs = dict(
         job_id=job_id,
@@ -73,6 +74,7 @@ async def enqueue_harmonize(
         mode=mode,
         ontology_columns=ontology_columns,
         target_schema=target_schema,
+        no_egress=no_egress,
     )
 
     if settings.job_mode == "queue":

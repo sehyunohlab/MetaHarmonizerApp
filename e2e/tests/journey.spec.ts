@@ -11,17 +11,22 @@ const haveCreds = Boolean(EMAIL && PASSWORD);
 test.describe('authenticated journey', () => {
   test.skip(!haveCreds, 'set E2E_EMAIL and E2E_PASSWORD to run the authenticated journey');
 
-  test('API login issues a token and the studies list is owner-scoped', async ({ request }) => {
+  let sharedToken = '';
+
+  test.beforeAll(async ({ request }) => {
     const login = await request.post('/api/v1/auth/login', {
       data: { email: EMAIL, password: PASSWORD },
     });
     expect(login.ok()).toBeTruthy();
     const body = await login.json();
     expect(body.access_token).toBeTruthy();
+    sharedToken = body.access_token;
+  });
 
+  test('API login issues a token and the studies list is owner-scoped', async ({ request }) => {
     // The studies list is per-user: it must accept the token and return an array.
     const studies = await request.get('/api/v1/studies', {
-      headers: { Authorization: `Bearer ${body.access_token}` },
+      headers: { Authorization: `Bearer ${sharedToken}` },
     });
     expect(studies.ok()).toBeTruthy();
     expect(Array.isArray(await studies.json())).toBeTruthy();
@@ -32,15 +37,10 @@ test.describe('authenticated journey', () => {
   });
 
   test('another curator cannot read a foreign study id', async ({ request }) => {
-    const login = await request.post('/api/v1/auth/login', {
-      data: { email: EMAIL, password: PASSWORD },
-    });
-    const { access_token } = await login.json();
-
     // A study id this account does not own is hidden as 404 (never 403), so a
     // guessed id leaks nothing about whether it exists.
     const foreign = await request.get('/api/v1/mappings/does-not-belong-to-me', {
-      headers: { Authorization: `Bearer ${access_token}` },
+      headers: { Authorization: `Bearer ${sharedToken}` },
     });
     expect(foreign.status()).toBe(404);
   });
@@ -56,11 +56,7 @@ test.describe('authenticated journey', () => {
 
   test('UI downloads a bearer-protected harmonized CSV', async ({ page, request }) => {
     test.setTimeout(90_000);
-    const login = await request.post('/api/v1/auth/login', {
-      data: { email: EMAIL, password: PASSWORD },
-    });
-    const { access_token } = await login.json();
-    const auth = { Authorization: `Bearer ${access_token}` };
+    const auth = { Authorization: `Bearer ${sharedToken}` };
     const upload = await request.post('/api/v1/harmonize', {
       headers: auth,
       multipart: {
@@ -107,11 +103,7 @@ test.describe('authenticated journey', () => {
 
   test('UI previews the harmonized CSV against the upload', async ({ page, request }) => {
     test.setTimeout(90_000);
-    const login = await request.post('/api/v1/auth/login', {
-      data: { email: EMAIL, password: PASSWORD },
-    });
-    const { access_token } = await login.json();
-    const auth = { Authorization: `Bearer ${access_token}` };
+    const auth = { Authorization: `Bearer ${sharedToken}` };
     const upload = await request.post('/api/v1/harmonize', {
       headers: auth,
       multipart: {
@@ -190,11 +182,7 @@ test.describe('authenticated journey', () => {
 
   test('UI keeps a column merged from many long names inside the column list', async ({ page, request }) => {
     test.setTimeout(90_000);
-    const login = await request.post('/api/v1/auth/login', {
-      data: { email: EMAIL, password: PASSWORD },
-    });
-    const { access_token } = await login.json();
-    const auth = { Authorization: `Bearer ${access_token}` };
+    const auth = { Authorization: `Bearer ${sharedToken}` };
     // Spellings of one long name: every engine maps them to the same field.
     const names = [
       'GLUTAMATE_DECARBOXYLASE_2_ANTIBODY_TITRE',

@@ -52,11 +52,15 @@ async def lifespan(app: FastAPI):
         from app.services import schema_catalog
 
         # One v1 lineage per installed target schema (gdc / cbioportal / cmd / …),
-        # falling back to the default key when no registry is installed.
+        # pointing at each target's real registry attributes CSV when installed,
+        # falling back to CURATED_PATH only when no registry artifact exists.
         keys = [s["key"] for s in schema_catalog.available_schemas()] or [
             schema_catalog.default_schema_key()
         ]
-        targets = {k: str(CURATED_PATH) for k in keys}
+        targets = {
+            k: schema_catalog.target_schema_source_path(k) or str(CURATED_PATH)
+            for k in keys
+        }
         async with SessionLocal() as db:
             await schema_repo.ensure_seed_versions(db, targets)
     except Exception:  # noqa: BLE001 — seeding must never block startup
@@ -77,7 +81,9 @@ async def lifespan(app: FastAPI):
         from app.repositories import ontology_snapshots as onto_repo
 
         try:
-            engine_version = _pkg_version("metaharmonizer")
+            pkg_ver = _pkg_version("metaharmonizer")
+            ref = schema_catalog.engine_ref_fingerprint()
+            engine_version = f"{pkg_ver}@{ref}" if ref and ref != "local" else pkg_ver
         except PackageNotFoundError:
             engine_version = None
         kb_source = os.environ.get("KB_BUNDLE_SHA256") or None
@@ -157,8 +163,18 @@ async def health():
 @app.get("/config", tags=["config"])
 @app.get("/api/v1/config", tags=["config"])
 async def config():
-    """Public feature flags the SPA reads to hide capabilities the server lacks."""
-    return {"llm_enabled": settings.llm_enabled}
+    """Public feature flags and data-handling metadata the SPA reads."""
+    return {
+        "llm_enabled": settings.llm_enabled,
+        "nci_offline_only": settings.nci_offline_only,
+        "anonymous_access_enabled": settings.anonymous_access_enabled,
+        "anonymous_session_ttl_hours": settings.anonymous_session_ttl_hours,
+        "anonymous_max_upload_mb": settings.anonymous_max_upload_mb,
+        "anonymous_max_upload_rows": settings.anonymous_max_upload_rows,
+        "retention_idle_study_days": settings.retention_idle_study_days,
+        "license": "MIT",
+        "license_url": "https://github.com/sehyunohlab/MetaHarmonizerApp/blob/main/LICENSE",
+    }
 
 
 @app.get("/health/engine", tags=["health"])

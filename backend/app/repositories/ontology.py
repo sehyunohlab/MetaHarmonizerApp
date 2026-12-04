@@ -24,6 +24,7 @@ def _to_dict(o: OntologyMapping) -> dict:
         "ontology_id": o.ontology_id,
         "confidence_score": o.confidence_score,
         "status": o.status,
+        "decision_source": o.decision_source,
         "curator_term": o.curator_term,
         "curator_id": o.curator_id,
         "reviewed_at": _iso(o.reviewed_at),
@@ -35,6 +36,10 @@ async def insert_ontology_mappings(
     db: AsyncSession, study_id: str, onto_list: list[dict]
 ) -> None:
     for o in onto_list:
+        status = o.get("status", "pending")
+        decision_source = o.get("decision_source") or (
+            "engine_auto" if status == "accepted" else None
+        )
         db.add(
             OntologyMapping(
                 study_id=study_id,
@@ -43,7 +48,8 @@ async def insert_ontology_mappings(
                 ontology_term=o.get("ontology_term"),
                 ontology_id=o.get("ontology_id"),
                 confidence_score=o.get("confidence_score"),
-                status=o.get("status", "pending"),
+                status=status,
+                decision_source=decision_source,
             )
         )
     await db.flush()
@@ -65,6 +71,7 @@ async def update_ontology_mapping(
     curator_term: str | None = None,
     curator_id: str | None = None,
     reviewed_by: int | None = None,
+    decision_source: str | None = "human",
 ) -> dict | None:
     """Curator override for an ontology value mapping. When the curator assigns
     a term it's a confirmed human decision, so confidence is set to 1.0 (an
@@ -74,6 +81,7 @@ async def update_ontology_mapping(
     if not o:
         return None
     o.status = status
+    o.decision_source = decision_source
     o.reviewed_at = datetime.now(timezone.utc)
     o.reviewed_by = reviewed_by
     if curator_term:

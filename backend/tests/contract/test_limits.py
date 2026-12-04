@@ -62,6 +62,14 @@ def _app() -> FastAPI:
     async def ping():
         return {"ok": True}
 
+    @app.get("/healthz")
+    async def healthz():
+        return {"status": "ok"}
+
+    @app.get("/api/v1/samples")
+    async def samples():
+        return []
+
     @app.get("/api/v1/jobs/example")
     async def poll_job():
         return {"state": "running"}
@@ -169,3 +177,34 @@ async def test_idempotency_ignored_without_key(_redis_clean):
         await client.post("/studies")
         await client.post("/studies")
     assert app.state._calls["n"] == 2
+
+
+@skip_no_redis
+async def test_forwarded_ip_isolates_proxied_clients_and_ignores_spoofed_prefix(
+    _redis_clean, monkeypatch
+):
+    monkeypatch.setattr(settings, "rate_limit_anon", 1)
+    app = _app()
+    async with _client(app) as client:
+        # Two external clients behind Caddy get independent buckets.
+        assert (
+            await client.get("/ping", headers={"X-Forwarded-For": "203.0.113.10"})
+        ).status_code == 200
+        assert (
+            await client.get("/ping", headers={"X-Forwarded-For": "203.0.113.11"})
+        ).status_code == 200
+        # Spoofing a different leftmost IP cannot bypass the rightmost peer IP.
+        assert (
+            await client.get(
+                "/ping", headers={"X-Forwarded-For": "198.51.100.99, 203.0.113.10"}
+            )
+        ).status_code == 429
+        # Health and public read-only sample catalog stay exempt from the anon cap.
+        assert (
+            await client.get("/healthz", headers={"X-Forwarded-For": "203.0.113.10"})
+        ).status_code == 200
+        assert (
+            await client.get(
+                "/api/v1/samples", headers={"X-Forwarded-For": "203.0.113.10"}
+            )
+        ).status_code == 200

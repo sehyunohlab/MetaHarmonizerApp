@@ -12,6 +12,7 @@ import type {
     OntologyMapping,
     OntologySearchResult,
     Paginated,
+    PublicSample,
     QualityMetrics,
     Study,
 } from './types';
@@ -28,10 +29,40 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 export interface ServerConfig {
     /** True only when the server has an LLM (Gemini) API key configured. */
     llm_enabled: boolean;
+    /** True when outbound NCI EVS REST lookups are disabled server-wide. */
+    nci_offline_only?: boolean;
+    /** True when isolated no-login guest sessions are enabled. */
+    anonymous_access_enabled?: boolean;
+    anonymous_session_ttl_hours?: number;
+    anonymous_max_upload_mb?: number;
+    anonymous_max_upload_rows?: number;
+    retention_idle_study_days?: number;
+    license?: string;
+    license_url?: string;
 }
 
 export async function getServerConfig(): Promise<ServerConfig> {
     return request<ServerConfig>(`${BASE}/config`);
+}
+
+/* ---------- Bundled public samples (executable without login) ---------- */
+
+export async function listPublicSamples(): Promise<PublicSample[]> {
+    return request<PublicSample[]>(`${BASE}/samples`);
+}
+
+export async function runPublicSample(
+    sampleId: string,
+    opts: { mode?: HarmonizeMode; targetSchema?: string; noEgress?: boolean } = {},
+): Promise<HarmonizeAccepted> {
+    const form = new FormData();
+    if (opts.mode) form.append('mode', opts.mode);
+    if (opts.targetSchema) form.append('target_schema', opts.targetSchema);
+    if (opts.noEgress) form.append('no_egress', 'true');
+    return request<HarmonizeAccepted>(
+        `${BASE}/samples/${encodeURIComponent(sampleId)}/harmonize`,
+        { method: 'POST', body: form },
+    );
 }
 
 /* ---------- Studies ---------- */
@@ -65,6 +96,8 @@ export interface HarmonizeOptions {
     targetSchema?: string;
     /** Column allow-list that scopes the ontology pass (required for 'ontology'). */
     ontologyColumns?: string[];
+    /** Disable outbound NCI EVS REST lookups for this run (local cache only). */
+    noEgress?: boolean;
 }
 
 export interface TargetSchema {
@@ -103,6 +136,7 @@ export async function uploadAndHarmonize(
     if (opts.targetSchema) form.append('target_schema', opts.targetSchema);
     if (opts.ontologyColumns?.length)
         form.append('ontology_columns', opts.ontologyColumns.join(','));
+    if (opts.noEgress) form.append('no_egress', 'true');
     return request<HarmonizeAccepted>(`${BASE}/harmonize`, {
         method: 'POST',
         body: form,
@@ -263,25 +297,29 @@ export async function editOntologyMapping(
 
 export async function downloadExport(
     studyId: string,
-    format: 'harmonized' | 'cbioportal' | 'cbioportal-study' | 'report',
+    format: 'harmonized' | 'cbioportal' | 'cbioportal-study' | 'report' | 'sssom',
 ): Promise<void> {
     const filenames = {
         harmonized: `${studyId}_harmonized.csv`,
         cbioportal: `data_clinical_${studyId}.txt`,
         'cbioportal-study': `${studyId}_cbioportal_study.zip`,
         report: `${studyId}_report.json`,
+        sssom: `${studyId}.sssom.tsv`,
     };
     return downloadApiFile(`/export/${encodeURIComponent(studyId)}/${format}`, filenames[format]);
 }
 
-/** Labeled-dataset export (confirmed mappings) — CSV or JSONL (G9). */
+/** Labeled-dataset export (accepted mappings with provenance) — CSV or JSONL (G9). */
 export async function downloadLabeledExport(
     studyId: string,
     format: 'csv' | 'jsonl' = 'csv',
+    humanOnly = false,
 ): Promise<void> {
+    const qs = new URLSearchParams({ format });
+    if (humanOnly) qs.set('human_only', 'true');
     return downloadApiFile(
-        `/export/${encodeURIComponent(studyId)}/labeled?format=${format}`,
-        `${studyId}_labeled.${format}`,
+        `/export/${encodeURIComponent(studyId)}/labeled?${qs}`,
+        `${studyId}_labeled${humanOnly ? '_human' : ''}.${format}`,
     );
 }
 

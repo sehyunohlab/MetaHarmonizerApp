@@ -12,6 +12,7 @@ import {
     logout as apiLogout,
     register as apiRegister,
     requestAdminAccess as apiRequestAdmin,
+    startAnonymousSession,
 } from '../api/auth';
 import { setGuestMode } from '../api/http';
 import type { Role, User } from '../api/types';
@@ -21,7 +22,7 @@ interface AuthContextValue {
     /** True until the initial refresh-on-boot resolves. */
     initializing: boolean;
     isAuthenticated: boolean;
-    /** True when browsing the no-account preview (read-only, no real data). */
+    /** True when using an isolated ephemeral no-account guest session. */
     isGuest: boolean;
     login: (email: string, password: string, remember?: boolean) => Promise<User>;
     /**
@@ -36,10 +37,10 @@ interface AuthContextValue {
     ) => Promise<string>;
     logout: () => Promise<void>;
     setUser: (u: User | null) => void;
-    /** Enter the no-account guided preview (synthetic read-only curator). */
-    startGuestPreview: () => void;
-    /** Leave preview mode (e.g. to sign in / register). */
-    exitGuest: () => void;
+    /** Start a real, isolated ephemeral no-account guest session (24h TTL). */
+    startGuestPreview: () => Promise<User>;
+    /** Leave guest mode (clears the guest session cookie before login/register). */
+    exitGuest: () => Promise<void>;
     /** Ask to be promoted from curator to admin (an admin approves). */
     requestAdmin: () => Promise<void>;
     /** Role hierarchy check: curator < admin. */
@@ -48,25 +49,13 @@ interface AuthContextValue {
 
 const ROLE_RANK: Record<Role, number> = { curator: 1, admin: 2 };
 
-// Synthetic user for the no-account preview: a read-only curator with no token
-// (every write is blocked by the guest gate in api/http).
-const GUEST_USER: User = {
-    id: 0,
-    email: 'guest@preview.local',
-    name: 'Guest',
-    role: 'curator',
-    is_active: true,
-    email_verified: true,
-};
-
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
     const [user, setUser] = useState<User | null>(null);
     const [initializing, setInitializing] = useState(true);
-    const [isGuest, setIsGuest] = useState(false);
 
-    // On boot, try to restore a session from the httpOnly refresh cookie.
+    // On boot, try to restore a session (registered or guest) from the httpOnly refresh cookie.
     useEffect(() => {
         let active = true;
         bootstrapSession()
@@ -81,6 +70,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         };
     }, []);
 
+    const isGuest = Boolean(user?.is_anonymous);
+
     const value = useMemo<AuthContextValue>(
         () => ({
             user,
@@ -88,18 +79,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             isAuthenticated: !!user,
             isGuest,
             setUser,
-            startGuestPreview: () => {
-                setGuestMode(true);
-                setIsGuest(true);
-                setUser(GUEST_USER);
-            },
-            exitGuest: () => {
+            startGuestPreview: async () => {
                 setGuestMode(false);
-                setIsGuest(false);
+                const res = await startAnonymousSession();
+                setUser(res.user);
+                return res.user;
+            },
+            exitGuest: async () => {
+                setGuestMode(false);
+                if (user?.is_anonymous) {
+                    try {
+                        await apiLogout();
+                    } catch {
+                        /* ignore logout failure when exiting guest */
+                    }
+                }
                 setUser(null);
             },
-            hasRole: (minimum) => !!user && ROLE_RANK[user.role] >= ROLE_RANK[minimum],
+            hasRole: (minimum) => {
+                if (!user) return false;
+                if (minimum === 'admin' && user.is_anonymous) return false;
+                return ROLE_RANK[user.role] >= ROLE_RANK[minimum];
+            },
             login: async (email, password, remember) => {
+                setGuestMode(false);
                 const res = await apiLogin({ email, password, remember });
                 setUser(res.user);
                 return res.user;
@@ -118,12 +121,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 setUser(updated);
             },
             logout: async () => {
-                if (isGuest) {
-                    setGuestMode(false);
-                    setIsGuest(false);
-                    setUser(null);
-                    return;
-                }
+                setGuestMode(false);
                 await apiLogout();
                 setUser(null);
             },

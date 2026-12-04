@@ -6,8 +6,12 @@ The ONLY file allowed to ``import metaharmonizer`` (enforced by
 
 from __future__ import annotations
 
+import hashlib
+import inspect
+import json
 import math
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -15,6 +19,15 @@ from typing import Any
 import pandas as pd
 
 from .types import EngineHealth
+
+_MISSING_CELLS = {"", "na", "nan", "none", "null"}
+
+
+def _supports_nci_ontology_kwarg(engine_cls: Any) -> bool:
+    try:
+        return "nci_ontology" in inspect.signature(engine_cls.__init__).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 @lru_cache(maxsize=1)
@@ -81,49 +94,55 @@ class MetaHarmonizerAdapter:
         return self._schema
 
     # ------------------------------------------------------------------
-    def _alias_dict_path(self) -> str | None:
+    def _alias_dict_path(
+        self, base_alias_path: str | None = None, *, schema_key: str | None = None
+    ) -> str | None:
         """Column-name alias dictionary path for the schema mapper.
 
-        With no admin upload, returns ``None`` so the engine uses the preset's
-        bundled alias dictionary. When an admin has uploaded aliases (written by
-        ``POST /admin/schema-aliases`` in long ``source,field_name`` form), the
-        upload is **merged** with the preset's built-in aliases — augmenting,
-        not replacing them — and the merged file's path is returned. Uploaded
-        rows win on any conflicting alias.
+        With no admin upload, returns ``base_alias_path`` (so registry schemas
+        keep their matched alias dict and presets use their bundled alias dict).
+        When an admin has uploaded/added custom aliases in
+        ``data/schema/aliases/current.alias.csv``, the upload is **merged** with
+        the target's built-in aliases into a per-schema merged file (without
+        mutating any tracked registry files). Uploaded rows win on conflicts.
         """
-        from pathlib import Path
-
         base = Path(__file__).resolve().parents[2] / "data" / "schema" / "aliases"
         admin = base / "current.alias.csv"
         if not admin.exists():
-            return None
+            return base_alias_path
 
-        merged = base / "merged.alias.csv"
+        safe_key = re.sub(r"[^a-zA-Z0-9_-]+", "_", schema_key or self._schema).strip("_") or "default"
+        merged = base / f"merged.{safe_key}.alias.csv"
         try:
-            if not merged.exists() or merged.stat().st_mtime < admin.stat().st_mtime:
-                self._build_merged_alias(admin, merged)
+            needs_build = not merged.exists() or merged.stat().st_mtime < admin.stat().st_mtime
+            if not needs_build and base_alias_path and Path(base_alias_path).exists():
+                needs_build = merged.stat().st_mtime < Path(base_alias_path).stat().st_mtime
+            if needs_build:
+                self._build_merged_alias(admin, merged, base_alias_path=base_alias_path)
             return str(merged)
         except Exception:  # noqa: BLE001 — never break harmonize over aliases
             return str(admin)  # fall back to admin-only
 
-    def _build_merged_alias(self, admin_path, merged_path) -> None:
-        """Concatenate the preset's bundled aliases with the admin upload,
-        de-duplicating by (normalized) alias so an upload augments the built-ins."""
-        from pathlib import Path
-
-        import pandas as pd
-
-        _require_pkg()
+    def _build_merged_alias(
+        self, admin_path: Path, merged_path: Path, *, base_alias_path: str | None = None
+    ) -> None:
+        """Concatenate the target/preset built-in aliases with the admin upload,
+        de-duplicating by (normalized alias, field_name) so custom rows augment
+        the built-ins without mutating tracked registry files."""
         frames = []
-        try:
-            from metaharmonizer.models.schema_mapper import config as cfg
+        if base_alias_path and Path(base_alias_path).exists():
+            frames.append(pd.read_csv(base_alias_path))
+        elif base_alias_path is None:
+            try:
+                _require_pkg()
+                from metaharmonizer.models.schema_mapper import config as cfg
 
-            preset = cfg.resolve_schema_preset(self._schema)
-            preset_path = preset.get("alias_dict_path") if preset else None
-            if preset_path and Path(preset_path).exists():
-                frames.append(pd.read_csv(preset_path))
-        except Exception:  # noqa: BLE001 — preset unavailable → admin-only merge
-            pass
+                preset = cfg.resolve_schema_preset(self._schema)
+                preset_path = preset.get("alias_dict_path") if preset else None
+                if preset_path and Path(preset_path).exists():
+                    frames.append(pd.read_csv(preset_path))
+            except Exception:  # noqa: BLE001 — preset unavailable → admin-only merge
+                pass
 
         admin_df = pd.read_csv(admin_path)  # columns: source, field_name
         if "is_numeric_field" not in admin_df.columns:
@@ -141,27 +160,167 @@ class MetaHarmonizerAdapter:
             .drop(columns=["_k"])
         )
         merged_path.parent.mkdir(parents=True, exist_ok=True)
-        out.to_csv(merged_path, index=False)
+        tmp = merged_path.with_suffix(".csv.tmp")
+        out.to_csv(tmp, index=False)
+        os.replace(tmp, merged_path)
+
+    @staticmethod
+    def _default_curated_meta_path() -> Path:
+        return Path(__file__).resolve().parents[3] / "metadata_samples" / "curated_meta.csv"
+
+    def _resolve_custom_schema_artifacts(
+        self,
+        schema_version_path: str | None,
+        registry_entry: dict[str, Any] | None,
+    ) -> tuple[str | None, str | None]:
+        """Resolve an admin-uploaded ``SchemaVersion`` CSV into engine-ready
+        ``(target_schema_path, value_dict_path)`` overrides, if applicable.
+
+        Returns ``(None, None)`` when ``schema_version_path`` points to the
+        legacy fallback ``metadata_samples/curated_meta.csv`` (for seeded v1
+        rows) or already matches the registry's built-in target CSV.
+        """
+        if not schema_version_path:
+            return None, None
+        src = Path(schema_version_path)
+        if not src.is_file():
+            return None, None
+
+        try:
+            resolved_src = src.resolve()
+        except OSError:
+            resolved_src = src
+
+        if registry_entry:
+            try:
+                if resolved_src == self._default_curated_meta_path().resolve():
+                    return None, None
+            except OSError:
+                pass
+            reg_path = registry_entry.get("target_schema_path")
+            if reg_path:
+                try:
+                    if resolved_src == Path(reg_path).resolve():
+                        return None, None
+                except OSError:
+                    pass
+
+        df = pd.read_csv(resolved_src, dtype=str, keep_default_na=False)
+        if "field_name" in df.columns:
+            # Already in long target_attrs format (field_name[, is_numeric_field]).
+            return str(resolved_src), None
+
+        # Wide curated-fields CSV (each column is a curated target field and its
+        # non-empty cells are allowed values): compile deterministically into
+        # target_attrs.csv + allowed_values.json under versions/.compiled/.
+        digest = hashlib.sha256(resolved_src.read_bytes()).hexdigest()[:12]
+        compiled_dir = (
+            Path(__file__).resolve().parents[2]
+            / "data"
+            / "schema"
+            / "versions"
+            / ".compiled"
+        )
+        compiled_dir.mkdir(parents=True, exist_ok=True)
+        attrs_path = compiled_dir / f"{resolved_src.stem}.{digest}.target_attrs.csv"
+        values_path = compiled_dir / f"{resolved_src.stem}.{digest}.values.json"
+
+        if not attrs_path.exists():
+            attr_rows: list[dict[str, str]] = []
+            allowed: dict[str, list[str]] = {}
+            for col in df.columns:
+                field_name = str(col).strip()
+                if not field_name:
+                    continue
+                vals = sorted(
+                    {
+                        str(v).strip()
+                        for v in df[col].tolist()
+                        if str(v).strip().lower() not in _MISSING_CELLS
+                    }
+                )
+                is_num = False
+                if vals:
+                    try:
+                        is_num = all(math.isfinite(float(v)) for v in vals)
+                    except ValueError:
+                        is_num = False
+                attr_rows.append(
+                    {
+                        "field_name": field_name,
+                        "is_numeric_field": "yes" if is_num else "no",
+                    }
+                )
+                if vals and not is_num:
+                    allowed[field_name] = vals
+            tmp_attrs = attrs_path.with_suffix(".csv.tmp")
+            pd.DataFrame(attr_rows, columns=["field_name", "is_numeric_field"]).to_csv(
+                tmp_attrs, index=False
+            )
+            os.replace(tmp_attrs, attrs_path)
+            if allowed:
+                tmp_vals = values_path.with_suffix(".json.tmp")
+                tmp_vals.write_text(
+                    json.dumps(allowed, indent=2, sort_keys=True), encoding="utf-8"
+                )
+                os.replace(tmp_vals, values_path)
+
+        return str(attrs_path), (str(values_path) if values_path.exists() else None)
 
     @lru_cache(maxsize=8)
-    def _engine_for(self, csv_path: str, schema_key: str):
+    def _engine_for(
+        self,
+        csv_path: str,
+        schema_key: str,
+        schema_version_path: str | None = None,
+        nci_offline: bool = False,
+    ):
         pkg = _require_pkg()
         from . import _perf, _schema_registry
 
         _perf.install_patches()
         SchemaMapEngine = pkg.SchemaMapEngine  # type: ignore[attr-defined]
         sch = _schema_registry.resolve(schema_key)
+        custom_schema_path, custom_values_path = self._resolve_custom_schema_artifacts(
+            schema_version_path, sch
+        )
+        nci_kwargs: dict[str, Any] = {}
+        if _supports_nci_ontology_kwarg(SchemaMapEngine) and nci_offline:
+            nci_kwargs["nci_ontology"] = False
+
+        if custom_schema_path:
+            kwargs: dict[str, Any] = {
+                "target_schema_path": custom_schema_path,
+                "mode": self._mode,
+                "top_k": self._top_k,
+                **nci_kwargs,
+            }
+            alias_path = self._alias_dict_path(
+                sch.get("alias_dict_path") if sch else None,
+                schema_key=schema_key,
+            )
+            if alias_path:
+                kwargs["alias_dict_path"] = alias_path
+            value_path = custom_values_path or (sch.get("value_dict_path") if sch else None)
+            if value_path:
+                kwargs["value_dict_path"] = value_path
+            return SchemaMapEngine(csv_path, **kwargs)
+
         if sch and sch.get("target_schema_path"):
             # A SchemaRegistry-installed target schema (GDC / cBioPortal / cMD /
-            # …): pass explicit paths so the engine maps into it, along with its
-            # matched alias / allowed-values dicts when present.
-            kwargs: dict[str, Any] = {
+            # …): pass explicit paths so the engine maps into it, merging any
+            # admin custom aliases cleanly on top of its matched alias dict.
+            kwargs = {
                 "target_schema_path": sch["target_schema_path"],
                 "mode": self._mode,
                 "top_k": self._top_k,
+                **nci_kwargs,
             }
-            if sch.get("alias_dict_path"):
-                kwargs["alias_dict_path"] = sch["alias_dict_path"]
+            alias_path = self._alias_dict_path(
+                sch.get("alias_dict_path"), schema_key=schema_key
+            )
+            if alias_path:
+                kwargs["alias_dict_path"] = alias_path
             if sch.get("value_dict_path"):
                 kwargs["value_dict_path"] = sch["value_dict_path"]
             return SchemaMapEngine(csv_path, **kwargs)
@@ -171,7 +330,8 @@ class MetaHarmonizerAdapter:
             schema_key,
             mode=self._mode,
             top_k=self._top_k,
-            alias_dict_path=self._alias_dict_path(),
+            alias_dict_path=self._alias_dict_path(None, schema_key=schema_key),
+            **nci_kwargs,
         )
 
     # ------------------------------------------------------------------
@@ -184,15 +344,26 @@ class MetaHarmonizerAdapter:
         *,
         csv_path: str | None = None,
         target_schema: str | None = None,
+        schema_version_path: str | None = None,
+        no_egress: bool = False,
     ) -> list[dict[str, Any]]:
         if not csv_path:
             raise ValueError("metaharmonizer adapter requires csv_path")
-        engine = self._engine_for(csv_path, self._schema_key(target_schema))
-        raw = engine.run_schema_mapping()
-        # Persist new NCI EVS lookups so later studies reuse them.
         from . import _perf
 
-        _perf.save_nci_cache()
+        effective_offline = bool(no_egress or _perf.is_nci_offline())
+        engine = self._engine_for(
+            csv_path,
+            self._schema_key(target_schema),
+            schema_version_path=schema_version_path,
+            nci_offline=effective_offline,
+        )
+        with _perf.nci_offline_context(effective_offline):
+            raw = engine.run_schema_mapping()
+        # Persist new NCI EVS lookups so later studies reuse them (skipped when
+        # offline since no remote calls were made).
+        if not effective_offline:
+            _perf.save_nci_cache()
         return [self._to_dashboard_row(r) for r in raw.to_dict(orient="records")]
 
     def map_values(
@@ -274,7 +445,12 @@ class MetaHarmonizerAdapter:
         Best-effort and never raises. Controlled by ``ENGINE_WARM_SAMPLE``:
         a CSV path to use, or ``off``/``0``/``false``/``none`` to disable. When
         unset, falls back to the bundled ``metadata_samples/new_meta.csv``.
+        Skipped when strict no-egress mode (``NCI_OFFLINE_ONLY``) is active.
         """
+        from . import _perf
+
+        if _perf.is_nci_offline():
+            return
         flag = os.getenv("ENGINE_WARM_SAMPLE")
         if flag and flag.strip().lower() in {"off", "0", "false", "none"}:
             return
@@ -294,6 +470,9 @@ class MetaHarmonizerAdapter:
         return candidate if candidate.exists() else None
 
     def health(self) -> EngineHealth:
+        from . import schema_dicts
+
+        ref = schema_dicts.engine_ref_fingerprint()
         try:
             pkg = _require_pkg()
             version = getattr(pkg, "__version__", "unknown")
@@ -301,6 +480,7 @@ class MetaHarmonizerAdapter:
                 ok=True,
                 name=self.name,
                 version=str(version),
+                engine_ref=ref,
                 loaded_models=["all-MiniLM-L6-v2"],
             )
         except RuntimeError as exc:
@@ -308,6 +488,7 @@ class MetaHarmonizerAdapter:
                 ok=False,
                 name=self.name,
                 version="not-installed",
+                engine_ref=ref,
                 warnings=[str(exc)],
             )
 

@@ -60,16 +60,30 @@ def ontology_key(field_name: str, raw_value: str) -> str:
     return f"{normalize(field_name)}::{normalize_value(raw_value)}"
 
 
+def normalize_target_schema(target_schema: str | None) -> str:
+    """Normalize a target-schema key for KB scoping (``''`` when unscoped)."""
+    return (target_schema or "").strip().lower()
+
+
 def candidate_key(
     *,
     kind: str,
     source_key: str,
     decision: str,
+    target_schema: str = "",
     target_field: str | None = None,
     target_term: str | None = None,
     target_id: str | None = None,
 ) -> str:
-    payload = [kind, source_key, decision, target_field, target_term, target_id]
+    payload = [
+        kind,
+        normalize_target_schema(target_schema),
+        source_key,
+        decision,
+        target_field,
+        target_term,
+        target_id,
+    ]
     return hashlib.sha256(
         json.dumps(payload, ensure_ascii=True, separators=(",", ":")).encode()
     ).hexdigest()
@@ -82,6 +96,7 @@ async def record_personal(
     kind: str,
     source_key: str,
     decision: str,
+    target_schema: str = "",
     target_field: str | None = None,
     target_term: str | None = None,
     target_id: str | None = None,
@@ -90,12 +105,14 @@ async def record_personal(
     """Upsert a curator's personal decision, bumping ``support_count`` on repeat.
 
     Conflicts resolve on the partial unique index over
-    ``(owner_id, kind, source_key) WHERE scope='personal'``.
+    ``(owner_id, kind, target_schema, source_key) WHERE scope='personal'``.
     """
+    ts = normalize_target_schema(target_schema)
     stmt = pg_insert(LearnedDecision).values(
         scope="personal",
         owner_id=owner_id,
         kind=kind,
+        target_schema=ts,
         source_key=source_key,
         decision=decision,
         target_field=target_field,
@@ -105,7 +122,7 @@ async def record_personal(
         support_count=1,
     )
     stmt = stmt.on_conflict_do_update(
-        index_elements=["owner_id", "kind", "source_key"],
+        index_elements=["owner_id", "kind", "target_schema", "source_key"],
         index_where=text("scope = 'personal'"),
         set_={
             "decision": stmt.excluded.decision,
@@ -125,17 +142,20 @@ async def lookup_batch(
     kind: str,
     keys: list[str],
     owner_id: int | None,
+    target_schema: str = "",
 ) -> dict[str, dict[str, Any]]:
-    """Resolve many keys at once. Returns ``{source_key: decision-dict}``.
+    """Resolve many keys at once within ``target_schema``. Returns ``{source_key: decision-dict}``.
 
     Personal rows (for ``owner_id``) take precedence over shared rows.
     """
     if not keys:
         return {}
+    ts = normalize_target_schema(target_schema)
     rows = (
         await db.execute(
             select(LearnedDecision).where(
                 LearnedDecision.kind == kind,
+                LearnedDecision.target_schema == ts,
                 LearnedDecision.source_key.in_(keys),
                 (
                     (LearnedDecision.scope == "shared")
@@ -154,6 +174,7 @@ async def lookup_batch(
         out[r.source_key] = {
             "id": r.id,
             "scope": r.scope,
+            "target_schema": r.target_schema,
             "decision": r.decision,
             "target_field": r.target_field,
             "target_term": r.target_term,
@@ -212,37 +233,59 @@ async def unpromote(db: AsyncSession, ids: list[int]) -> list[dict[str, Any]]:
             )
         )
     return [
-        {"id": row.id, "kind": row.kind, "source_key": row.source_key}
+        {
+            "id": row.id,
+            "kind": row.kind,
+            "target_schema": row.target_schema,
+            "source_key": row.source_key,
+        }
         for row in rows
     ]
 
 
-async def promotion_candidates(db: AsyncSession, *, min_support: int = 1) -> list[dict[str, Any]]:
+async def promotion_candidates(
+    db: AsyncSession, *, min_support: int = 1, target_schema: str | None = None
+) -> list[dict[str, Any]]:
     """Personal decisions aggregated for the admin promotion queue.
 
-    Groups agreeing personal rows by ``(kind, source_key, decision, target*)`` and
-    reports how many distinct curators confirmed each — the promotion analytics.
+    Groups agreeing personal rows by
+    ``(kind, target_schema, source_key, decision, target*)`` and reports how
+    many distinct curators confirmed each — the promotion analytics.
     """
     ld = LearnedDecision
     q = (
         select(
-            ld.kind, ld.source_key, ld.decision,
-            ld.target_field, ld.target_term, ld.target_id,
+            ld.kind,
+            ld.target_schema,
+            ld.source_key,
+            ld.decision,
+            ld.target_field,
+            ld.target_term,
+            ld.target_id,
             func.count(func.distinct(ld.owner_id)).label("curators"),
             func.sum(ld.support_count).label("support"),
         )
         .where(ld.scope == "personal")
-        .group_by(ld.kind, ld.source_key, ld.decision,
-                  ld.target_field, ld.target_term, ld.target_id)
+        .group_by(
+            ld.kind,
+            ld.target_schema,
+            ld.source_key,
+            ld.decision,
+            ld.target_field,
+            ld.target_term,
+            ld.target_id,
+        )
         .having(func.count(func.distinct(ld.owner_id)) >= min_support)
         .order_by(func.count(func.distinct(ld.owner_id)).desc())
     )
-    # Exclude candidates already promoted to shared.
+    if target_schema is not None:
+        q = q.where(ld.target_schema == normalize_target_schema(target_schema))
+    # Exclude candidates already promoted to shared for the same target_schema.
     shared = {
-        (r.kind, r.source_key)
+        (r.kind, r.target_schema, r.source_key)
         for r in (
             await db.execute(
-                select(ld.kind, ld.source_key).where(ld.scope == "shared")
+                select(ld.kind, ld.target_schema, ld.source_key).where(ld.scope == "shared")
             )
         ).all()
     }
@@ -251,20 +294,29 @@ async def promotion_candidates(db: AsyncSession, *, min_support: int = 1) -> lis
     )
     out = []
     for r in (await db.execute(q)).all():
-        if (r.kind, r.source_key) in shared:
+        if (r.kind, r.target_schema, r.source_key) in shared:
             continue
         key = candidate_key(
-            kind=r.kind, source_key=r.source_key, decision=r.decision,
-            target_field=r.target_field, target_term=r.target_term,
+            kind=r.kind,
+            target_schema=r.target_schema,
+            source_key=r.source_key,
+            decision=r.decision,
+            target_field=r.target_field,
+            target_term=r.target_term,
             target_id=r.target_id,
         )
         if key in dismissed:
             continue
         out.append({
             "candidate_key": key,
-            "kind": r.kind, "source_key": r.source_key, "decision": r.decision,
-            "target_field": r.target_field, "target_term": r.target_term,
-            "target_id": r.target_id, "curators": int(r.curators),
+            "kind": r.kind,
+            "target_schema": r.target_schema,
+            "source_key": r.source_key,
+            "decision": r.decision,
+            "target_field": r.target_field,
+            "target_term": r.target_term,
+            "target_id": r.target_id,
+            "curators": int(r.curators),
             "support": int(r.support or 0),
         })
     return out
@@ -277,19 +329,29 @@ async def promote(
     source_key: str,
     decision: str,
     admin_id: int,
+    target_schema: str = "",
     target_field: str | None = None,
     target_term: str | None = None,
     target_id: str | None = None,
 ) -> dict[str, Any]:
     """Upsert a ``shared`` row (admin promotion). Personal rows are left intact
     (they override the shared baseline for their owner — ADR precedence)."""
+    ts = normalize_target_schema(target_schema)
     stmt = pg_insert(LearnedDecision).values(
-        scope="shared", owner_id=None, kind=kind, source_key=source_key,
-        decision=decision, target_field=target_field, target_term=target_term,
-        target_id=target_id, promoted_by=admin_id, support_count=1,
+        scope="shared",
+        owner_id=None,
+        kind=kind,
+        target_schema=ts,
+        source_key=source_key,
+        decision=decision,
+        target_field=target_field,
+        target_term=target_term,
+        target_id=target_id,
+        promoted_by=admin_id,
+        support_count=1,
     )
     stmt = stmt.on_conflict_do_update(
-        index_elements=["kind", "source_key"],
+        index_elements=["kind", "target_schema", "source_key"],
         index_where=text("scope = 'shared'"),
         set_={
             "decision": stmt.excluded.decision,
@@ -301,7 +363,13 @@ async def promote(
         },
     ).returning(LearnedDecision.id)
     new_id = (await db.execute(stmt)).scalar_one()
-    return {"id": new_id, "scope": "shared", "kind": kind, "source_key": source_key}
+    return {
+        "id": new_id,
+        "scope": "shared",
+        "kind": kind,
+        "target_schema": ts,
+        "source_key": source_key,
+    }
 
 
 async def dismiss(
@@ -311,17 +379,30 @@ async def dismiss(
     source_key: str,
     decision: str,
     admin_id: int,
+    target_schema: str = "",
     target_field: str | None = None,
     target_term: str | None = None,
     target_id: str | None = None,
 ) -> dict[str, Any]:
+    ts = normalize_target_schema(target_schema)
     key = candidate_key(
-        kind=kind, source_key=source_key, decision=decision,
-        target_field=target_field, target_term=target_term, target_id=target_id,
+        kind=kind,
+        target_schema=ts,
+        source_key=source_key,
+        decision=decision,
+        target_field=target_field,
+        target_term=target_term,
+        target_id=target_id,
     )
     stmt = pg_insert(LearnedDecisionDismissal).values(
-        candidate_key=key, kind=kind, source_key=source_key, decision=decision,
-        target_field=target_field, target_term=target_term, target_id=target_id,
+        candidate_key=key,
+        kind=kind,
+        target_schema=ts,
+        source_key=source_key,
+        decision=decision,
+        target_field=target_field,
+        target_term=target_term,
+        target_id=target_id,
         dismissed_by=admin_id,
     )
     stmt = stmt.on_conflict_do_update(
@@ -329,7 +410,13 @@ async def dismiss(
         set_={"dismissed_by": admin_id, "updated_at": func.now()},
     ).returning(LearnedDecisionDismissal.id)
     dismissal_id = (await db.execute(stmt)).scalar_one()
-    return {"id": dismissal_id, "candidate_key": key, "kind": kind, "source_key": source_key}
+    return {
+        "id": dismissal_id,
+        "candidate_key": key,
+        "kind": kind,
+        "target_schema": ts,
+        "source_key": source_key,
+    }
 
 
 def _to_dict(r: LearnedDecision) -> dict[str, Any]:
@@ -337,6 +424,7 @@ def _to_dict(r: LearnedDecision) -> dict[str, Any]:
         "id": r.id,
         "scope": r.scope,
         "kind": r.kind,
+        "target_schema": r.target_schema,
         "source_key": r.source_key,
         "decision": r.decision,
         "target_field": r.target_field,

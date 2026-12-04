@@ -41,6 +41,16 @@ export async function login(input: { email: string; password: string; remember?:
     return res;
 }
 
+/** Create an isolated, ephemeral no-login session (auto-purged after 24h). */
+export async function startAnonymousSession(): Promise<TokenResponse> {
+    const res = await apiFetch<TokenResponse>('/auth/anonymous', {
+        method: 'POST',
+        skipAuthRetry: true,
+    });
+    setAccessToken(res.access_token);
+    return res;
+}
+
 /** Signed-in curator asks to be promoted to admin (an admin approves). */
 export async function requestAdminAccess(): Promise<User> {
     return apiFetch<User>('/auth/request-admin', { method: 'POST' });
@@ -261,6 +271,7 @@ export async function adminDiffSchemaVersions(
 export interface LearnedCandidate {
     candidate_key: string;
     kind: 'schema' | 'ontology';
+    target_schema?: string;
     source_key: string;
     decision: 'accept' | 'reject';
     target_field: string | null;
@@ -274,6 +285,7 @@ export interface SharedLearnedDecision {
     id: number;
     scope: 'shared';
     kind: 'schema' | 'ontology';
+    target_schema?: string;
     source_key: string;
     decision: 'accept' | 'reject';
     target_field: string | null;
@@ -304,6 +316,7 @@ export async function adminReviewLearned(
             action,
             candidates: candidates.map((candidate) => ({
                 kind: candidate.kind,
+                target_schema: candidate.target_schema ?? '',
                 source_key: candidate.source_key,
                 decision: candidate.decision,
                 target_field: candidate.target_field,

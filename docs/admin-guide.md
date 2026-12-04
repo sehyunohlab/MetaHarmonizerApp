@@ -79,7 +79,10 @@ studies already mapped.
 ## 4. Knowledge — learned decisions
 
 When curators accept or reject the same mapping repeatedly, that agreement is a
-candidate rule. This tab promotes those into rules applied to future studies.
+candidate rule. Learned decisions are **scoped by target schema** so rules
+promoted for one standard (e.g. `cbioportal`) never leak into another (e.g.
+`gdc` or `cmd`). This tab promotes those candidates into shared rules applied to
+future studies.
 
 - **Accepted mappings** / **Rejected mappings** — candidates awaiting review,
   with how many curators agreed.
@@ -132,17 +135,29 @@ To refresh sooner, run the *Knowledge Base Refresh* workflow manually. Full
 detail, including the accuracy thresholds, is in
 [kb-lifecycle.md](kb-lifecycle.md).
 
-### Uploaded values are sent to the NCI EVS API during mapping
+### Outbound NCI EVS lookups & strict no-egress mode
 
-The bundled corpora do not make a run fully offline. During schema mapping the
-engine looks up values it has not seen before against the public NCI EVS REST
-API, so **cell values from an uploaded table leave the host**. Results are
-cached on disk and in Redis, so each distinct value is sent at most once, but
-the first occurrence does go out.
+Value-to-ontology mapping runs strictly offline against the local pre-indexed
+FAISS/SQLite knowledge base. During Stage-2 schema mapping, live lookups against
+the public NCI EVS REST API (`api-evsrest.nci.nih.gov`) are disabled by default
+in the latest engine (`def79159`) and can be strictly blocked at two levels:
 
-Treat this as a data-governance decision before uploading anything sensitive.
-There is currently no switch to disable the lookup; an institution that cannot
-allow it should raise this before deployment.
+- **Instance-wide (`NCI_OFFLINE_ONLY=true`)**: serves local/Redis cached NCI
+  EVS hits only and prevents any outbound HTTP requests to NCI EVS across every
+  run (and skips startup NCI cache warming). The Upload UI reflects this status
+  automatically.
+- **Per-run (`no_egress=true` / Upload UI toggle)**: curators can opt into
+  strict no-egress mode per study even on instances where global offline mode is
+  not enforced.
+
+For public deployments supporting reviewer/guest evaluation without accounts,
+anonymous sessions (`ANONYMOUS_ACCESS_ENABLED=true`) run isolated ephemeral
+workspaces with conservative caps (`ANONYMOUS_MAX_UPLOAD_MB=5`,
+`ANONYMOUS_MAX_UPLOAD_ROWS=500`, `ANONYMOUS_MAX_ACTIVE_JOBS=1`,
+`ANONYMOUS_MAX_STUDIES=3`, `RATE_LIMIT_GUEST=120`) and automatic 24-hour purge
+(`ANONYMOUS_SESSION_TTL_HOURS=24`) via the retention job. Set
+`ANONYMOUS_ACCESS_ENABLED=false` to disable no-login access on private
+deployments.
 
 ### Which fields receive ontology terms
 

@@ -93,6 +93,7 @@ def _run_pipeline(
     mode: str = "both",
     ontology_columns: list[str] | None = None,
     target_schema: str | None = None,
+    no_egress: bool = False,
     cached_schema: list[dict] | None = None,
     cached_ontology: list[dict] | None = None,
 ) -> dict:
@@ -145,7 +146,12 @@ def _run_pipeline(
         if cached_schema is None and mode in ("both", "schema", "ontology"):
             curated_df = pd.read_csv(curated_path, low_memory=False)
             schema_all = get_engine().harmonize_schema(
-                raw_df, curated_df, csv_path=str(local_csv), target_schema=target_schema
+                raw_df,
+                curated_df,
+                csv_path=str(local_csv),
+                target_schema=target_schema,
+                schema_version_path=curated_path,
+                no_egress=bool(no_egress or settings.nci_offline_only),
             )
 
         # Only "both" and "schema" expose the schema mappings to the curator.
@@ -188,6 +194,7 @@ async def run_harmonize(
     mode: str = "both",
     ontology_columns: list[str] | None = None,
     target_schema: str | None = None,
+    no_egress: bool = False,
 ) -> None:
     """Execute one harmonize attempt and raise when another attempt is due."""
     async with SessionLocal() as session:
@@ -225,6 +232,7 @@ async def run_harmonize(
         )
         await _emit(study_id, stage="schema", message=_schema_msg, pct=30)
 
+        effective_no_egress = bool(no_egress or settings.nci_offline_only)
         async with SessionLocal() as session:
             study = await studies_repo.get_study(session, study_id)
             if study is None:
@@ -236,18 +244,21 @@ async def run_harmonize(
                 ontology_snapshot_id=study.get("ontology_snapshot_id"),
                 target_schema=target_schema,
                 engine_version=health.version,
+                nci_offline=effective_no_egress,
             )
-            columns = await anyio.to_thread.run_sync(
-                proposal_cache.read_columns, file_path, suffix
+            columns, value_fingerprints = await anyio.to_thread.run_sync(
+                proposal_cache.read_column_signatures, file_path, suffix
             )
-            schema_key_map = proposal_cache.schema_keys(columns)
+            schema_key_map = proposal_cache.schema_keys(columns, value_fingerprints)
             schema_cached = await proposal_repo.lookup(
                 session,
                 scope_key=schema_scope,
                 kind="schema",
                 keys=list(schema_key_map),
             )
-            cached_schema = proposal_cache.hydrate_schema(columns, schema_cached)
+            cached_schema = proposal_cache.hydrate_schema(
+                columns, schema_cached, value_fingerprints
+            )
 
             cached_ontology: list[dict] | None = None
             if cached_schema is not None and mode in ("both", "ontology"):
@@ -284,6 +295,7 @@ async def run_harmonize(
                 mode=mode,
                 ontology_columns=ontology_columns,
                 target_schema=target_schema,
+                no_egress=effective_no_egress,
                 cached_schema=cached_schema,
                 cached_ontology=cached_ontology,
             )
@@ -299,7 +311,9 @@ async def run_harmonize(
                 session,
                 scope_key=schema_scope,
                 kind="schema",
-                proposals=proposal_cache.schema_proposals(cache_schema_results),
+                proposals=proposal_cache.schema_proposals(
+                    cache_schema_results, value_fingerprints
+                ),
                 engine_version=health.version,
             )
             await proposal_repo.upsert_many(
@@ -342,6 +356,7 @@ async def run_harmonize(
                         "engine_version": health.version,
                         "models": health.loaded_models,
                         "mode": mode,
+                        "no_egress": effective_no_egress,
                         "schema_cache_hit": result["schema_cache_hit"],
                         "ontology_cache_hit": result["ontology_cache_hit"],
                     },

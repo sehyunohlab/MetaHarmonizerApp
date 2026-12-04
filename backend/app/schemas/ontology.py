@@ -16,6 +16,7 @@ class OntologyMappingOut(BaseModel):
     ontology_id: Optional[str] = None
     confidence_score: Optional[float] = None
     status: str = "pending"
+    decision_source: Optional[str] = None
     curator_term: Optional[str] = None
     curator_id: Optional[str] = None
     reviewed_at: Optional[str] = None

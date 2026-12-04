@@ -23,6 +23,25 @@ export default function LoginPage() {
   const [needsVerify, setNeedsVerify] = useState(false);
   const [resending, setResending] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [startingGuest, setStartingGuest] = useState(false);
+
+  const handleStartGuest = async () => {
+    setError(null);
+    setStartingGuest(true);
+    try {
+      await startGuestPreview();
+      toast.success('Guest workspace ready — run a sample or upload a de-identified file.');
+      navigate('/upload', { replace: true });
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : 'Could not start a guest session. Please try again.';
+      setError(msg);
+    } finally {
+      setStartingGuest(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -153,17 +172,15 @@ export default function LoginPage() {
         </div>
         <button
           type="button"
-          onClick={() => {
-            startGuestPreview();
-            navigate('/', { replace: true });
-          }}
-          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+          disabled={startingGuest || submitting}
+          onClick={handleStartGuest}
+          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
         >
           <Compass className="h-4 w-4" />
-          Explore a live demo — no account needed
+          {startingGuest ? 'Starting guest workspace…' : 'Try without an account'}
         </button>
         <p className="mt-2 text-center text-xs text-slate-400 dark:text-slate-500">
-          A guided, read-only walkthrough of what curators and admins do.
+          Isolated 24-hour workspace: run bundled public samples or upload your own de-identified CSV/TSV, review, preview, and export.
         </p>
       </div>
     </AuthLayout>

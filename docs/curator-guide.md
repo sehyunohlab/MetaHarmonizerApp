@@ -21,10 +21,14 @@ instead of the browser, see the [MCP server](../mcp/README.md).
 4. Sign in. The first account created on a new instance becomes the
    administrator; every later account is a curator.
 
-To evaluate the interface without an account, choose **Explore a live demo — no
-account needed** on the sign-in page. The demo shows a sample study with
-realistic results and blocks every write, so nothing you do is saved. Leave the
-demo before real work.
+To use the application immediately without an account, choose **Try without an
+account** on the sign-in page. This starts an isolated, ephemeral **guest
+workspace** (automatically purged after 24 hours) where you can run bundled
+de-identified public samples in one click or upload your own de-identified
+CSV/TSV (with conservative guest size/row limits), review schema and ontology
+mappings, preview changes, and download all harmonized outputs including SSSOM
+TSV. Create a free account when you want persistent studies and Personal/Shared
+learned curation rules.
 
 If you forget your password, use **Forgot password?** and follow the emailed
 link. Sessions expire after a period of inactivity; signing in again restores
@@ -86,9 +90,18 @@ cBioPortal data dictionary: `body_site`, `disease_type`, `sex`, `patientId`, and
 40 more), the fields of the lab's harmonized metadata and of its schema-mapping
 ground truth. **cBioPortal clinical attributes** maps instead to cBioPortal's own
 attribute IDs (`AGE`, `OS_STATUS`, …), and GDC and curatedMetagenomicData have
-their own vocabularies. For an
-ontology run, the optional column selector limits value resolution to the
-chosen columns; leaving it empty uses all eligible columns.
+their own vocabularies. For an ontology run, the optional column selector limits value resolution to the
+chosen columns; leaving it empty uses all eligible columns. To ensure zero
+outbound lookups to the public NCI EVS REST API during Stage-2 schema mapping,
+check **Strict no-egress / offline NCI EVS mode** (or ask your administrator to
+enable `NCI_OFFLINE_ONLY=true` server-wide). The **Data handling, external
+services & documentation** card at the bottom of the Upload page reports whether
+NCI EVS lookups and optional Stage-4 LLM rematch are enabled or disabled on this
+instance, along with retention policies and the MIT license link.
+
+To try the pipeline immediately without preparing a file, choose **Run sample**
+on one of the bundled de-identified public datasets (or **Download CSV** to
+inspect it first).
 
 Select **Run harmonization**. The job continues on the server if you change
 pages or refresh the browser. Its progress remains in the jobs tray. A failed
@@ -99,8 +112,10 @@ progress. You may leave the page, review another study, or close the tab; the
 run continues and the result appears when it completes. Each curator may have a
 small number of runs in flight at once, and the instance refuses new work when
 its queue is full — in both cases, wait for a run to finish and submit again.
-Submitting the same file twice while it is still running returns the run already
-in progress instead of duplicating the work.
+Submitting the same file twice with the same target schema, mode, and options
+while it is still running returns the run already in progress instead of
+duplicating the work; submitting the same file against a different target schema
+or mode runs independently.
 
 ## 2. Review schema mappings
 
@@ -126,10 +141,13 @@ remembered for the curator so repeated columns can be prefilled or rejected on
 later studies. An admin must separately promote a learned decision before it
 applies globally.
 
-These remembered decisions form two layers. Your own decisions are personal and
-apply only to your studies. An administrator can promote a reviewed decision to
-a shared layer used by everyone on the instance. Where both exist, your personal
-decision wins, so a shared default never silently overrides your judgement.
+These remembered decisions form two layers and are **scoped by target
+schema**, so a rule learned when mapping to `cbioportal` never collides when
+harmonizing against `omicsmlprepo_cbio`, `gdc`, or `cmd`. Your own decisions are
+personal and apply only to your studies. An administrator can promote a reviewed
+decision to a shared layer used by everyone on the instance. Where both exist,
+your personal decision wins, so a shared default never silently overrides your
+judgement. Anonymous guest sessions do not persist learned decisions.
 
 The default **Smart review order** places risky mappings first and keeps
 look-alike columns together. Clicking a sortable header cycles through
@@ -189,7 +207,7 @@ columns whose accepted target field has a term vocabulary:
 
 Anything else falls back to the value dictionary, which covers far less. That
 includes fields whose dictionary names an ontology the engine cannot search
-yet, such as ancestry (HANCESTRO) and smoking status (SNOMED CT), so the
+yet, such as ancestry (HANCESTRO), so the
 Ontology stage can show only a handful of rows for a study whose columns all
 mapped. That is the current coverage, not a failed run.
 
@@ -322,9 +340,18 @@ completing the study:
   space and values are never wrapped in quotes.
 - **cBioPortal Study Folder (ZIP)** contains metadata and clinical data files
   for validation/import, written the same way.
+- **SSSOM Mapping TSV** exports accepted schema and ontology mappings in
+  [SSSOM 1.0](https://mapping-commons.github.io/sssom/) TSV format with embedded
+  YAML `curie_map` metadata, schema/ontology version pins, MIT license, and
+  SEMAPV mapping justifications (`semapv:ManualMappingCuration` for human and
+  learned-rule decisions vs `semapv:LexicalMatching` /
+  `semapv:SemanticSimilarityThresholdMatching` for automated matches).
 - **Mapping Report (JSON)** records mapping proposals and curator decisions.
-- **Labeled Dataset (CSV or JSONL)** includes curator-confirmed mappings for
-  evaluation or training.
+- **Labeled Dataset (CSV or JSONL)** exports accepted mappings with explicit
+  `decision_source` provenance (`human`, `personal_rule`, `shared_rule`, or
+  `engine_auto`), populated `ontology_version` snapshot pins, and curator-
+  overridden ontology IDs. Check **Human-confirmed decisions only** (or pass
+  `?human_only=true`) to exclude engine auto-accepted and rule-applied rows.
 
 Downloaded data can still contain sensitive source values if the upload was not
 properly de-identified. MetaHarmonizer does not certify de-identification.

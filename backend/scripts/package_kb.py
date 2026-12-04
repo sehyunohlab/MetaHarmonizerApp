@@ -138,8 +138,14 @@ def _model_cache_files() -> tuple[Path | None, list[Path]]:
 
 def _hf_schema_model() -> tuple[Path | None, list[Path]]:
     """Schema embedding model (all-MiniLM-L6-v2) from the HuggingFace hub cache.
+
     Honours ``HF_HOME``; falls back to ``~/.cache/huggingface``. Returns
-    ``(hub_root, files)`` where files are the model's snapshot tree."""
+    ``(hub_root, files)`` restricted to ``snapshots/`` and ``refs/`` (excluding
+    ``blobs/`` duplicates and download scratch). Archiving each entry via
+    ``p.resolve()`` dereferences HuggingFace cache symlinks so bundles are
+    smaller, cross-platform, and never lose ``model.safetensors`` to symlink
+    filtering under Python 3.12's ``tarfile.data_filter``.
+    """
     import os
 
     hub_roots: list[Path] = []
@@ -149,7 +155,20 @@ def _hf_schema_model() -> tuple[Path | None, list[Path]]:
     for root in hub_roots:
         model_dir = root / _SCHEMA_HF_DIR
         if model_dir.exists():
-            files = [p for p in model_dir.rglob("*") if p.is_file()]
+            files: list[Path] = []
+            for sub in ("snapshots", "refs"):
+                sub_dir = model_dir / sub
+                if not sub_dir.exists():
+                    continue
+                for p in sorted(sub_dir.rglob("*")):
+                    if _is_download_temp(p, model_dir):
+                        continue
+                    try:
+                        resolved = p.resolve(strict=True)
+                    except OSError:
+                        continue
+                    if resolved.is_file():
+                        files.append(p)
             return root, files
     return None, []
 
@@ -231,9 +250,15 @@ def build_bundle(
                       f"{_human(sum(p.stat().st_size for p in mc_files))})")
             if hf_root and hf_files:
                 for p in hf_files:
-                    tar.add(p, arcname=f"hf_hub/{p.relative_to(hf_root).as_posix()}")
+                    # Dereference symlinks so snapshots/<rev>/model.safetensors
+                    # is always archived as a regular file (never a symlink that
+                    # tarfile.data_filter or a cross-job restore can break).
+                    tar.add(
+                        p.resolve(),
+                        arcname=f"hf_hub/{p.relative_to(hf_root).as_posix()}",
+                    )
                 print(f"[package] + hf_hub/ ({len(hf_files)} files, "
-                      f"{_human(sum(p.stat().st_size for p in hf_files))})")
+                      f"{_human(sum(p.resolve().stat().st_size for p in hf_files))})")
 
     size = output.stat().st_size
     print(f"[package] wrote {output} ({_human(size)})")

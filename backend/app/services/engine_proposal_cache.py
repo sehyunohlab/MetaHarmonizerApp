@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any
 
 import pandas as pd
 
+from app.core.settings import settings
 from app.core.storage import get_storage
 from app.repositories import learned_decisions as learned_repo
+from app.services import schema_catalog
 from app.services.harmonizer import supports_ontology_mapping
+
+_MAX_FINGERPRINT_VALUES = 500
 
 
 def scopes(
@@ -16,14 +21,66 @@ def scopes(
     ontology_snapshot_id: int | None,
     target_schema: str | None,
     engine_version: str | None,
+    engine_ref: str | None = None,
+    alias_hash: str | None = None,
+    nci_offline: bool | None = None,
 ) -> tuple[str, str]:
+    """Compute behavior-preserving cache scopes for schema & ontology proposals.
+
+    Incorporates schema identity, ontology snapshot, engine package version,
+    exact vendored ``ENGINE_REF`` commit, effective custom-alias hash, and
+    no-egress/offline NCI EVS mode so cached proposals never cross behavior
+    boundaries.
+    """
     schema_identity = str(schema_version_id or target_schema or "default")
     engine_identity = engine_version or "unknown"
-    schema_scope = f"schema:v1:{schema_identity}:{engine_identity}"
+    ref_identity = (
+        engine_ref if engine_ref is not None else schema_catalog.engine_ref_fingerprint()
+    )
+    alias_identity = (
+        alias_hash if alias_hash is not None else schema_catalog.custom_alias_fingerprint()
+    )
+    offline_flag = int(
+        bool(settings.nci_offline_only if nci_offline is None else nci_offline)
+    )
+    schema_scope = (
+        f"schema:v2:{schema_identity}:{engine_identity}:{ref_identity}"
+        f":{alias_identity}:off{offline_flag}"
+    )
     ontology_scope = (
-        f"ontology:v1:{schema_identity}:{ontology_snapshot_id or 0}:{engine_identity}"
+        f"ontology:v2:{schema_identity}:{ontology_snapshot_id or 0}"
+        f":{engine_identity}:{ref_identity}:off{offline_flag}"
     )
     return schema_scope, ontology_scope
+
+
+def column_value_fingerprint(series: pd.Series) -> str:
+    """Deterministic fingerprint of a column's cell values (Stage 2 signal).
+
+    Captures sorted distinct non-empty values (up to ``_MAX_FINGERPRINT_VALUES``)
+    plus distinct count and null presence so two columns with the same header
+    name but different value distributions never collide in the schema cache.
+    """
+    distinct: set[str] = set()
+    has_null = False
+    for raw in series:
+        if pd.isna(raw):
+            has_null = True
+            continue
+        text = str(raw).strip()
+        if not text:
+            has_null = True
+            continue
+        distinct.add(text)
+    sorted_vals = sorted(distinct)
+    payload = {
+        "n_distinct": len(sorted_vals),
+        "has_null": has_null,
+        "sample": sorted_vals[:_MAX_FINGERPRINT_VALUES],
+    }
+    return hashlib.sha256(
+        json.dumps(payload, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()[:16]
 
 
 def read_columns(file_key: str, suffix: str) -> list[str]:
@@ -32,14 +89,35 @@ def read_columns(file_key: str, suffix: str) -> list[str]:
         return list(pd.read_csv(local_csv, sep=sep, nrows=0).columns)
 
 
-def schema_keys(columns: list[str]) -> dict[str, str]:
-    return {learned_repo.schema_key(column): column for column in columns}
+def read_column_signatures(file_key: str, suffix: str) -> tuple[list[str], dict[str, str]]:
+    """Read columns and per-column cell-value fingerprints from a stored table."""
+    sep = "\t" if suffix in (".tsv", ".txt") else ","
+    with get_storage().local(file_key) as local_csv:
+        df = pd.read_csv(local_csv, sep=sep, dtype=str, keep_default_na=True)
+    columns = list(df.columns)
+    fingerprints = {col: column_value_fingerprint(df[col]) for col in columns}
+    return columns, fingerprints
+
+
+def _schema_cache_key(column: str, value_fingerprints: dict[str, str] | None = None) -> str:
+    base = learned_repo.schema_key(column)
+    if value_fingerprints and column in value_fingerprints:
+        return f"{base}::vf={value_fingerprints[column]}"
+    return base
+
+
+def schema_keys(
+    columns: list[str], value_fingerprints: dict[str, str] | None = None
+) -> dict[str, str]:
+    return {_schema_cache_key(column, value_fingerprints): column for column in columns}
 
 
 def hydrate_schema(
-    columns: list[str], cached: dict[str, dict]
+    columns: list[str],
+    cached: dict[str, dict],
+    value_fingerprints: dict[str, str] | None = None,
 ) -> list[dict] | None:
-    keys = schema_keys(columns)
+    keys = schema_keys(columns, value_fingerprints)
     if len(keys) != len(columns):
         return None
     if set(cached) != set(keys):
@@ -101,9 +179,11 @@ def _jsonable(value: Any) -> Any:
     return json.loads(json.dumps(value, default=lambda item: item.item()))
 
 
-def schema_proposals(rows: list[dict]) -> dict[str, dict]:
+def schema_proposals(
+    rows: list[dict], value_fingerprints: dict[str, str] | None = None
+) -> dict[str, dict]:
     return {
-        learned_repo.schema_key(row.get("raw_column") or ""): _jsonable(row)
+        _schema_cache_key(row.get("raw_column") or "", value_fingerprints): _jsonable(row)
         for row in rows
         if row.get("raw_column")
     }

@@ -5,6 +5,48 @@ versioning once a stable `1.x` release is declared.
 
 ## [Unreleased]
 
+- Upgraded anonymous access from read-only synthetic fixtures to real, isolated
+  ephemeral no-login workspaces (`POST /api/v1/auth/anonymous`, 24-hour TTL
+  auto-purge, conservative upload/row/job/study caps, strict owner isolation,
+  and admin/token/global-export restrictions) with one-click executable public
+  sample datasets (`GET /api/v1/samples`, `POST /api/v1/samples/{id}/harmonize`)
+  and downloadable sample CSVs.
+- Added standardized **SSSOM 1.0 TSV** mapping export
+  (`GET /api/v1/export/{study_id}/sssom`) with embedded YAML `curie_map`,
+  schema/ontology snapshot pins, MIT license metadata, and SEMAPV mapping
+  justifications (`semapv:ManualMappingCuration`, `semapv:LexicalMatching`,
+  `semapv:SemanticSimilarityThresholdMatching`).
+- Added strict no-egress / offline NCI EVS mode (`NCI_OFFLINE_ONLY` and per-run
+  `no_egress` flag) serving cached hits locally without outbound HTTP requests
+  or negative cache poisoning, alongside an Upload UI data-handling, external-
+  services, documentation, and MIT license disclosure.
+- Fixed mapping accuracy evaluation (`evaluate_accuracy`) so wrong non-empty
+  predictions against non-empty ground-truth targets increment both FP and FN
+  (reporting `wrong_target` and exact `accuracy`, fixing inflated recall).
+- Fixed cross-schema scoping and caching bugs: scoped `learned_decisions` (and
+  dismissals/federation) by `target_schema` with reversible Alembic migration
+  `e8f9a0b1c2d3`; hardened `engine_proposal_cache` keys with per-column value
+  fingerprints, `ENGINE_REF`, custom-alias hash, and no-egress flag; and scoped
+  in-flight active study deduplication (`studies.dedup_scope`) by target schema,
+  schema version, run mode, ontology columns, and no-egress flag.
+- Fixed labeled-export provenance: persisted and exported explicit
+  `decision_source` (`human`, `personal_rule`, `shared_rule`, `engine_auto`),
+  populated `ontology_version` from `OntologySnapshot`, exported curator-
+  overridden `curator_id` over `ontology_id`, and added `?human_only=true`.
+- Wired admin custom-alias merging into registry-backed engine runs (without
+  mutating tracked registry files) and wired admin-uploaded `SchemaVersion`
+  CSVs into real engine execution with automatic cache invalidation.
+- Upgraded vendored upstream `metaharmonizer` wheel to `def791593fca` (fixing
+  Issue #122: upstream cached `SentenceTransformer` loader, SNOMED via OLS4,
+  gold-free Stage 2.5 ontology matching, and default-off live NCI EVS) and fixed
+  the KB Refresh workflow's HuggingFace snapshot symlink packaging bug
+  (`package_kb.py`) plus added schema-dictionary push triggers and pre-publish
+  `kb_probe` checks in `kb-refresh.yml`.
+- Expanded Playwright E2E coverage to Chromium + Firefox (optional WebKit via
+  `E2E_WEBKIT=1`) with an end-to-end anonymous sample/isolation test suite.
+- Added reproducible Application Note evaluation runner
+  (`backend/scripts/eval_application_note.py`) and verified empirical summary
+  artifacts under `backend/benchmarks/application_note/`.
 - Updated the pinned frontend publisher image to Alpine 3.23 to address the
   musl vulnerability reported by the container security gate.
 - Institutional handover and authority transfer.

@@ -108,6 +108,16 @@ async def _purge_engine_proposals(older_than_days: int, *, dry_run: bool) -> int
         return result.rowcount or 0
 
 
+async def _purge_anonymous_sessions(*, dry_run: bool) -> dict[str, int]:
+    async with SessionLocal() as db:
+        counts = await studies_repo.purge_expired_anonymous_users(db, dry_run=dry_run)
+        if dry_run:
+            await db.rollback()
+        else:
+            await db.commit()
+        return counts
+
+
 async def run_retention(*, dry_run: bool = False) -> dict[str, int]:
     """Run all retention purges; returns a per-category count."""
     uploads = _purge_dir(UPLOADS_DIR, settings.retention_uploads_days, dry_run=dry_run)
@@ -116,6 +126,7 @@ async def run_retention(*, dry_run: bool = False) -> dict[str, int]:
         settings.retention_revoked_sessions_days, dry_run=dry_run
     )
     idle_studies = await _purge_idle_studies(dry_run=dry_run)
+    anon = await _purge_anonymous_sessions(dry_run=dry_run)
     audit = await _purge_audit(settings.retention_audit_days, dry_run=dry_run)
     engine_proposals = await _purge_engine_proposals(
         settings.retention_engine_proposals_days, dry_run=dry_run
@@ -125,6 +136,8 @@ async def run_retention(*, dry_run: bool = False) -> dict[str, int]:
         "exports": exports,
         "revoked_sessions": sessions,
         "idle_studies": idle_studies,
+        "anonymous_users": anon["users"],
+        "anonymous_studies": anon["studies"],
         "audit": audit,
         "engine_proposals": engine_proposals,
     }

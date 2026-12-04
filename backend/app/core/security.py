@@ -48,13 +48,16 @@ def needs_rehash(hashed: str) -> bool:
 
 
 # ── Access tokens ────────────────────────────────────────────────────────────
-def create_access_token(*, user_id: int, role: str, email: str) -> str:
+def create_access_token(
+    *, user_id: int, role: str, email: str, is_anonymous: bool = False
+) -> str:
     now = datetime.now(timezone.utc)
     payload: dict[str, Any] = {
         "sub": str(user_id),
         "role": role,
         "email": email,
         "type": "access",
+        "anon": bool(is_anonymous),
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=settings.access_ttl_min)).timestamp()),
     }
@@ -107,21 +110,34 @@ def new_jti() -> str:
     return secrets.token_urlsafe(32)
 
 
-def create_refresh_token(*, user_id: int, jti: str, remember: bool = True) -> str:
+def create_refresh_token(
+    *,
+    user_id: int,
+    jti: str,
+    remember: bool = True,
+    is_anonymous: bool = False,
+) -> str:
     """Long-lived signed JWT bound to a server-side session via ``jti``.
 
     The session row (sessions table) is the source of truth for revocation:
     a refresh token is only honoured while its ``jti`` maps to a live session.
     ``remember`` is carried so the cookie stays session-scoped across refreshes.
+    Anonymous guest sessions expire after ``anonymous_session_ttl_hours``.
     """
     now = datetime.now(timezone.utc)
+    ttl = (
+        timedelta(hours=settings.anonymous_session_ttl_hours)
+        if is_anonymous
+        else timedelta(days=settings.refresh_ttl_days)
+    )
     payload: dict[str, Any] = {
         "sub": str(user_id),
         "jti": jti,
         "type": "refresh",
         "remember": remember,
+        "anon": bool(is_anonymous),
         "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(days=settings.refresh_ttl_days)).timestamp()),
+        "exp": int((now + ttl).timestamp()),
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=JWT_ALG)
 

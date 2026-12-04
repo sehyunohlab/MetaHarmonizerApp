@@ -9,10 +9,12 @@ Generates harmonized output files in multiple formats:
 
 from __future__ import annotations
 
+from datetime import date
 import csv
 import io
 import json
 import re
+from urllib.parse import quote
 import zipfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -26,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.repositories import audit as audit_repo
 from app.repositories import mappings as mappings_repo
 from app.repositories import ontology as ontology_repo
+from app.repositories import ontology_snapshots as ontology_snapshots_repo
 from app.repositories import schema_versions as schema_versions_repo
 from app.repositories import studies as studies_repo
 from app.services import schema_catalog
@@ -1181,6 +1184,7 @@ LABELED_FIELDNAMES = [
     "confidence",
     "stage",
     "method",
+    "decision_source",
     "schema_version",
     "ontology_version",
 ]
@@ -1202,27 +1206,90 @@ def _distinct_sample_values(raw_df: pd.DataFrame, column: str, limit: int = 5) -
     return ";".join(seen)
 
 
+def _infer_decision_source(row: Mapping[str, Any]) -> str:
+    """Return explicit provenance for a decided row.
+
+    Prefers the persisted ``decision_source`` column
+    (``human`` | ``personal_rule`` | ``shared_rule`` | ``engine_auto``); falls
+    back cleanly for pre-migration rows using ``reviewed_at``.
+    """
+    explicit = row.get("decision_source")
+    if explicit:
+        return str(explicit)
+    if row.get("reviewed_at"):
+        return "human"
+    return "engine_auto"
+
+
+async def _resolve_ontology_version(
+    db: AsyncSession | None, study: Mapping[str, Any]
+) -> str:
+    """Resolve the human-readable + SHA ontology snapshot pin for a study."""
+    snap_id = study.get("ontology_snapshot_id")
+    if not snap_id or db is None:
+        return ""
+    try:
+        snap = await ontology_snapshots_repo.get_by_id(db, int(snap_id))
+    except Exception:  # noqa: BLE001 — unit tests may pass db=None/mock
+        return str(snap_id)
+    if snap is None:
+        return str(snap_id)
+    if snap.source and snap.source not in snap.label:
+        return f"{snap.label} (sha256:{snap.source})"
+    return snap.label
+
+
+async def _resolve_schema_pin(
+    db: AsyncSession | None, study: Mapping[str, Any]
+) -> tuple[str, str]:
+    """Return ``(target_schema, schema_version_label)`` for provenance exports."""
+    version_id = study.get("schema_version_id")
+    if not version_id or db is None:
+        return (
+            schema_catalog.default_schema_key(),
+            "" if version_id is None else str(version_id),
+        )
+    try:
+        ver = await schema_versions_repo.get_by_id(db, int(version_id))
+    except Exception:  # noqa: BLE001
+        return schema_catalog.default_schema_key(), str(version_id)
+    if ver is None:
+        return schema_catalog.default_schema_key(), str(version_id)
+    return ver.target_schema, f"{ver.target_schema}:{ver.label}"
+
+
 async def _labeled_rows(
-    db: AsyncSession, study_id: str, raw_df: pd.DataFrame
+    db: AsyncSession,
+    study_id: str,
+    raw_df: pd.DataFrame,
+    *,
+    human_only: bool = False,
 ) -> list[dict[str, Any]]:
-    """Curator-confirmed mappings as labeled training rows (G9).
+    """Accepted mappings as labeled training rows (G9) with explicit provenance.
 
     Two record types in one dataset:
     - ``schema_mapping``: an accepted raw column -> target field, with a few
       distinct sample values as the input signal.
-    - ``ontology_mapping``: an accepted value -> ontology term/id.
+    - ``ontology_mapping``: an accepted value -> ontology term/id (preferring
+      curator-overridden ``curator_id`` over engine ``ontology_id``).
 
-    Only **accepted** (human-confirmed) decisions are emitted — this is a
-    labeled dataset, not the raw engine output.
+    Every emitted row records ``decision_source`` (``human``, ``personal_rule``,
+    ``shared_rule``, or ``engine_auto``) and populates ``ontology_version`` from
+    the study's ``OntologySnapshot``. Pass ``human_only=True`` to restrict the
+    export strictly to human-confirmed decisions.
     """
     study = await studies_repo.get_study(db, study_id) or {}
     schema_version = study.get("schema_version_id")
     schema_version = "" if schema_version is None else str(schema_version)
+    ontology_version = await _resolve_ontology_version(db, study)
 
     rows: list[dict[str, Any]] = []
 
     for m in await mappings_repo.get_mappings(db, study_id):
         if m["status"] != "accepted":
+            continue
+        source = _infer_decision_source(m)
+        if human_only and source != "human":
             continue
         target = m.get("curator_field") or m.get("matched_field")
         if not target:
@@ -1234,32 +1301,38 @@ async def _labeled_rows(
                 "raw_sample_values": _distinct_sample_values(raw_df, m["raw_column"]),
                 "accepted_target": target,
                 "ontology_id": "",
-                "confidence": m.get("confidence_score") or "",
+                "confidence": m.get("confidence_score") if m.get("confidence_score") is not None else "",
                 "stage": m.get("stage") or "",
                 "method": m.get("method") or "",
+                "decision_source": source,
                 "schema_version": schema_version,
-                "ontology_version": "",
+                "ontology_version": ontology_version,
             }
         )
 
     for o in await ontology_repo.get_ontology_mappings(db, study_id):
         if o["status"] != "accepted":
             continue
+        source = _infer_decision_source(o)
+        if human_only and source != "human":
+            continue
         term = o.get("curator_term") or o.get("ontology_term")
         if not term:
             continue
+        resolved_id = o.get("curator_id") or o.get("ontology_id") or ""
         rows.append(
             {
                 "record_type": "ontology_mapping",
                 "raw_column": o["field_name"],
                 "raw_sample_values": str(o["raw_value"]),
                 "accepted_target": term,
-                "ontology_id": o.get("ontology_id") or "",
-                "confidence": o.get("confidence_score") or "",
+                "ontology_id": resolved_id,
+                "confidence": o.get("confidence_score") if o.get("confidence_score") is not None else "",
                 "stage": "",
                 "method": "",
+                "decision_source": source,
                 "schema_version": schema_version,
-                "ontology_version": "",
+                "ontology_version": ontology_version,
             }
         )
 
@@ -1267,14 +1340,21 @@ async def _labeled_rows(
 
 
 async def export_labeled_dataset(
-    db: AsyncSession, study_id: str, raw_df: pd.DataFrame, fmt: str = "csv"
+    db: AsyncSession,
+    study_id: str,
+    raw_df: pd.DataFrame,
+    fmt: str = "csv",
+    *,
+    human_only: bool = False,
 ) -> str:
-    """Curator-confirmed mappings as a labeled dataset (G9), CSV or JSONL.
+    """Accepted mappings as a labeled dataset (G9), CSV or JSONL.
 
-    Row shape: (record_type, raw_column, raw_sample_values, accepted_target,
-    ontology_id, confidence, stage, method, schema_version, ontology_version).
+    Row shape: ``(record_type, raw_column, raw_sample_values, accepted_target,
+    ontology_id, confidence, stage, method, decision_source, schema_version,
+    ontology_version)``. Pass ``human_only=True`` to emit only human-confirmed
+    decisions.
     """
-    rows = await _labeled_rows(db, study_id, raw_df)
+    rows = await _labeled_rows(db, study_id, raw_df, human_only=human_only)
 
     if fmt == "jsonl":
         return "\n".join(json.dumps(r, default=str) for r in rows) + ("\n" if rows else "")
@@ -1309,12 +1389,13 @@ async def _load_study_raw_df(study: dict[str, Any]) -> pd.DataFrame:
         return pd.DataFrame()
 
 
-async def export_all_labeled(db: AsyncSession, fmt: str = "csv") -> str:
-    """Every study's curator-confirmed mappings as one labeled dataset (G9/U16).
+async def export_all_labeled(
+    db: AsyncSession, fmt: str = "csv", *, human_only: bool = False
+) -> str:
+    """Every study's accepted mappings as one labeled dataset (G9/U16).
 
-    Same row shape as the per-study export, prefixed with ``study_id``. Only
-    accepted decisions are emitted. Per-study failures are skipped so one bad
-    study can't abort the whole corpus."""
+    Same row shape as the per-study export, prefixed with ``study_id``.
+    Per-study failures are skipped so one bad study can't abort the corpus."""
     studies = await studies_repo.list_studies(db, owner_id=None)
     all_rows: list[dict[str, Any]] = []
     for study in studies:
@@ -1323,7 +1404,7 @@ async def export_all_labeled(db: AsyncSession, fmt: str = "csv") -> str:
             continue
         try:
             raw_df = await _load_study_raw_df(study)
-            rows = await _labeled_rows(db, sid, raw_df)
+            rows = await _labeled_rows(db, sid, raw_df, human_only=human_only)
         except Exception:  # noqa: BLE001
             continue
         for r in rows:
@@ -1340,6 +1421,291 @@ async def export_all_labeled(db: AsyncSession, fmt: str = "csv") -> str:
     for r in all_rows:
         writer.writerow(r)
     return buf.getvalue()
+
+
+# SSSOM (Simple Standard for Sharing Ontological Mappings) TSV export
+
+SSSOM_COLUMNS = [
+    "subject_id",
+    "subject_label",
+    "predicate_id",
+    "object_id",
+    "object_label",
+    "mapping_justification",
+    "confidence",
+    "author_id",
+    "mapping_provider",
+    "comment",
+]
+
+_DEFAULT_SSSOM_CURIE_MAP: dict[str, str] = {
+    "NCIT": "http://purl.obolibrary.org/obo/NCIT_",
+    "UBERON": "http://purl.obolibrary.org/obo/UBERON_",
+    "MONDO": "http://purl.obolibrary.org/obo/MONDO_",
+    "EFO": "http://www.ebi.ac.uk/efo/EFO_",
+    "OHMI": "http://purl.obolibrary.org/obo/OHMI_",
+    "HANCESTRO": "http://purl.obolibrary.org/obo/HANCESTRO_",
+    "CLO": "http://purl.obolibrary.org/obo/CLO_",
+    "OBI": "http://purl.obolibrary.org/obo/OBI_",
+    "skos": "http://www.w3.org/2004/02/skos/core#",
+    "semapv": "https://w3id.org/semapv/vocab/",
+    "mh_source": "https://w3id.org/metaharmonizer/source/",
+    "mh_schema": "https://w3id.org/metaharmonizer/schema/",
+    "mh_value": "https://w3id.org/metaharmonizer/value/",
+    "mh_actor": "https://w3id.org/metaharmonizer/actor/",
+}
+
+
+def _sssom_clean(value: Any) -> str:
+    """Strip tabs and newlines so TSV cells and YAML lines stay valid."""
+    if value is None:
+        return ""
+    return re.sub(r"[\t\r\n]+", " ", str(value)).strip()
+
+
+def _sssom_slug(value: str) -> str:
+    return quote(str(value).strip(), safe="._-~")
+
+
+def _normalize_curie(raw_id: str | None) -> str | None:
+    if not raw_id:
+        return None
+    text = str(raw_id).strip()
+    if not text:
+        return None
+    if ":" in text:
+        prefix, local = text.split(":", 1)
+        if prefix and local:
+            return f"{prefix}:{local}"
+    if "_" in text:
+        prefix, local = text.split("_", 1)
+        if prefix.isalpha() and local:
+            return f"{prefix}:{local}"
+    return None
+
+
+def _sssom_schema_justification(source: str, stage: str, method: str) -> str:
+    if source in ("human", "personal_rule", "shared_rule"):
+        return "semapv:ManualMappingCuration"
+    st = (stage or "").lower()
+    meth = (method or "").lower()
+    if st == "stage1" or any(
+        tok in meth for tok in ("exact", "alias", "fuzzy", "dict", "lexical")
+    ):
+        return "semapv:LexicalMatching"
+    return "semapv:SemanticSimilarityThresholdMatching"
+
+
+def _sssom_ontology_justification(source: str, confidence: float | None) -> str:
+    if source in ("human", "personal_rule", "shared_rule"):
+        return "semapv:ManualMappingCuration"
+    if confidence is not None and float(confidence) >= 0.999:
+        return "semapv:LexicalMatching"
+    return "semapv:SemanticSimilarityThresholdMatching"
+
+
+def build_sssom_tsv(
+    *,
+    study_id: str,
+    study_name: str,
+    mappings: Sequence[Mapping[str, Any]],
+    ontology_mappings: Sequence[Mapping[str, Any]],
+    target_schema: str = "",
+    schema_version: str = "",
+    ontology_version: str = "",
+    tool_version: str = "0.1.0",
+    mapping_date: str | None = None,
+    include_pending: bool = False,
+    human_only: bool = False,
+) -> str:
+    """Build a valid SSSOM 1.0 TSV with embedded YAML front-matter metadata.
+
+    Pure builder so both the API endpoint and offline evaluation benchmarks can
+    generate and validate SSSOM exports identically.
+    """
+    allowed_statuses = {"accepted", "pending"} if include_pending else {"accepted"}
+    safe_study = _sssom_slug(study_id)
+    schema_key = (target_schema or "default").strip().lower()
+    provider_parts = [f"target_schema={schema_key}"]
+    if schema_version:
+        provider_parts.append(f"schema_version={_sssom_clean(schema_version)}")
+    if ontology_version:
+        provider_parts.append(f"ontology_version={_sssom_clean(ontology_version)}")
+    mapping_provider = "; ".join(provider_parts)
+
+    rows: list[dict[str, str]] = []
+    extra_prefixes: set[str] = set()
+
+    for m in mappings:
+        status = m.get("status") or ""
+        if status not in allowed_statuses:
+            continue
+        source = _infer_decision_source(m)
+        if human_only and source != "human":
+            continue
+        target = m.get("curator_field") or m.get("matched_field")
+        raw_col = m.get("raw_column")
+        if not target or not raw_col:
+            continue
+        conf = m.get("confidence_score")
+        conf_str = "" if conf is None else f"{float(conf):.4f}"
+        predicate = (
+            "skos:exactMatch"
+            if status == "accepted" or (conf is not None and float(conf) >= 0.9)
+            else "skos:closeMatch"
+        )
+        justification = _sssom_schema_justification(
+            source, str(m.get("stage") or ""), str(m.get("method") or "")
+        )
+        author_id = (
+            f"mh_actor:{_sssom_slug(source)}"
+            if source != "engine_auto"
+            else "mh_actor:metaharmonizer_engine"
+        )
+        comment_parts = [
+            "kind=schema",
+            f"status={status}",
+            f"decision_source={source}",
+        ]
+        if m.get("stage"):
+            comment_parts.append(f"stage={_sssom_clean(m['stage'])}")
+        if m.get("method"):
+            comment_parts.append(f"method={_sssom_clean(m['method'])}")
+        if m.get("curator_note"):
+            comment_parts.append(f"note={_sssom_clean(m['curator_note'])}")
+
+        rows.append(
+            {
+                "subject_id": f"mh_source:{safe_study}/{_sssom_slug(str(raw_col))}",
+                "subject_label": _sssom_clean(raw_col),
+                "predicate_id": predicate,
+                "object_id": f"mh_schema:{_sssom_slug(schema_key)}/{_sssom_slug(str(target))}",
+                "object_label": _sssom_clean(target),
+                "mapping_justification": justification,
+                "confidence": conf_str,
+                "author_id": author_id,
+                "mapping_provider": mapping_provider,
+                "comment": "; ".join(comment_parts),
+            }
+        )
+
+    for o in ontology_mappings:
+        status = o.get("status") or ""
+        if status not in allowed_statuses:
+            continue
+        source = _infer_decision_source(o)
+        if human_only and source != "human":
+            continue
+        term = o.get("curator_term") or o.get("ontology_term")
+        field_name = o.get("field_name")
+        raw_val = o.get("raw_value")
+        if not term or not field_name or raw_val is None:
+            continue
+        curie = _normalize_curie(o.get("curator_id") or o.get("ontology_id"))
+        if curie:
+            prefix = curie.split(":", 1)[0]
+            if prefix not in _DEFAULT_SSSOM_CURIE_MAP:
+                extra_prefixes.add(prefix)
+            object_id = curie
+        else:
+            object_id = f"mh_schema:{_sssom_slug(schema_key)}/term/{_sssom_slug(str(term))}"
+        conf = o.get("confidence_score")
+        conf_str = "" if conf is None else f"{float(conf):.4f}"
+        predicate = (
+            "skos:exactMatch"
+            if status == "accepted" or (conf is not None and float(conf) >= 0.9)
+            else "skos:closeMatch"
+        )
+        justification = _sssom_ontology_justification(source, conf)
+        author_id = (
+            f"mh_actor:{_sssom_slug(source)}"
+            if source != "engine_auto"
+            else "mh_actor:metaharmonizer_engine"
+        )
+        comment_parts = [
+            "kind=ontology",
+            f"field={_sssom_clean(field_name)}",
+            f"status={status}",
+            f"decision_source={source}",
+        ]
+        rows.append(
+            {
+                "subject_id": (
+                    f"mh_value:{safe_study}/{_sssom_slug(str(field_name))}"
+                    f"/{_sssom_slug(str(raw_val))}"
+                ),
+                "subject_label": _sssom_clean(raw_val),
+                "predicate_id": predicate,
+                "object_id": object_id,
+                "object_label": _sssom_clean(term),
+                "mapping_justification": justification,
+                "confidence": conf_str,
+                "author_id": author_id,
+                "mapping_provider": mapping_provider,
+                "comment": "; ".join(comment_parts),
+            }
+        )
+
+    curie_map = dict(_DEFAULT_SSSOM_CURIE_MAP)
+    for prefix in sorted(extra_prefixes):
+        curie_map[prefix] = f"http://purl.obolibrary.org/obo/{prefix}_"
+
+    date_str = mapping_date or date.today().isoformat()
+    meta_lines = ["#curie_map:"]
+    for prefix, uri in curie_map.items():
+        meta_lines.append(f"#  {prefix}: {uri}")
+    meta_lines.extend(
+        [
+            f"#mapping_set_id: https://w3id.org/metaharmonizer/mappings/{safe_study}",
+            f"#mapping_set_title: MetaHarmonizer mappings for {_sssom_clean(study_name or study_id)}",
+            f"#mapping_date: {date_str}",
+            "#mapping_tool: MetaHarmonizerApp",
+            f"#mapping_tool_version: {_sssom_clean(tool_version)}",
+            "#license: https://opensource.org/licenses/MIT",
+        ]
+    )
+
+    buf = io.StringIO()
+    buf.write("\n".join(meta_lines) + "\n")
+    writer = csv.DictWriter(
+        buf,
+        fieldnames=SSSOM_COLUMNS,
+        delimiter="\t",
+        lineterminator="\n",
+    )
+    writer.writeheader()
+    for row in rows:
+        writer.writerow(row)
+    return buf.getvalue()
+
+
+async def export_sssom_tsv(
+    db: AsyncSession,
+    study_id: str,
+    *,
+    include_pending: bool = False,
+    human_only: bool = False,
+) -> str:
+    """Export a study's schema and ontology mappings in valid SSSOM 1.0 TSV."""
+    study = await studies_repo.get_study(db, study_id) or {}
+    mappings = await mappings_repo.get_mappings(db, study_id)
+    onto = await ontology_repo.get_ontology_mappings(db, study_id)
+    target_schema, schema_version = await _resolve_schema_pin(db, study)
+    ontology_version = await _resolve_ontology_version(db, study)
+    engine_ref = schema_catalog.engine_ref_fingerprint()
+    tool_version = f"0.1.0+{engine_ref}" if engine_ref and engine_ref != "local" else "0.1.0"
+    return build_sssom_tsv(
+        study_id=study_id,
+        study_name=str(study.get("name") or study_id),
+        mappings=mappings,
+        ontology_mappings=onto,
+        target_schema=target_schema,
+        schema_version=schema_version,
+        ontology_version=ontology_version,
+        tool_version=tool_version,
+        include_pending=include_pending,
+        human_only=human_only,
+    )
 
 
 # LinkML export gate (G9 — controlled-vocabulary check before export)

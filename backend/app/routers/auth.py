@@ -17,7 +17,9 @@ Policy
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import logging
+import uuid
 
 import jwt
 from fastapi import APIRouter, Depends, Request, Response
@@ -28,7 +30,7 @@ from app.core.email import (
     send_password_reset_email,
     send_verification_email,
 )
-from app.core.errors import AppError, AuthError
+from app.core.errors import AppError, AuthError, ForbiddenError
 from app.core.hibp import password_breach_count
 from app.core.metrics import AUTH_FAILURES
 from app.core.redis import get_redis
@@ -115,13 +117,21 @@ def _client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
-def _set_refresh_cookie(response: Response, token: str, *, remember: bool = True) -> None:
+def _set_refresh_cookie(
+    response: Response,
+    token: str,
+    *,
+    remember: bool = True,
+    max_age_sec: int | None = None,
+) -> None:
     # remember=False -> session cookie (no max_age): the browser drops it on
     # close, so an unchecked "remember me" doesn't keep the user signed in.
+    if max_age_sec is None:
+        max_age_sec = settings.refresh_ttl_days * 24 * 3600 if remember else None
     response.set_cookie(
         key=REFRESH_COOKIE,
         value=token,
-        max_age=settings.refresh_ttl_days * 24 * 3600 if remember else None,
+        max_age=max_age_sec,
         httponly=True,
         secure=settings.cookie_secure,
         samesite="lax",
@@ -139,6 +149,7 @@ async def _issue_tokens(
 ) -> tuple[TokenResponse, str]:
     """Create a session, set the refresh cookie, return (token, jti)."""
     jti = new_jti()
+    is_anon = bool(getattr(user, "is_anonymous", False))
     await sessions_repo.create_session(
         db,
         user_id=user.id,
@@ -146,12 +157,22 @@ async def _issue_tokens(
         ip=_client_ip(request),
         user_agent=request.headers.get("User-Agent"),
     )
+    max_age_sec = (
+        settings.anonymous_session_ttl_hours * 3600
+        if is_anon
+        else (settings.refresh_ttl_days * 24 * 3600 if remember else None)
+    )
     _set_refresh_cookie(
         response,
-        create_refresh_token(user_id=user.id, jti=jti, remember=remember),
+        create_refresh_token(
+            user_id=user.id, jti=jti, remember=remember, is_anonymous=is_anon
+        ),
         remember=remember,
+        max_age_sec=max_age_sec,
     )
-    access = create_access_token(user_id=user.id, role=user.role, email=user.email)
+    access = create_access_token(
+        user_id=user.id, role=user.role, email=user.email, is_anonymous=is_anon
+    )
     return TokenResponse(access_token=access, user=UserOut.model_validate(user)), jti
 
 
@@ -369,6 +390,41 @@ async def reset_password(
     return MessageResponse(message="Password updated. You can now sign in.")
 
 
+@router.post("/anonymous", response_model=TokenResponse, status_code=201)
+async def create_anonymous_session(
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+) -> TokenResponse:
+    """Create an isolated, ephemeral no-login session for immediate end-to-end
+    harmonization, review, preview, and export (Bioinformatics Application Notes
+    requirement).
+
+    The guest principal can only access studies it creates, has conservative
+    upload/row/job caps, cannot access admin/federation/shared KB promotion or
+    mint API tokens, and is automatically purged after
+    ``ANONYMOUS_SESSION_TTL_HOURS`` (default 24h).
+    """
+    if not settings.anonymous_access_enabled:
+        raise ForbiddenError("Anonymous guest sessions are disabled on this instance.")
+
+    token_id = uuid.uuid4().hex[:16]
+    user = await users_repo.create_user(
+        db,
+        email=f"guest+{token_id}@anonymous.local",
+        password_hash=None,
+        name="Guest Session",
+        role="curator",
+        approved=True,
+        admin_requested=False,
+        is_anonymous=True,
+    )
+    await users_repo.set_email_verified(db, user)
+    tokens, _ = await _issue_tokens(db, response, request, user, remember=True)
+    await db.commit()
+    return tokens
+
+
 @router.post("/refresh", response_model=TokenResponse)
 async def refresh(
     request: Request,
@@ -393,6 +449,18 @@ async def refresh(
     user = await users_repo.get_by_id(db, int(payload["sub"]))
     if not user or not user.is_active:
         raise AuthError("Account not found or disabled.")
+    if getattr(user, "is_anonymous", False):
+        cutoff = datetime.now(timezone.utc) - timedelta(
+            hours=settings.anonymous_session_ttl_hours
+        )
+        created = user.created_at
+        if created is not None and created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        if created is not None and created < cutoff:
+            await sessions_repo.revoke_by_jti(db, session.refresh_jti)
+            await db.commit()
+            _clear_refresh_cookie(response)
+            raise AuthError("Guest session expired. Start a new guest session or sign in.")
 
     await sessions_repo.revoke_by_jti(db, session.refresh_jti)
     remember = bool(payload.get("remember", True))
@@ -472,6 +540,8 @@ async def request_admin(
 
     Idempotent — sets the pending flag; no-op for admins.
     """
+    if getattr(user, "is_anonymous", False):
+        raise ForbiddenError("Create a registered account to request admin access.")
     if user.role == "curator" and not user.admin_requested:
         user.admin_requested = True
         await db.commit()

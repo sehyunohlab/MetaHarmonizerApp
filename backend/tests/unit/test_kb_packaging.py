@@ -156,3 +156,66 @@ def test_download_refuses_a_parts_list_naming_other_files(release, tmp_path) -> 
 
     with pytest.raises(RuntimeError, match="invalid parts list"):
         seed_kb._download(f"{base}/kb_offline_bundle.tar.gz", tmp_path / "out.tar.gz")
+
+
+def test_package_dereferences_hf_snapshot_symlinks_and_skips_blobs(
+    tmp_path, monkeypatch
+) -> None:
+    """Regression guard for KB Refresh failure (run 42480682098): HF cache
+    snapshots symlink into ``blobs/``, which caused broken symlinks and 2x
+    weight duplication across CI jobs. Packaging must dereference ``snapshots/``
+    and ``refs/`` into regular files and skip ``blobs/``."""
+    hf_home = tmp_path / "hf_src"
+    model_dir = hf_home / "hub" / package_kb._SCHEMA_HF_DIR
+    blobs = model_dir / "blobs"
+    snap = model_dir / "snapshots" / "rev123"
+    refs = model_dir / "refs"
+    blobs.mkdir(parents=True)
+    snap.mkdir(parents=True)
+    refs.mkdir(parents=True)
+
+    blob_file = blobs / "deadbeef"
+    blob_file.write_bytes(b"weights-bytes")
+    (refs / "main").write_text("rev123\n", encoding="utf-8")
+    link = snap / "model.safetensors"
+    try:
+        link.symlink_to(Path("..") / ".." / "blobs" / "deadbeef")
+    except OSError:
+        # Windows without symlink privilege: still verifies blobs exclusion and
+        # snapshot packaging cleanly.
+        link.write_bytes(b"weights-bytes")
+
+    cache = tmp_path / "cache.json"
+    cache.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("HF_HOME", str(hf_home))
+    monkeypatch.setattr(package_kb, "_corpus_csvs", lambda: [])
+    monkeypatch.setattr(package_kb, "_field_corpus_files", lambda: [])
+    monkeypatch.setattr(package_kb, "_model_cache_files", lambda: (None, []))
+    monkeypatch.setattr(package_kb, "installed_kb_issues", lambda **_kwargs: [])
+    monkeypatch.setattr(package_kb, "_SCHEMA_CACHE", cache)
+    monkeypatch.setattr(package_kb, "_engine_export", lambda dest: dest.write_bytes(b"kb"))
+
+    bundle = tmp_path / "bundle.tar.gz"
+    assert package_kb.build_bundle(bundle) == 0
+
+    with tarfile.open(bundle, "r:gz") as archive:
+        members = {m.name: m for m in archive.getmembers()}
+    snap_member = (
+        f"hf_hub/{package_kb._SCHEMA_HF_DIR}/snapshots/rev123/model.safetensors"
+    )
+    assert snap_member in members
+    assert members[snap_member].isfile()  # regular file, never a symlink
+    assert not any("/blobs/" in name for name in members)
+
+    # Round-trip through seed_kb into a fresh HF_HOME.
+    hf_dst = tmp_path / "hf_dst"
+    monkeypatch.setenv("HF_HOME", str(hf_dst))
+    monkeypatch.setenv("METAHARMONIZER_DATA_DIR", str(tmp_path / "data_dst"))
+    monkeypatch.setattr(seed_kb, "_import_kb", lambda *_a, **_kw: None)
+    assert seed_kb.seed(bundle, force=True, allow_incomplete=True) == 0
+
+    restored = (
+        hf_dst / "hub" / package_kb._SCHEMA_HF_DIR / "snapshots" / "rev123" / "model.safetensors"
+    )
+    assert restored.is_file()
+    assert restored.read_bytes() == b"weights-bytes"
