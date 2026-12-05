@@ -1,7 +1,7 @@
 {
   "metadata": {
-    "generated_at": "2026-12-05T15:11:08.038527+00:00",
-    "elapsed_seconds": 76.32,
+    "generated_at": "2026-12-05T18:36:00.247279+00:00",
+    "elapsed_seconds": 78.29,
     "engine": {
       "engine_ref": "def791593fca",
       "wheel_name": "metaharmonizer-0.4.1-py3-none-any.whl",
@@ -10,7 +10,7 @@
     "target_schema": "omicsmlprepo_cbio",
     "no_egress": true,
     "input_table_count": 11,
-    "input_manifest_sha256": "9f39c076ce19987336173e75ed68866e7a19c30dd939c1a6a58297c1ea0cbaf9"
+    "input_manifest_sha256": "68463620e95f618d1656cd2b74f04f6b765a2941847ba0d6fc53b6d3ce04b1a7"
   },
   "corpus_unit_deduplication": {
     "schemas_audited": [
@@ -421,19 +421,19 @@
   "grouped_triage": {
     "aggregate": {
       "tables": 11,
-      "total_columns": 581,
-      "auto_accepted": 57,
-      "pending_columns": 524,
-      "target_groups": 191,
-      "batchable_groups": 96,
-      "columns_in_batchable_groups": 429,
-      "batch_compression_ratio": 2.743,
-      "click_reduction_pct": 63.55,
-      "evaluated_multi_groups": 96,
-      "rank_scatter_events_naive": 77,
+      "total_columns": 710,
+      "auto_accepted": 87,
+      "pending_columns": 623,
+      "target_groups": 230,
+      "batchable_groups": 117,
+      "columns_in_batchable_groups": 510,
+      "batch_compression_ratio": 2.709,
+      "click_reduction_pct": 63.08,
+      "evaluated_multi_groups": 117,
+      "rank_scatter_events_naive": 93,
       "rank_scatter_events_stable": 0,
-      "rank_scatter_events_avoided": 77,
-      "naive_total_rank_displacement": 415
+      "rank_scatter_events_avoided": 93,
+      "naive_total_rank_displacement": 546
     },
     "per_table": [
       {
@@ -453,7 +453,7 @@
         "rank_scatter_events_avoided": 6,
         "naive_total_rank_displacement": 28,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 14.91
+        "elapsed_sec": 14.16
       },
       {
         "table": "Clark.csv",
@@ -472,7 +472,7 @@
         "rank_scatter_events_avoided": 2,
         "naive_total_rank_displacement": 2,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 4.5
+        "elapsed_sec": 4.43
       },
       {
         "table": "Dou.csv",
@@ -491,7 +491,7 @@
         "rank_scatter_events_avoided": 22,
         "naive_total_rank_displacement": 206,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 9.87
+        "elapsed_sec": 9.86
       },
       {
         "table": "Gillette.csv",
@@ -510,7 +510,7 @@
         "rank_scatter_events_avoided": 8,
         "naive_total_rank_displacement": 41,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 6.02
+        "elapsed_sec": 6.12
       },
       {
         "table": "Huang.csv",
@@ -529,7 +529,7 @@
         "rank_scatter_events_avoided": 8,
         "naive_total_rank_displacement": 24,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 6.54
+        "elapsed_sec": 6.43
       },
       {
         "table": "Krug.csv",
@@ -548,7 +548,7 @@
         "rank_scatter_events_avoided": 9,
         "naive_total_rank_displacement": 31,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 5.41
+        "elapsed_sec": 5.44
       },
       {
         "table": "McDermott.csv",
@@ -567,7 +567,7 @@
         "rank_scatter_events_avoided": 3,
         "naive_total_rank_displacement": 10,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 4.46
+        "elapsed_sec": 4.44
       },
       {
         "table": "Satpathy.csv",
@@ -586,7 +586,7 @@
         "rank_scatter_events_avoided": 7,
         "naive_total_rank_displacement": 27,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 6.93
+        "elapsed_sec": 7.07
       },
       {
         "table": "Vasaikar.csv",
@@ -605,7 +605,7 @@
         "rank_scatter_events_avoided": 7,
         "naive_total_rank_displacement": 35,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 4.98
+        "elapsed_sec": 5.12
       },
       {
         "table": "Wang.csv",
@@ -627,23 +627,23 @@
         "elapsed_sec": 4.8
       },
       {
-        "table": "microbiome_demo.csv",
-        "total_columns": 12,
-        "auto_accepted": 12,
-        "pending_columns": 0,
-        "target_groups": 0,
-        "batchable_groups": 0,
-        "columns_in_batchable_groups": 0,
-        "risky_columns": 0,
-        "batch_compression_ratio": 1.0,
-        "click_reduction_pct": 0.0,
-        "evaluated_multi_groups": 0,
-        "rank_scatter_events_naive": 0,
+        "table": "new_meta.csv",
+        "total_columns": 141,
+        "auto_accepted": 42,
+        "pending_columns": 99,
+        "target_groups": 39,
+        "batchable_groups": 21,
+        "columns_in_batchable_groups": 81,
+        "risky_columns": 99,
+        "batch_compression_ratio": 2.538,
+        "click_reduction_pct": 60.61,
+        "evaluated_multi_groups": 21,
+        "rank_scatter_events_naive": 16,
         "rank_scatter_events_stable": 0,
-        "rank_scatter_events_avoided": 0,
-        "naive_total_rank_displacement": 0,
+        "rank_scatter_events_avoided": 16,
+        "naive_total_rank_displacement": 131,
         "target_schema": "cmd",
-        "elapsed_sec": 3.34
+        "elapsed_sec": 6.16
       }
     ]
   },
@@ -1503,7 +1503,7 @@
     },
     "cross_schema_collision_audit": {
       "cptac_learned_keys": 457,
-      "cmd_column_keys": 12,
+      "cmd_column_keys": 138,
       "unscoped_key_collisions": 2,
       "scoped_key_collisions": 0,
       "example_colliding_keys": [
@@ -1803,15 +1803,15 @@
       "#  mh_value: \"https://w3id.org/metaharmonizer/value/\"",
       "#  mh_actor: \"https://w3id.org/metaharmonizer/actor/\"",
       "#mapping_set_id: https://w3id.org/metaharmonizer/mappings/cptac_clinical_demo",
+      "#mapping_set_version: \"omicsmlprepo_cbio:v1+0.4.1@def791593fca+local\"",
       "#mapping_set_title: MetaHarmonizer mappings for cptac_clinical_demo",
       "#mapping_date: 2026-12-05",
       "#mapping_tool: MetaHarmonizerApp",
       "#mapping_tool_version: \"0.4.1@def791593fca\"",
-      "#license: https://opensource.org/licenses/MIT",
-      "subject_id\tsubject_label\tpredicate_id\tobject_id\tobject_label\tmapping_justification\tconfidence\tauthor_id\tmapping_provider\tcomment",
-      "mh_source:cptac_clinical_demo/CASE_ID\tCASE_ID\tskos:exactMatch\tmh_schema:omicsmlprepo_cbio/patientId\tpatientId\tsemapv:ManualMappingCuration\t0.7647\tmh_actor:personal_rule\ttarget_schema=omicsmlprepo_cbio; schema_version=omicsmlprepo_cbio:v1; ontology_version=0.4.1@def791593fca+local\tkind=schema; status=accepted; decision_source=personal_rule; stage=stage3; method=semantic",
-      "mh_source:cptac_clinical_demo/SAMPLE_ID\tSAMPLE_ID\tskos:exactMatch\tmh_schema:omicsmlprepo_cbio/sampleId\tsampleId\tsemapv:LexicalMatching\t1.0000\tmh_actor:metaharmonizer_engine\ttarget_schema=omicsmlprepo_cbio; schema_version=omicsmlprepo_cbio:v1; ontology_version=0.4.1@def791593fca+local\tkind=schema; status=accepted; decision_source=engine_auto; stage=stage1; method=alias_exact",
-      "mh_source:cptac_clinical_demo/gender\tgender\tskos:exactMatch\tmh_schema:omicsmlprepo_cbio/sex\tsex\tsemapv:LexicalMatching\t1.0000\tmh_actor:metaharmonizer_engine\ttarget_schema=omicsmlprepo_cbio; schema_version=omicsmlprepo_cbio:v1; ontology_version=0.4.1@def791593fca+local\tkind=schema; status=accepted; decision_source=engine_auto; stage=stage1; method=alias_exact"
+      "#mapping_provider: https://w3id.org/metaharmonizer/app",
+      "#subject_source: mh_source:cptac_clinical_demo",
+      "#object_source: mh_schema:omicsmlprepo_cbio",
+      "#object_source_version: \"omicsmlprepo_cbio:v1\""
     ],
     "cbioportal_exported_columns": [
       "PATIENT_ID",
