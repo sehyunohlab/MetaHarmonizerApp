@@ -12,7 +12,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import AuditEvent
+from app.db.models import AuditEvent, User
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -50,7 +50,16 @@ async def add_audit_entry(
     """Record one decision. ``actor_id`` is the authoritative "who" (the user's
     id, used by admin oversight); ``curator`` is an optional display label kept
     in ``details`` for human-readable rows. ``details`` may carry extra
-    structured provenance (e.g. the engine bundle that produced a study)."""
+    structured provenance (e.g. the engine bundle that produced a study).
+
+    Ephemeral anonymous guest sessions are intentionally excluded from the
+    permanent append-only ``audit_events`` table so guest uploads and values
+    never persist beyond the guest TTL.
+    """
+    if actor_id is not None and hasattr(db, "get"):
+        actor = await db.get(User, actor_id)
+        if actor is not None and getattr(actor, "is_anonymous", False):
+            return
     merged: dict | None = dict(details) if details else None
     if curator:
         merged = {**(merged or {}), "curator": curator}

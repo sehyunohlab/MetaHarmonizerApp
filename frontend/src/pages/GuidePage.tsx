@@ -1,15 +1,26 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
+import { motion, useScroll, useSpring } from 'framer-motion';
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowRight,
+  BarChart3,
   BookOpen,
-  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Cpu,
+  Database,
   Download,
   ExternalLink,
+  FileDiff,
   Keyboard,
+  Lock,
+  MessageSquarePlus,
   Play,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Table2,
   Tags,
@@ -19,240 +30,1088 @@ import {
 } from 'lucide-react';
 import Brand from '../components/Brand';
 import ThemeToggle from '../components/ThemeToggle';
-import PageHeader from '../components/ui/PageHeader';
 import { Card, CardBody } from '../components/ui/Card';
 import { useAuth } from '../context/AuthContext';
 import { useTour } from '../components/Walkthrough';
 
+type CalloutColor = 'blue' | 'violet' | 'emerald' | 'amber';
+
+interface CalloutAnnotation {
+  num: number;
+  label: string;
+  detail: string;
+  color: CalloutColor;
+  /** Exact percentage bounding box measured on the 1280×800 screenshot. */
+  box: { left: number; top: number; width: number; height: number };
+  /** Place the tiny numbered badge along the outer edge so it never covers content. */
+  pinPlacement?: 'top-right' | 'bottom-right' | 'left-outside';
+}
+
 interface GuideStep {
   id: string;
   number: string;
+  tabName: string;
+  tabRoute: string;
   title: string;
   subtitle: string;
+  whenToUse: string;
   icon: typeof Upload;
   accent: string;
+  kind?: 'screenshot' | 'engine-diagram';
   image: string;
   imageAlt: string;
   caption: string;
-  highlights: { label: string; detail: string }[];
+  annotations: CalloutAnnotation[];
   tip: string;
 }
+
+const COLOR_STYLES: Record<
+  CalloutColor,
+  {
+    box: string;
+    boxActive: string;
+    pin: string;
+    listActive: string;
+    badge: string;
+  }
+> = {
+  blue: {
+    box: 'border-sky-500/80 bg-transparent',
+    boxActive: 'border-sky-500 bg-sky-500/10 ring-2 ring-sky-400/60',
+    pin: 'bg-sky-600 text-white ring-2 ring-white dark:ring-slate-900',
+    listActive: 'border-sky-300 bg-sky-50/80 dark:border-sky-500/50 dark:bg-sky-500/15',
+    badge: 'bg-sky-600 text-white',
+  },
+  violet: {
+    box: 'border-violet-500/80 bg-transparent',
+    boxActive: 'border-violet-500 bg-violet-500/10 ring-2 ring-violet-400/60',
+    pin: 'bg-violet-600 text-white ring-2 ring-white dark:ring-slate-900',
+    listActive: 'border-violet-300 bg-violet-50/80 dark:border-violet-500/50 dark:bg-violet-500/15',
+    badge: 'bg-violet-600 text-white',
+  },
+  emerald: {
+    box: 'border-emerald-500/80 bg-transparent',
+    boxActive: 'border-emerald-500 bg-emerald-500/10 ring-2 ring-emerald-400/60',
+    pin: 'bg-emerald-600 text-white ring-2 ring-white dark:ring-slate-900',
+    listActive: 'border-emerald-300 bg-emerald-50/80 dark:border-emerald-500/50 dark:bg-emerald-500/15',
+    badge: 'bg-emerald-600 text-white',
+  },
+  amber: {
+    box: 'border-amber-500/80 bg-transparent',
+    boxActive: 'border-amber-500 bg-amber-500/10 ring-2 ring-amber-400/60',
+    pin: 'bg-amber-600 text-white ring-2 ring-white dark:ring-slate-900',
+    listActive: 'border-amber-300 bg-amber-50/80 dark:border-amber-500/50 dark:bg-amber-500/15',
+    badge: 'bg-amber-600 text-white',
+  },
+};
 
 const STEPS: GuideStep[] = [
   {
     id: 'step-upload',
     number: '01',
-    title: 'Upload a table or launch a public sample',
-    subtitle: 'Choose a CSV, TSV, or TXT metadata table — or test the real pipeline in one click.',
+    tabName: 'Upload',
+    tabRoute: '/upload',
+    title: 'Navigate tabs & bring in your study table',
+    subtitle: 'Use the top navigation tabs to move between workspace stages, drop a CSV/TSV, or launch a public sample.',
+    whenToUse: 'Start here whenever you bring a new study or resume an active one — the top bar tabs are your main navigation everywhere in the app.',
     icon: Upload,
     accent: 'bg-primary-50 text-primary-600 dark:bg-primary-500/15 dark:text-primary-300',
     image: '/guide/step-upload.png',
-    imageAlt: 'MetaHarmonizer upload workbench showing the dropzone, target schemas, and public samples',
-    caption: 'Upload workspace with selectable target schemas and one-click public samples.',
-    highlights: [
-      { label: 'Pick a target standard', detail: 'Map into cBioPortal curated (default), cBioPortal clinical, GDC (736 fields), or curatedMetagenomicData.' },
-      { label: 'Preview before running', detail: 'Inspect rows and optionally restrict ontology mapping to specific columns before submitting.' },
-      { label: 'Runs 100% locally', detail: 'Schema and ontology models execute on this server; guest workspaces stay isolated and auto-purge after 24h.' },
+    imageAlt: 'MetaHarmonizer Upload tab showing top navigation tabs, dropzone, public samples, and active studies',
+    caption: 'Upload tab — top tabs, interactive target standard, dropzone & sample chips',
+    annotations: [
+      {
+        num: 1,
+        label: 'Top navigation tabs (how you move around)',
+        detail: 'Switch anytime between Upload, Schema, Ontology, Quality, and Export (plus the Guide icon) — every decision stays synced across all tabs.',
+        color: 'blue',
+        box: { left: 26.43, top: 1.5, width: 39.37, height: 5.0 },
+        pinPlacement: 'bottom-right',
+      },
+      {
+        num: 2,
+        label: 'Interactive target standard selector',
+        detail: 'Pick your target schema up front — cBioPortal curated (default, 44 fields), cBioPortal (52), GDC (736), or cMD (71).',
+        color: 'violet',
+        box: { left: 3.98, top: 27.63, width: 92.03, height: 5.38 },
+      },
+      {
+        num: 3,
+        label: 'Dropzone & one-click sample chips',
+        detail: 'Drop any de-identified CSV, TSV, or TXT table to configure & preview it, or click a sample chip below to test the real pipeline immediately.',
+        color: 'emerald',
+        box: { left: 3.98, top: 34.25, width: 92.03, height: 23.13 },
+      },
+      {
+        num: 4,
+        label: 'Active studies worklist',
+        detail: 'Filter and jump straight back into Schema, Ontology, or Export for any study already in your workspace.',
+        color: 'amber',
+        box: { left: 2.34, top: 61.5, width: 95.31, height: 7.25 },
+      },
     ],
-    tip: 'Click “Run sample” on CPTAC Clinical Demo to see every step populated with real clinical data in seconds.',
+    tip: 'Click “Run sample” on CPTAC Pan-Cancer Clinical Sample to populate every tab with real harmonized data in seconds.',
+  },
+  {
+    id: 'step-configure',
+    number: '02',
+    tabName: 'Configure',
+    tabRoute: '/upload',
+    title: 'Choose options & preview before running',
+    subtitle: 'Right after selecting a file, pick run mode, target standard, optional ontology columns, and verify parsed rows.',
+    whenToUse: 'Appears automatically right after you drop or choose a CSV/TSV on the Upload tab — review settings before clicking Run harmonization.',
+    icon: SlidersHorizontal,
+    accent: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300',
+    image: '/guide/step-configure.png',
+    imageAlt: 'Post-upload configure view showing Run harmonization bar, run mode, target standard selector, ontology columns filter, and file preview',
+    caption: 'After selecting a file — Run mode, Target standard, Ontology columns & live preview',
+    annotations: [
+      {
+        num: 1,
+        label: 'Top navigation tabs',
+        detail: 'Still anchored at the top so you can switch back to an existing study or open Guide anytime.',
+        color: 'blue',
+        box: { left: 26.43, top: 1.5, width: 39.37, height: 5.0 },
+        pinPlacement: 'bottom-right',
+      },
+      {
+        num: 2,
+        label: 'Selected file bar & Run harmonization',
+        detail: 'Shows file size and detected columns/rows, Replace or Clear to pick another file, and Run harmonization to start the local pipeline.',
+        color: 'emerald',
+        box: { left: 2.34, top: 25.0, width: 95.31, height: 8.75 },
+      },
+      {
+        num: 3,
+        label: 'Run mode, target standard & ontology columns',
+        detail: 'Choose Both / Schema only / Ontology only, confirm your target schema, and optionally filter which columns run ontology matching.',
+        color: 'violet',
+        box: { left: 2.34, top: 35.0, width: 39.17, height: 40.5 },
+      },
+      {
+        num: 4,
+        label: 'Live file preview & Expand view',
+        detail: 'Verify delimiter parsing and sample values locally in your browser before uploading; click Expand for a full-screen table modal.',
+        color: 'amber',
+        box: { left: 42.45, top: 35.0, width: 55.21, height: 40.5 },
+      },
+    ],
+    tip: 'Leave “Ontology columns” blank to let MetaHarmonizer automatically resolve every ontology-backed column in your chosen target standard.',
+  },
+  {
+    id: 'step-engine',
+    number: '03',
+    tabName: 'Engine',
+    tabRoute: '/upload',
+    title: 'How the 4-stage harmonization cascade works',
+    subtitle: 'Each column stops at the first confident match — fast dictionary lookups first, embeddings only when needed, then local SapBERT ontology coding.',
+    whenToUse: 'Runs automatically on this server the moment you click Run harmonization — zero cell values leave the host.',
+    icon: Cpu,
+    accent: 'bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300',
+    kind: 'engine-diagram',
+    image: '',
+    imageAlt: 'Interactive 4-stage harmonization cascade and local ontology knowledge base diagram',
+    caption: 'Live pipeline architecture — 4-stage schema cascade → offline ontology resolution',
+    annotations: [
+      {
+        num: 1,
+        label: 'Stage 1 · Exact & fuzzy dictionary',
+        detail: 'Matches raw & abbreviation-expanded headers against target fields, curated Haiku aliases, and admin aliases (Exact = 1.0, RapidFuzz ≥ 92).',
+        color: 'blue',
+        box: { left: 0, top: 0, width: 0, height: 0 },
+      },
+      {
+        num: 2,
+        label: 'Stage 2 · Local value matching',
+        detail: 'Inspects column cell values (≤ 50 distinct) with MiniLM similarity (≥ 0.85) against the target schema’s local allowed-values dictionary.',
+        color: 'amber',
+        box: { left: 0, top: 0, width: 0, height: 0 },
+      },
+      {
+        num: 3,
+        label: 'Stage 3 · Numeric & semantic AI',
+        detail: 'Scores numeric families/units (≥ 0.6) and embeds unresolved headers via all-MiniLM-L6-v2 (≥ 0.5) against target fields and aliases.',
+        color: 'emerald',
+        box: { left: 0, top: 0, width: 0, height: 0 },
+      },
+      {
+        num: 4,
+        label: 'Stage 4 fallback + Offline SapBERT ontology KB',
+        detail: 'Optional on-demand LLM fallback if configured; then categorical values map locally through SapBERT + FAISS (NCIt, UBERON, MONDO, EFO) to verified CURIEs.',
+        color: 'violet',
+        box: { left: 0, top: 0, width: 0, height: 0 },
+      },
+    ],
+    tip: 'Matches scoring ≥ 90% auto-accept (tagged Auto); anything below 90% waits in Pending so you stay in full control of uncertain columns and values.',
   },
   {
     id: 'step-schema',
-    number: '02',
-    title: 'Review & confirm column mappings',
-    subtitle: 'High-confidence matches (≥ 90%) auto-accept; uncertain columns queue at the top for fast triage.',
+    number: '04',
+    tabName: 'Schema',
+    tabRoute: '/review',
+    title: 'Review column mappings & add curator comments',
+    subtitle: 'Matches ≥ 90% auto-accept; uncertain columns wait in Smart Review order with alternatives and notes.',
+    whenToUse: 'Move here right after Upload finishes to confirm column names, override wrong fields, and leave rationale notes.',
     icon: Table2,
     accent: 'bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300',
     image: '/guide/step-schema.png',
-    imageAlt: 'Schema mapping review table with stage badges, confidence chips, and expandable column values',
-    caption: 'Schema review shows stage badges, confidence scores, provenance chips, and live cell samples.',
-    highlights: [
-      { label: 'Inspect column values', detail: 'Click the expand chevron (or press Enter) on any row to check top-5 alternative fields and distinct cell values.' },
-      { label: 'Batch & keyboard triage', detail: 'Use j/k to move, a to accept, r to reject, e to edit, and x to multi-select look-alike groups.' },
-      { label: 'Remembered across studies', detail: 'Signed-in curators’ accepts and edits are saved per target schema so repeated columns pre-fill automatically.' },
+    imageAlt: 'Schema tab showing stage breakdown, filters, mapping rows with actions, and expanded top-5 alternatives',
+    caption: 'Schema tab — stage breakdown, filters, provenance badges & column context',
+    annotations: [
+      {
+        num: 1,
+        label: 'Stage breakdown bar',
+        detail: 'Shows how many columns resolved in S1 Dict/Fuzzy, S2 Value matching, or S3 Semantic embeddings.',
+        color: 'blue',
+        box: { left: 2.34, top: 30.5, width: 95.31, height: 11.0 },
+      },
+      {
+        num: 2,
+        label: 'Filters, Smart Order & search',
+        detail: 'Slice by stage or Pending/Accepted/Rejected status, group look-alikes for batch approval, or press / to search.',
+        color: 'violet',
+        box: { left: 2.34, top: 43.0, width: 95.31, height: 7.5 },
+      },
+      {
+        num: 3,
+        label: 'Actions, Edit & curator comments',
+        detail: 'Click ✓ Accept, ✕ Reject, or the pencil Edit button (key e) to pick another field and add a curator note/comment — notes save to the Audit Trail and export in SSSOM TSV.',
+        color: 'emerald',
+        box: { left: 2.42, top: 62.0, width: 95.16, height: 5.6 },
+      },
+      {
+        num: 4,
+        label: 'Top-5 alternatives & real cell values',
+        detail: 'Expand any row (Enter) to inspect real values from your CSV alongside ranked alternative fields with one-click Apply.',
+        color: 'amber',
+        box: { left: 2.42, top: 67.9, width: 95.16, height: 26.8 },
+      },
     ],
-    tip: 'Accepting or changing a schema mapping automatically re-runs ontology value matching for that column.',
+    tip: 'Accepting, rejecting, or editing a column automatically syncs the Ontology tab — and signed-in curators’ decisions are remembered per target schema.',
   },
   {
     id: 'step-ontology',
-    number: '03',
-    title: 'Curate standardized ontology terms & codes',
-    subtitle: 'Categorical values resolve against local NCIt, UBERON, MONDO, and EFO corpora with verified CURIEs.',
+    number: '05',
+    tabName: 'Ontology',
+    tabRoute: '/ontology',
+    title: 'Curate standardized ontology terms & CURIEs',
+    subtitle: 'Categorical values map locally against NCIt, UBERON, MONDO, and EFO corpora with verified codes.',
+    whenToUse: 'Switch to Ontology after Schema to approve pending terms (< 90%) or search local corpora for exact CURIEs.',
     icon: Tags,
     accent: 'bg-teal-50 text-teal-600 dark:bg-teal-500/15 dark:text-teal-300',
     image: '/guide/step-ontology.png',
-    imageAlt: 'Ontology review grouped by curated field showing matched terms, CURIEs, and accept/edit controls',
-    caption: 'Ontology review groups values by curated field with confidence scores and editable CURIEs.',
-    highlights: [
-      { label: 'Only accepted terms rewrite data', detail: 'Pending suggestions (< 90%) never silently overwrite values — unconfirmed cells export as NA until approved.' },
-      { label: 'Search real ontology terms', detail: 'Click the pencil icon on any value to search the local NCIt/UBERON/MONDO/EFO corpora and pick an exact code.' },
-      { label: 'Preview exact rewrites', detail: 'Expand “Resolved values preview” at the top to see every raw → canonical replacement before exporting.' },
+    imageAlt: 'Ontology tab showing progress KPIs, resolved values preview, status filters, and grouped ontology terms with CURIEs',
+    caption: 'Ontology tab — field-grouped terms, verified CURIEs & rewrite preview',
+    annotations: [
+      {
+        num: 1,
+        label: 'Value curation KPIs',
+        detail: 'Track mapped values, pending review count, accepted rewrites, and values needing manual lookup.',
+        color: 'blue',
+        box: { left: 2.34, top: 22.5, width: 95.31, height: 9.25 },
+      },
+      {
+        num: 2,
+        label: 'Resolved values preview',
+        detail: 'Expand to review every raw → canonical replacement that will rewrite cells when you export.',
+        color: 'emerald',
+        box: { left: 2.34, top: 34.25, width: 95.31, height: 6.25 },
+      },
+      {
+        num: 3,
+        label: 'Status filter pills',
+        detail: 'Click Pending to clear low-confidence suggestions fast — unconfirmed suggestions never overwrite exported cells.',
+        color: 'amber',
+        box: { left: 2.34, top: 43.0, width: 39.2, height: 5.5 },
+      },
+      {
+        num: 4,
+        label: 'Field-grouped terms & verified CURIEs',
+        detail: 'Verify raw → canonical label + CURIE (e.g. UBERON:0002048, NCIT:C3512), or click the pencil icon to search all installed local corpora.',
+        color: 'violet',
+        box: { left: 2.34, top: 51.25, width: 95.31, height: 21.88 },
+      },
     ],
-    tip: 'Use “Find suggestions” inside the unmatched panel to search candidate ontology terms for long-tail values.',
+    tip: 'Only accepted ontology terms populate curated_<field> and curated_<field>_ontology_term_id on export; unconfirmed rows safely write NA.',
   },
   {
-    id: 'step-export',
-    number: '04',
-    title: 'Preview cell diffs & export standard formats',
-    subtitle: 'Verify every renamed column and rewritten value side-by-side before downloading.',
+    id: 'step-quality',
+    number: '06',
+    tabName: 'Quality',
+    tabRoute: '/quality',
+    title: 'Check readiness & jump back across tabs',
+    subtitle: 'Audit study coverage, confidence bands, and unresolved columns — then hop straight to what needs fixing.',
+    whenToUse: 'Check Quality before exporting to spot pending columns, verify confidence distribution, or score against ground truth.',
+    icon: BarChart3,
+    accent: 'bg-violet-50 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300',
+    image: '/guide/step-quality.png',
+    imageAlt: 'Quality tab showing top navigation bar, readiness checklist, coverage KPIs, and confidence charts',
+    caption: 'Quality tab — cross-tab navigation, readiness gate & confidence diagnostics',
+    annotations: [
+      {
+        num: 1,
+        label: 'Top tab switcher (move freely)',
+        detail: 'Jump between Upload, Schema, Ontology, Quality, and Export at any time without losing progress on your study.',
+        color: 'blue',
+        box: { left: 26.43, top: 1.5, width: 39.37, height: 5.0 },
+        pinPlacement: 'bottom-right',
+      },
+      {
+        num: 2,
+        label: 'Export readiness gate & one-click Fix',
+        detail: 'Shows whether pending columns remain; click “Review pending →” or “Fix” to jump straight back to the Schema tab.',
+        color: 'amber',
+        box: { left: 2.34, top: 22.5, width: 95.31, height: 19.88 },
+      },
+      {
+        num: 3,
+        label: 'Coverage & confidence KPIs',
+        detail: 'Click any tile (Columns, Coverage, Needs review) to jump straight into the filtered review table.',
+        color: 'emerald',
+        box: { left: 2.34, top: 44.88, width: 95.31, height: 13.75 },
+      },
+      {
+        num: 4,
+        label: 'Confidence, stage & lowest-score queue',
+        detail: 'Inspect score bands, which pipeline stages solved each column, and the lowest-confidence pending items.',
+        color: 'violet',
+        box: { left: 2.34, top: 61.12, width: 95.31, height: 34.0 },
+      },
+    ],
+    tip: 'Use the Quality tab as your pre-flight checklist: once every check turns green, switch straight to Export.',
+  },
+  {
+    id: 'step-preview',
+    number: '07',
+    tabName: 'Preview',
+    tabRoute: '/export',
+    title: 'Preview cell diffs before exporting',
+    subtitle: 'Compare original vs. harmonized headers and cells side-by-side and filter by changed rows or columns.',
+    whenToUse: 'Open Export → Preview changes to audit every renamed column and ontology rewrite without triggering an export.',
+    icon: FileDiff,
+    accent: 'bg-cyan-50 text-cyan-600 dark:bg-cyan-500/15 dark:text-cyan-300',
+    image: '/guide/step-export.png',
+    imageAlt: 'Export Preview tab showing Downloads/Preview switcher, summary tiles, Columns picker, and cell-level diff table',
+    caption: 'Export → Preview changes — summary tiles, Columns filter & cell diff grid',
+    annotations: [
+      {
+        num: 1,
+        label: 'Downloads & Preview switcher',
+        detail: 'Switch anytime between the read-only diff preview and the Downloads tab.',
+        color: 'blue',
+        box: { left: 4.84, top: 22.5, width: 23.35, height: 5.75 },
+      },
+      {
+        num: 2,
+        label: 'Change summary tiles',
+        detail: 'Verify exact row preservation, curated 4-column expansion per ontology field, renamed headers, and changed-cell counts.',
+        color: 'emerald',
+        box: { left: 4.84, top: 35.25, width: 90.31, height: 12.75 },
+      },
+      {
+        num: 3,
+        label: 'Changed-rows filter & Columns picker',
+        detail: 'Toggle “Changed rows only” or open Columns to pick All, Changed-only, or search specific fields cleanly.',
+        color: 'amber',
+        box: { left: 4.92, top: 72.5, width: 90.16, height: 7.7 },
+      },
+      {
+        num: 4,
+        label: 'Side-by-side cell diff grid',
+        detail: 'Renamed headers and rewritten values display your uploaded text struck through beside the curated ontology term and CURIE.',
+        color: 'violet',
+        box: { left: 4.92, top: 80.5, width: 90.16, height: 14.6 },
+      },
+    ],
+    tip: 'Previewing changes is 100% read-only and never marks a study as exported — explore freely before downloading.',
+  },
+  {
+    id: 'step-downloads',
+    number: '08',
+    tabName: 'Downloads',
+    tabRoute: '/export',
+    title: 'Download harmonized data, standards & provenance',
+    subtitle: 'Pick the exact output format your downstream analysis, repository submission, or audit pipeline expects.',
+    whenToUse: 'Finish on Export → Downloads to pull clean tabular data, cBioPortal study bundles, FAIR SSSOM tables, or ML training corpora.',
     icon: Download,
     accent: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300',
-    image: '/guide/step-export.png',
-    imageAlt: 'Export page with cell-level change preview and downloads for Harmonized CSV, cBioPortal ZIP, and SSSOM TSV',
-    caption: 'Preview changes compares uploaded vs. harmonized cells and filters columns cleanly.',
-    highlights: [
-      { label: 'Harmonized CSV', detail: 'Exports renamed fields plus four curated columns (original, term, ontology_term_id, source) per ontology field.' },
-      { label: 'cBioPortal & SSSOM 1.0', detail: 'Download validateData.py-ready cBioPortal study ZIPs or FAIR SSSOM TSV mapping tables with SEMAPV justifications.' },
-      { label: 'Provenance & audit trail', detail: 'Export JSON audit reports or labeled training sets (optionally filtered to human-confirmed decisions only).' },
+    image: '/guide/step-downloads.png',
+    imageAlt: 'Export Downloads tab showing Harmonized CSV, cBioPortal Format, cBioPortal Study ZIP, SSSOM TSV, Mapping Report JSON, and Labeled Dataset',
+    caption: 'Export → Downloads — all 6 export formats & what each delivers',
+    annotations: [
+      {
+        num: 1,
+        label: 'Downloads / Preview switcher',
+        detail: 'Jump back to Preview changes anytime if you want to double-check a cell rewrite before downloading.',
+        color: 'blue',
+        box: { left: 4.84, top: 22.5, width: 23.35, height: 5.75 },
+      },
+      {
+        num: 2,
+        label: 'Harmonized data (CSV, cBioPortal TSV & Study ZIP)',
+        detail: 'Harmonized CSV gives renamed headers + 4 curated ontology columns per field; cBioPortal TSV/ZIP packs meta + clinical files ready for validateData.py.',
+        color: 'emerald',
+        box: { left: 4.84, top: 33.0, width: 90.31, height: 17.63 },
+      },
+      {
+        num: 3,
+        label: 'SSSOM 1.0 TSV & Mapping Report JSON',
+        detail: 'SSSOM TSV exports FAIR CURIE mappings, SEMAPV justifications, and curator notes; Mapping Report JSON records the full decision & engine provenance audit.',
+        color: 'violet',
+        box: { left: 4.84, top: 55.38, width: 60.0, height: 21.63 },
+      },
+      {
+        num: 4,
+        label: 'Labeled dataset (CSV / JSONL)',
+        detail: 'Exports accepted schema & ontology pairs tagged with decision_source (human, personal_rule, shared_rule, engine_auto) and ontology snapshot — toggle Human-confirmed only for clean evaluation.',
+        color: 'amber',
+        box: { left: 65.47, top: 55.38, width: 29.69, height: 21.63 },
+      },
     ],
-    tip: 'Previewing changes is read-only and never marks a study as exported until you actually download a file.',
+    tip: 'Use Harmonized CSV for R/Python analysis, cBioPortal Study ZIP for portal import, and SSSOM TSV + Mapping Report JSON for paper reproducibility supplements.',
   },
 ];
+
+const ENGINE_NODES = [
+  {
+    num: 1,
+    stage: 'S1',
+    title: 'Exact & Fuzzy Dictionary',
+    metric: 'Exact 1.0 · Fuzzy ≥ 92',
+    detail: 'Target fields + Haiku aliases + admin custom aliases + abbreviation expansion',
+    badge: 'Local · Instant',
+    color: 'blue' as CalloutColor,
+    stopNote: 'Match found → stop cascade',
+  },
+  {
+    num: 2,
+    stage: 'S2',
+    title: 'Cell-Value Matching',
+    metric: 'MiniLM ≥ 0.85 · ≥ 20% cov',
+    detail: 'Compares column values against local schema allowed-values dictionary (NCI web API off by default)',
+    badge: 'Local · Value-aware',
+    color: 'amber' as CalloutColor,
+    stopNote: 'Match found → stop cascade',
+  },
+  {
+    num: 3,
+    stage: 'S3',
+    title: 'Numeric & Semantic AI',
+    metric: 'Numeric ≥ 0.6 · MiniLM ≥ 0.5',
+    detail: 'Detects numeric ranges/units, then matches header meaning with all-MiniLM-L6-v2 embeddings',
+    badge: 'Local · Neural',
+    color: 'emerald' as CalloutColor,
+    stopNote: 'Best candidate scored',
+  },
+  {
+    num: 4,
+    stage: 'S4 + KB',
+    title: 'Optional LLM Fallback → Offline Ontology KB',
+    metric: 'SapBERT + FAISS · Auto ≥ 90%',
+    detail: 'Optional on-demand LLM rematch (when configured); categorical values resolve locally against NCIt, UBERON, MONDO & EFO corpora',
+    badge: 'Offline FAISS/SQLite',
+    color: 'violet' as CalloutColor,
+    stopNote: 'Verified CURIEs → Review queue',
+  },
+];
+
+function EngineCascadeDiagram({
+  activeNum,
+  onHoverNum,
+}: {
+  activeNum: number | null;
+  onHoverNum: (num: number | null) => void;
+}) {
+  return (
+    <div className="bg-slate-50/90 p-3 dark:bg-slate-900/70">
+      {/* Top input banner */}
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-white px-3 py-1.5 text-xs shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+        <span className="inline-flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100">
+          <Database className="h-3.5 w-3.5 text-primary-600 dark:text-primary-400" />
+          Uploaded CSV / TSV columns &amp; cell values
+        </span>
+        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+          <Lock className="h-2.5 w-2.5" />
+          100% local execution
+        </span>
+      </div>
+
+      {/* Interactive 4-stage vertical flow */}
+      <div className="space-y-1">
+        {ENGINE_NODES.map((node, idx) => {
+          const style = COLOR_STYLES[node.color];
+          const isActive = activeNum === node.num;
+          const isDimmed = activeNum !== null && !isActive;
+          return (
+            <div key={node.num}>
+              <div
+                onMouseEnter={() => onHoverNum(node.num)}
+                onMouseLeave={() => onHoverNum(null)}
+                onClick={() => onHoverNum(isActive ? null : node.num)}
+                className={`relative cursor-pointer rounded-xl border bg-white px-3 py-2 transition-all duration-150 dark:bg-slate-900 ${
+                  isDimmed ? 'opacity-35' : 'opacity-100'
+                } ${
+                  isActive
+                    ? style.listActive
+                    : 'border-slate-200/90 hover:border-slate-300 dark:border-slate-800 dark:hover:border-slate-700'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2">
+                    <span
+                      className={`mt-0.5 grid h-4.5 w-4.5 shrink-0 place-items-center rounded-full text-[10px] font-bold ${style.badge}`}
+                    >
+                      {node.num}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-[10px] font-bold uppercase text-slate-400">
+                          {node.stage}
+                        </span>
+                        <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                          {node.title}
+                        </p>
+                      </div>
+                      <p className="mt-0.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                        {node.detail}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 flex-col items-end gap-0.5">
+                    <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      {node.metric}
+                    </span>
+                    <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
+                      {node.badge}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {idx < ENGINE_NODES.length - 1 && (
+                <div className="flex items-center justify-between px-5 py-0.5 text-[10px] text-slate-400 dark:text-slate-500">
+                  <span className="inline-flex items-center gap-1">
+                    <ArrowDown className="h-2.5 w-2.5 text-slate-300 dark:text-slate-600" />
+                    Unmatched columns fall through
+                  </span>
+                  <span className="hidden sm:inline">{node.stopNote}</span>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Bottom output strip */}
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary-200/70 bg-primary-50/60 px-3 py-1.5 text-[11px] text-primary-900 dark:border-primary-500/25 dark:bg-primary-500/10 dark:text-primary-200">
+        <span className="font-semibold">Output → Schema &amp; Ontology Review Queues</span>
+        <span className="font-mono text-[10px]">≥ 90% Auto-accepted · &lt; 90% Pending review</span>
+      </div>
+    </div>
+  );
+}
+
+function AnnotatedScreenshot({
+  step,
+  activeNum,
+  onHoverNum,
+}: {
+  step: GuideStep;
+  activeNum: number | null;
+  onHoverNum: (num: number | null) => void;
+}) {
+  return (
+    <div className="bg-slate-100/80 p-2 dark:bg-slate-800/60">
+      <div className="relative select-none rounded-lg shadow-2xs">
+        <img
+          src={step.image}
+          alt={step.imageAlt}
+          className="block w-full rounded-lg"
+        />
+        {step.annotations.map((ann) => {
+          const style = COLOR_STYLES[ann.color];
+          const isActive = activeNum === ann.num;
+          const isDimmed = activeNum !== null && !isActive;
+          const placement =
+            ann.pinPlacement ?? (ann.box.top < 10 ? 'bottom-right' : 'top-right');
+          const pinPos =
+            placement === 'bottom-right'
+              ? '-bottom-2 -right-2'
+              : placement === 'left-outside'
+                ? '-left-2 top-1/2 -translate-y-1/2'
+                : '-top-2 -right-2';
+          return (
+            <div
+              key={`${step.id}-${ann.num}`}
+              onMouseEnter={() => onHoverNum(ann.num)}
+              onMouseLeave={() => onHoverNum(null)}
+              style={{
+                left: `${ann.box.left}%`,
+                top: `${ann.box.top}%`,
+                width: `${ann.box.width}%`,
+                height: `${ann.box.height}%`,
+              }}
+              className={`absolute rounded-md border transition-all duration-150 ${
+                isDimmed ? 'opacity-20' : 'opacity-100'
+              } ${
+                isActive ? style.boxActive : style.box
+              }`}
+              title={`${ann.num}. ${ann.label}`}
+            >
+              <span
+                className={`absolute ${pinPos} grid h-4 w-4 place-items-center rounded-full text-[9px] font-bold leading-none shadow-2xs transition-transform ${
+                  style.pin
+                } ${isActive ? 'scale-110' : ''}`}
+              >
+                {ann.num}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 export default function GuidePage() {
   const { isAuthenticated } = useAuth();
   const tour = useTour();
-  const [zoomed, setZoomed] = useState<{ src: string; alt: string; caption: string } | null>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [direction, setDirection] = useState(1);
+  const [hoveredNum, setHoveredNum] = useState<number | null>(null);
+  const [zoomedStep, setZoomedStep] = useState<GuideStep | null>(null);
+  const activeIndexRef = useRef(0);
+  // Suppresses intermediate scroll-spy ticks while smooth-scrolling to a clicked step.
+  const programmaticScrollUntilRef = useRef<number>(0);
 
+  // GPU-driven scroll progress (zero React re-renders per scroll pixel).
+  const { scrollYProgress } = useScroll({
+    target: trackRef,
+    offset: ['start start', 'end end'],
+  });
+  const smoothRailProgress = useSpring(scrollYProgress, {
+    stiffness: 320,
+    damping: 36,
+    restDelta: 0.001,
+  });
+
+  // Preload & decode all guide screenshots once so switching steps never stutters.
   useEffect(() => {
-    if (!zoomed) return;
+    const preloaded: HTMLImageElement[] = [];
+    for (const s of STEPS) {
+      if (!s.image) continue;
+      const img = new Image();
+      img.src = s.image;
+      img.decode?.().catch(() => {});
+      preloaded.push(img);
+    }
+    return () => {
+      preloaded.length = 0;
+    };
+  }, []);
+
+  const selectIndex = useCallback((nextIdx: number) => {
+    const clamped = Math.max(0, Math.min(STEPS.length - 1, nextIdx));
+    if (clamped !== activeIndexRef.current) {
+      setDirection(clamped > activeIndexRef.current ? 1 : -1);
+      activeIndexRef.current = clamped;
+      setActiveIndex(clamped);
+      setHoveredNum(null);
+    }
+  }, []);
+
+  // Only triggers a React state update when crossing into a different step (max 8 times total).
+  useEffect(() => {
+    const cancelLock = () => {
+      programmaticScrollUntilRef.current = 0;
+    };
+    window.addEventListener('wheel', cancelLock, { passive: true });
+    window.addEventListener('touchstart', cancelLock, { passive: true });
+
+    const unsub = scrollYProgress.on('change', (latest) => {
+      if (window.innerWidth < 1024) return;
+      if (Date.now() < programmaticScrollUntilRef.current) return;
+      const idx = Math.round(latest * (STEPS.length - 1));
+      selectIndex(idx);
+    });
+    return () => {
+      unsub();
+      window.removeEventListener('wheel', cancelLock);
+      window.removeEventListener('touchstart', cancelLock);
+    };
+  }, [scrollYProgress, selectIndex]);
+
+  const goToStep = useCallback(
+    (idx: number) => {
+      const clamped = Math.max(0, Math.min(STEPS.length - 1, idx));
+      selectIndex(clamped);
+      if (window.innerWidth >= 1024 && trackRef.current) {
+        const rect = trackRef.current.getBoundingClientRect();
+        const trackTop = window.scrollY + rect.top;
+        const scrollable = Math.max(1, rect.height - window.innerHeight);
+        const targetY = trackTop + (clamped / Math.max(1, STEPS.length - 1)) * scrollable;
+        programmaticScrollUntilRef.current = Date.now() + 650;
+        window.scrollTo({ top: targetY, behavior: 'smooth' });
+      }
+    },
+    [selectIndex],
+  );
+
+  // Keyboard step navigation (ArrowLeft/ArrowRight when no modal is open).
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setZoomed(null);
+      if (zoomedStep) {
+        if (e.key === 'Escape') setZoomedStep(null);
+        return;
+      }
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        goToStep(activeIndexRef.current + 1);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        goToStep(activeIndexRef.current - 1);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [zoomed]);
+  }, [zoomedStep, goToStep]);
+
+  const step = STEPS[activeIndex];
+  const StepIcon = step.icon;
 
   const content = (
-    <div className="mx-auto max-w-6xl space-y-6">
-      <PageHeader
-        title="How to use MetaHarmonizer"
-        description="End-to-end visual guide from raw clinical metadata upload to curated, ontology-coded exports."
-        icon={<BookOpen className="h-6 w-6" />}
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {isAuthenticated && (
-              <button
-                type="button"
-                onClick={tour.start}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition hover:border-primary-300 hover:text-primary-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-primary-500/40 dark:hover:text-primary-300"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-primary-600 dark:text-primary-400" />
-                Quick slideshow
-              </button>
-            )}
-            <Link
-              to={isAuthenticated ? '/upload' : '/login'}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-primary-600 px-3.5 py-2 text-xs font-semibold text-white shadow-2xs transition hover:bg-primary-700"
-            >
-              <Play className="h-3.5 w-3.5" />
-              {isAuthenticated ? 'Open workspace' : 'Try without an account'}
-            </Link>
-          </div>
-        }
-      />
-
-      {/* Interactive 4-step jump strip */}
-      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-        {STEPS.map((step) => {
-          const Icon = step.icon;
-          return (
-            <a
-              key={step.id}
-              href={`#${step.id}`}
-              className="card flex items-center gap-3 p-3.5 transition hover:border-primary-300 hover:bg-primary-50/30 dark:hover:border-primary-500/40 dark:hover:bg-primary-500/10"
-            >
-              <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${step.accent}`}>
-                <Icon className="h-4 w-4" />
+    <div className="mx-auto max-w-7xl space-y-6">
+      {/* Scroll-driven pinned storyboard track (1 step visible at a time on desktop) */}
+      <div
+        ref={trackRef}
+        className="relative lg:h-[580vh]"
+      >
+        <div className="lg:sticky lg:top-16 lg:flex lg:min-h-[calc(100vh-6.75rem)] lg:flex-col lg:justify-center lg:py-2">
+          {/* Compact top title strip inside the pinned stage */}
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-500/15 dark:text-primary-300">
+                <BookOpen className="h-5 w-5" />
               </span>
-              <div className="min-w-0">
-                <p className="font-mono text-[10px] font-semibold text-slate-400">STEP {step.number}</p>
-                <p className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">{step.title}</p>
+              <div>
+                <h1 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl dark:text-slate-100">
+                  How to use MetaHarmonizer
+                </h1>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Scroll or click any vertical step to walk through each tab — one focused view at a time.
+                </p>
               </div>
-            </a>
-          );
-        })}
-      </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {isAuthenticated && (
+                <button
+                  type="button"
+                  onClick={tour.start}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:border-primary-300 hover:text-primary-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-primary-500/40 dark:hover:text-primary-300"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-primary-600 dark:text-primary-400" />
+                  Quick slideshow
+                </button>
+              )}
+              <Link
+                to={isAuthenticated ? '/upload' : '/login'}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-primary-600 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-primary-700"
+              >
+                <Play className="h-3.5 w-3.5" />
+                {isAuthenticated ? 'Open workspace' : 'Try without an account'}
+              </Link>
+            </div>
+          </div>
 
-      {/* Step-by-step screenshot cards */}
-      <div className="space-y-5">
-        {STEPS.map((step, idx) => {
-          const Icon = step.icon;
-          const reverse = idx % 2 === 1;
-          return (
-            <Card key={step.id} id={step.id} className="scroll-mt-20">
-              <CardBody className="grid gap-6 p-5 lg:grid-cols-12 lg:items-center">
-                {/* Text column */}
-                <div className={`space-y-4 lg:col-span-5 ${reverse ? 'lg:order-2' : ''}`}>
-                  <div className="flex items-start gap-3">
-                    <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${step.accent}`}>
-                      <Icon className="h-5 w-5" />
-                    </span>
-                    <div>
-                      <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-primary-600 dark:text-primary-400">
-                        Step {step.number}
-                      </span>
-                      <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">{step.title}</h2>
-                      <p className="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                        {step.subtitle}
-                      </p>
-                    </div>
-                  </div>
+          {/* Mobile / tablet compact horizontal step picker (< lg) */}
+          <div className="mb-3 flex items-center gap-1.5 overflow-x-auto pb-1 lg:hidden">
+            {STEPS.map((s, idx) => {
+              const active = idx === activeIndex;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => goToStep(idx)}
+                  aria-current={active ? 'step' : undefined}
+                  className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                    active
+                      ? 'border-primary-300 bg-primary-50 text-primary-700 dark:border-primary-500/50 dark:bg-primary-500/15 dark:text-primary-200'
+                      : 'border-slate-200 bg-white text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  <span className="font-mono text-[10px] opacity-75">{s.number}</span>
+                  <span>{s.tabName}</span>
+                </button>
+              );
+            })}
+          </div>
 
-                  <ul className="space-y-2.5">
-                    {step.highlights.map((h) => (
-                      <li key={h.label} className="flex items-start gap-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                        <span>
-                          <strong className="text-slate-900 dark:text-slate-100">{h.label}:</strong> {h.detail}
+          {/* Main 12-col pinned single-step canvas */}
+          <div className="grid gap-4 lg:grid-cols-12 lg:items-center">
+            {/* Left vertical step rail with animated timeline progress spine (desktop) */}
+            <nav
+              aria-label="Guide steps"
+              className="hidden lg:col-span-2 lg:flex lg:flex-col lg:justify-between"
+            >
+              <div className="relative pl-5">
+                {/* Background rail track */}
+                <span
+                  aria-hidden
+                  className="absolute bottom-4 left-[7px] top-4 w-0.5 rounded-full bg-slate-200 dark:bg-slate-800"
+                />
+                {/* Smooth GPU-accelerated vertical progress spine */}
+                <motion.span
+                  aria-hidden
+                  style={{ scaleY: smoothRailProgress }}
+                  className="absolute bottom-4 left-[7px] top-4 w-0.5 origin-top rounded-full bg-linear-to-b from-primary-500 to-accent-500 will-change-transform"
+                />
+
+                <ol className="space-y-2">
+                  {STEPS.map((s, idx) => {
+                    const Icon = s.icon;
+                    const active = idx === activeIndex;
+                    const done = idx < activeIndex;
+                    return (
+                      <li key={s.id} className="relative">
+                        {/* Node dot on spine */}
+                        <span
+                          aria-hidden
+                          className={`absolute -left-5 top-1/2 grid h-4 w-4 -translate-y-1/2 place-items-center rounded-full border-2 transition-all duration-200 ${
+                            active
+                              ? 'scale-110 border-primary-600 bg-primary-600 shadow-xs shadow-primary-500/40'
+                              : done
+                                ? 'border-primary-500 bg-primary-100 dark:bg-primary-900'
+                                : 'border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-900'
+                          }`}
+                        >
+                          {active && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
                         </span>
+
+                        <button
+                          type="button"
+                          onClick={() => goToStep(idx)}
+                          aria-current={active ? 'step' : undefined}
+                          className={`relative flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left transition ${
+                            active
+                              ? 'text-primary-800 dark:text-primary-200'
+                              : 'text-slate-500 hover:bg-slate-100/80 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="guide-rail-active"
+                              transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+                              className="absolute inset-0 rounded-xl border border-primary-200/90 bg-primary-50/90 shadow-2xs dark:border-primary-500/40 dark:bg-primary-500/15"
+                            />
+                          )}
+                          <Icon className="relative h-3.5 w-3.5 shrink-0" />
+                          <span className="relative min-w-0">
+                            <span className="block font-mono text-[10px] font-semibold opacity-70">
+                              {s.number}
+                            </span>
+                            <span className="block truncate text-xs font-semibold">{s.tabName}</span>
+                          </span>
+                        </button>
                       </li>
-                    ))}
-                  </ul>
+                    );
+                  })}
+                </ol>
+              </div>
 
-                  <div className="rounded-xl border border-primary-100 bg-primary-50/50 px-3 py-2 text-xs text-primary-900 dark:border-primary-500/20 dark:bg-primary-500/10 dark:text-primary-200">
-                    <strong>Tip:</strong> {step.tip}
-                  </div>
-                </div>
-
-                {/* Screenshot column */}
-                <div className={`lg:col-span-7 ${reverse ? 'lg:order-1' : ''}`}>
+              {/* Compact step counter + Prev / Next controls */}
+              <div className="mt-5 flex items-center justify-between border-t border-slate-200/80 pt-3 dark:border-slate-800">
+                <span className="font-mono text-[11px] font-semibold text-slate-400">
+                  {step.number} / 0{STEPS.length}
+                </span>
+                <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => setZoomed({ src: step.image, alt: step.imageAlt, caption: step.caption })}
-                    className="group relative block w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100 text-left shadow-sm transition hover:border-primary-300 hover:shadow-md dark:border-slate-700 dark:bg-slate-800"
-                    title="Click to enlarge screenshot"
+                    aria-label="Previous step"
+                    disabled={activeIndex === 0}
+                    onClick={() => goToStep(activeIndex - 1)}
+                    className="grid h-7 w-7 place-items-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 disabled:opacity-35 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
                   >
-                    <div className="flex items-center justify-between border-b border-slate-200/80 bg-slate-50 px-3 py-1.5 dark:border-slate-700 dark:bg-slate-800/80">
-                      <div className="flex items-center gap-1.5">
-                        <span className="h-2 w-2 rounded-full bg-rose-300" />
-                        <span className="h-2 w-2 rounded-full bg-amber-300" />
-                        <span className="h-2 w-2 rounded-full bg-emerald-300" />
-                        <span className="ml-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                          {step.caption}
-                        </span>
-                      </div>
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 transition group-hover:text-primary-600 dark:group-hover:text-primary-400">
-                        <ZoomIn className="h-3.5 w-3.5" />
-                        Zoom
-                      </span>
-                    </div>
-                    <img
-                      src={step.image}
-                      alt={step.imageAlt}
-                      loading="lazy"
-                      className="block w-full object-cover object-top"
-                    />
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Next step"
+                    disabled={activeIndex === STEPS.length - 1}
+                    onClick={() => goToStep(activeIndex + 1)}
+                    className="grid h-7 w-7 place-items-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 disabled:opacity-35 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" />
                   </button>
                 </div>
-              </CardBody>
-            </Card>
-          );
-        })}
+              </div>
+            </nav>
+
+            {/* Animated single-step card — zero ghost stacking on rapid scroll */}
+            <div className="relative lg:col-span-10">
+              <motion.div
+                key={step.id}
+                initial={{ opacity: 0.35, y: direction >= 0 ? 10 : -10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                className="will-change-transform"
+              >
+                <Card className="overflow-hidden">
+                  <CardBody className="grid gap-4 p-3.5 sm:p-4 lg:grid-cols-12 lg:items-center">
+                    {/* Narrative & numbered callout legend (5 cols) */}
+                    <div className="space-y-2.5 lg:col-span-5">
+                      <div className="flex items-start gap-2.5">
+                        <span className={`grid h-8.5 w-8.5 shrink-0 place-items-center rounded-xl ${step.accent}`}>
+                          <StepIcon className="h-4 w-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-primary-600 dark:text-primary-400">
+                            Step {step.number} · {step.tabName} tab
+                          </span>
+                          <h2 className="text-[15px] font-bold leading-snug text-slate-900 dark:text-slate-100">
+                            {step.title}
+                          </h2>
+                          <p className="mt-0.5 text-xs leading-snug text-slate-500 dark:text-slate-400">
+                            {step.subtitle}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-start justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-1.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-300">
+                        <span>
+                          <strong className="text-slate-900 dark:text-slate-100">When to use:</strong> {step.whenToUse}
+                        </span>
+                        {isAuthenticated && (
+                          <Link
+                            to={step.tabRoute}
+                            className="inline-flex shrink-0 items-center gap-1 font-semibold text-primary-600 hover:underline dark:text-primary-400"
+                          >
+                            Open
+                            <ArrowRight className="h-3 w-3" />
+                          </Link>
+                        )}
+                      </div>
+
+                      <ol className="space-y-1.5">
+                        {step.annotations.map((ann) => {
+                          const style = COLOR_STYLES[ann.color];
+                          const isActive = hoveredNum === ann.num;
+                          return (
+                            <li
+                              key={ann.num}
+                              onMouseEnter={() => setHoveredNum(ann.num)}
+                              onMouseLeave={() => setHoveredNum(null)}
+                              onClick={() => setHoveredNum(isActive ? null : ann.num)}
+                              className={`flex cursor-pointer items-start gap-2 rounded-xl border px-2.5 py-1.5 text-xs transition-colors duration-150 ${
+                                isActive
+                                  ? style.listActive
+                                  : 'border-slate-200/80 bg-slate-50/50 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-800/30 dark:hover:border-slate-700'
+                              }`}
+                            >
+                              <span
+                                className={`mt-0.5 grid h-4.5 w-4.5 shrink-0 place-items-center rounded-full text-[10px] font-bold ${style.badge}`}
+                              >
+                                {ann.num}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="font-semibold text-slate-900 dark:text-slate-100">{ann.label}</p>
+                                <p className="mt-0.5 text-[11px] leading-snug text-slate-600 dark:text-slate-300">
+                                  {ann.detail}
+                                </p>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ol>
+
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-primary-100 bg-primary-50/50 px-3 py-1.5 text-[11px] text-primary-900 dark:border-primary-500/20 dark:bg-primary-500/10 dark:text-primary-200">
+                        <span>
+                          <strong>Tip:</strong> {step.tip}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Annotated real screenshot or interactive engine diagram (7 cols) */}
+                    <div className="lg:col-span-7">
+                      <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-100 shadow-sm dark:border-slate-700 dark:bg-slate-800">
+                        <div className="flex items-center justify-between border-b border-slate-200/80 bg-slate-50 px-3 py-1.5 dark:border-slate-700 dark:bg-slate-800/80">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="h-2 w-2 shrink-0 rounded-full bg-rose-300" />
+                            <span className="h-2 w-2 shrink-0 rounded-full bg-amber-300" />
+                            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-300" />
+                            <span className="ml-2 truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              {step.caption}
+                            </span>
+                          </div>
+                          {step.kind !== 'engine-diagram' && (
+                            <button
+                              type="button"
+                              onClick={() => setZoomedStep(step)}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium text-slate-500 transition hover:bg-slate-200/70 hover:text-primary-700 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-primary-300"
+                              title="Open full-size annotated screenshot"
+                            >
+                              <ZoomIn className="h-3.5 w-3.5" />
+                              Zoom
+                            </button>
+                          )}
+                        </div>
+                        {step.kind === 'engine-diagram' ? (
+                          <EngineCascadeDiagram
+                            activeNum={hoveredNum}
+                            onHoverNum={setHoveredNum}
+                          />
+                        ) : (
+                          <AnnotatedScreenshot
+                            step={step}
+                            activeNum={hoveredNum}
+                            onHoverNum={setHoveredNum}
+                          />
+                        )}
+                      </div>
+
+                      {/* Subtle scroll / next-step hint */}
+                      <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400 dark:text-slate-500">
+                        <span className="hidden items-center gap-1 lg:inline-flex">
+                          {activeIndex < STEPS.length - 1 ? (
+                            <>
+                              <ArrowDown className="h-3 w-3 animate-bounce" />
+                              Scroll down for Step {STEPS[activeIndex + 1].number} ({STEPS[activeIndex + 1].tabName})
+                            </>
+                          ) : (
+                            'Scroll down for badges & keyboard shortcuts'
+                          )}
+                        </span>
+                        <div className="ml-auto flex items-center gap-2 lg:hidden">
+                          <button
+                            type="button"
+                            disabled={activeIndex === 0}
+                            onClick={() => goToStep(activeIndex - 1)}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          >
+                            Prev
+                          </button>
+                          <button
+                            type="button"
+                            disabled={activeIndex === STEPS.length - 1}
+                            onClick={() => goToStep(activeIndex + 1)}
+                            className="rounded-lg bg-primary-600 px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-40"
+                          >
+                            Next
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </CardBody>
+                </Card>
+              </motion.div>
+            </div>
+          </div>
+        </div>
       </div>
 
-      {/* Reading badges & keyboard shortcuts */}
-      <div className="grid gap-4 md:grid-cols-3">
+      {/* Reference legend cleanly separated below the scrollytelling stage */}
+      <div className="grid gap-4 pb-2 md:grid-cols-3">
         <Card>
           <CardBody className="space-y-3 p-4">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -278,20 +1137,23 @@ export default function GuidePage() {
         <Card>
           <CardBody className="space-y-3 p-4">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Confidence &amp; provenance
+              Confidence, provenance &amp; notes
             </h3>
             <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
               <li className="flex items-center gap-2">
-                <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">≥ 90% High</span>
-                <span>Auto-accepted (tagged <code className="font-mono">Auto</code>)</span>
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">≥ 90% Auto</span>
+                <span>Auto-accepted; still editable anytime</span>
               </li>
               <li className="flex items-center gap-2">
-                <span className="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">70–89% Med</span>
-                <span>Queued as Pending for curator check</span>
+                <span className="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">&lt; 90% Pending</span>
+                <span>Queued for human review before rewriting</span>
               </li>
-              <li className="flex items-center gap-2">
-                <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">Human / Rule</span>
-                <span>Confirmed by you or a saved schema rule</span>
+              <li className="flex items-start gap-2">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                  <MessageSquarePlus className="h-3 w-3" />
+                  Notes
+                </span>
+                <span>Comments added during Edit appear in Audit JSON &amp; SSSOM exports</span>
               </li>
             </ul>
           </CardBody>
@@ -307,7 +1169,7 @@ export default function GuidePage() {
               <span><kbd className="kbd">j</kbd> / <kbd className="kbd">k</kbd> Move row</span>
               <span><kbd className="kbd">a</kbd> Accept</span>
               <span><kbd className="kbd">r</kbd> Reject</span>
-              <span><kbd className="kbd">e</kbd> Edit field</span>
+              <span><kbd className="kbd">e</kbd> Edit &amp; note</span>
               <span><kbd className="kbd">Enter</kbd> Expand</span>
               <span><kbd className="kbd">/</kbd> Search</span>
             </div>
@@ -330,30 +1192,57 @@ export default function GuidePage() {
         </Card>
       </div>
 
-      {/* Lightbox zoom modal */}
-      {zoomed &&
+      {/* Lightbox zoom modal with interactive numbered highlights */}
+      {zoomedStep &&
         createPortal(
           <div
             className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs animate-fade-in"
-            onClick={() => setZoomed(null)}
+            onClick={() => setZoomedStep(null)}
           >
             <div
               className="w-full max-w-6xl overflow-hidden rounded-2xl border border-slate-700 bg-white shadow-2xl dark:bg-slate-900"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5 dark:border-slate-800">
-                <span className="text-xs font-medium text-slate-600 dark:text-slate-300">{zoomed.caption}</span>
+              <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-2.5 dark:border-slate-800">
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Step {zoomedStep.number} ({zoomedStep.tabName} tab) — {zoomedStep.caption}
+                </span>
                 <button
                   type="button"
-                  onClick={() => setZoomed(null)}
+                  onClick={() => setZoomedStep(null)}
                   aria-label="Close zoomed screenshot"
                   className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <div className="max-h-[82vh] overflow-auto bg-slate-50 dark:bg-slate-950">
-                <img src={zoomed.src} alt={zoomed.alt} className="block w-full" />
+              <div className="max-h-[82vh] overflow-auto bg-slate-50 p-3 dark:bg-slate-950">
+                <AnnotatedScreenshot
+                  step={zoomedStep}
+                  activeNum={hoveredNum}
+                  onHoverNum={setHoveredNum}
+                />
+                <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                  {zoomedStep.annotations.map((ann) => {
+                    const style = COLOR_STYLES[ann.color];
+                    return (
+                      <div
+                        key={ann.num}
+                        onMouseEnter={() => setHoveredNum(ann.num)}
+                        onMouseLeave={() => setHoveredNum(null)}
+                        className="flex cursor-pointer items-start gap-2 rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-bold ${style.badge}`}>
+                          {ann.num}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 dark:text-slate-100">{ann.label}</p>
+                          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">{ann.detail}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>,
@@ -367,22 +1256,15 @@ export default function GuidePage() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50 dark:bg-slate-950">
+    <div className="flex min-h-screen flex-col overflow-x-clip bg-slate-50 dark:bg-slate-950">
       <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/80 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/80">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:h-16 sm:gap-4 sm:px-6">
           <Brand />
-          <div className="flex items-center gap-2">
-            <Link
-              to="/about"
-              className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Privacy
-            </Link>
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <ThemeToggle />
             <Link
               to="/login"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 sm:px-3 sm:text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               Sign in
@@ -390,9 +1272,22 @@ export default function GuidePage() {
           </div>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 sm:px-6">
         {content}
       </main>
+      <footer className="sticky bottom-0 z-30 border-t border-slate-200/80 bg-white/90 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/90">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2 text-xs text-slate-500 sm:px-6 dark:text-slate-400">
+          <span className="truncate">MetaHarmonizer · De-identified metadata only · Local server processing</span>
+          <nav className="flex shrink-0 items-center gap-x-4">
+            <Link to="/guide" className="font-medium transition hover:text-slate-900 dark:hover:text-slate-100">
+              How to use
+            </Link>
+            <Link to="/about" className="font-medium transition hover:text-slate-900 dark:hover:text-slate-100">
+              About &amp; Privacy
+            </Link>
+          </nav>
+        </div>
+      </footer>
     </div>
   );
 }

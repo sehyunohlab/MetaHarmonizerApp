@@ -23,11 +23,11 @@ test.describe('anonymous no-login workflow', () => {
     await page.getByRole('button', { name: /Try without an account/i }).click();
     await expect(page).toHaveURL(/\/upload$/, { timeout: 15_000 });
     await expect(page.getByText(/Guest workspace/i)).toBeVisible();
-    await expect(page.getByText(/Try an executable public sample/i)).toBeVisible();
+    await expect(page.getByText(/Try a sample:/i)).toBeVisible();
 
     // Verify dedicated About & Privacy page and visual How-to-use Guide page
-    // are reachable directly from the top navigation without scrolling.
-    await page.getByRole('link', { name: /Guide/i }).first().click();
+    // are reachable directly from the top utility bar / sticky footer without scrolling.
+    await page.getByRole('link', { name: /How to use/i }).first().click();
     await expect(page).toHaveURL(/\/guide$/);
     await expect(page.getByRole('heading', { name: /How to use MetaHarmonizer/i })).toBeVisible();
 
@@ -40,7 +40,7 @@ test.describe('anonymous no-login workflow', () => {
     const harmonizeResponse = page.waitForResponse(
       (res) => res.url().includes('/api/v1/samples/') && res.url().endsWith('/harmonize'),
     );
-    await page.getByRole('button', { name: 'Run sample' }).first().click();
+    await page.getByRole('button', { name: /Run sample/i }).first().click();
     const acceptedRes = await harmonizeResponse;
     expect(acceptedRes.status()).toBe(202);
     const accepted = await acceptedRes.json();

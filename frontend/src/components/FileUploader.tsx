@@ -47,7 +47,7 @@ export default function FileUploader({
   return (
       <label
       className={`flex w-full cursor-pointer rounded-2xl border-2 border-dashed transition
-        ${selectedName ? 'items-center gap-3 px-4 py-3' : 'h-full min-h-[144px] flex-col items-center justify-center px-5 py-5'}
+        ${selectedName ? 'items-center gap-3 px-4 py-3' : 'h-full min-h-[124px] flex-col items-center justify-center px-5 py-4'}
         ${dragActive ? 'border-primary-500 bg-primary-50 dark:bg-primary-500/10' : 'border-slate-300 bg-white hover:border-primary-300 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:border-primary-500 dark:hover:bg-slate-800'}
         ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
       onDragOver={(e) => {

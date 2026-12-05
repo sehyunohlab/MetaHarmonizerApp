@@ -53,15 +53,15 @@ export function ExportDownloads({ studyId, studyName }: { studyId: string; study
   const [humanOnly, setHumanOnly] = useState(false);
 
   return (
-    <div className="space-y-6">
-      <section className="space-y-3">
+    <div className="space-y-4">
+      <section className="space-y-2.5">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
           Harmonized data
         </h2>
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
           {DATA_EXPORTS.map(({ icon: Icon, title, desc, format, tone }) => (
             <Card key={format} className="flex flex-col transition hover:shadow-card">
-              <CardBody className="flex flex-1 flex-col justify-between gap-4">
+              <CardBody className="flex flex-1 flex-col justify-between gap-3 p-4">
                 <div className="flex items-start gap-3.5">
                   <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${tone}`}>
                     <Icon className="h-5 w-5" />
@@ -89,14 +89,14 @@ export function ExportDownloads({ studyId, studyName }: { studyId: string; study
         </div>
       </section>
 
-      <section className="space-y-3">
+      <section className="space-y-2.5">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
           Standards &amp; provenance
         </h2>
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
           {PROVENANCE_EXPORTS.map(({ icon: Icon, title, desc, format, tone }) => (
             <Card key={format} className="flex flex-col transition hover:shadow-card">
-              <CardBody className="flex flex-1 flex-col justify-between gap-4">
+              <CardBody className="flex flex-1 flex-col justify-between gap-3 p-4">
                 <div className="flex items-start gap-3.5">
                   <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${tone}`}>
                     <Icon className="h-5 w-5" />
@@ -124,7 +124,7 @@ export function ExportDownloads({ studyId, studyName }: { studyId: string; study
 
           {/* Labeled dataset (G9) — accepted mappings with explicit provenance */}
           <Card className="flex flex-col transition hover:shadow-card">
-            <CardBody className="flex flex-1 flex-col justify-between gap-4">
+            <CardBody className="flex flex-1 flex-col justify-between gap-3 p-4">
               <div className="flex items-start gap-3.5">
                 <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300">
                   <Tags className="h-5 w-5" />

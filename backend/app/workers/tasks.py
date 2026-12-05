@@ -37,6 +37,7 @@ from app.repositories import jobs as jobs_repo
 from app.repositories import mappings as mappings_repo
 from app.repositories import ontology as ontology_repo
 from app.repositories import studies as studies_repo
+from app.repositories import users as users_repo
 from app.services import engine_proposal_cache as proposal_cache
 
 logger = logging.getLogger("app.jobs")
@@ -257,10 +258,14 @@ async def run_harmonize(
         raw_df, columns, value_fingerprints = await anyio.to_thread.run_sync(
             _load_study_table, file_path, suffix
         )
+        owner_is_anonymous = False
         async with SessionLocal() as session:
             study = await studies_repo.get_study(session, study_id)
             if study is None:
                 raise RuntimeError(f"study {study_id} disappeared before processing")
+            if owner_id is not None:
+                owner = await users_repo.get_by_id(session, owner_id)
+                owner_is_anonymous = bool(owner and getattr(owner, "is_anonymous", False))
 
             health = get_engine().health()
             schema_scope, ontology_scope = proposal_cache.scopes(
@@ -329,22 +334,26 @@ async def run_harmonize(
         onto_results = result.pop("onto_results")
         cache_schema_results = result.pop("cache_schema_results")
         async with SessionLocal() as session:
-            await proposal_repo.upsert_many(
-                session,
-                scope_key=schema_scope,
-                kind="schema",
-                proposals=proposal_cache.schema_proposals(
-                    cache_schema_results, value_fingerprints
-                ),
-                engine_version=health.version,
-            )
-            await proposal_repo.upsert_many(
-                session,
-                scope_key=ontology_scope,
-                kind="ontology",
-                proposals=proposal_cache.ontology_proposals(onto_results),
-                engine_version=health.version,
-            )
+            # Never persist ephemeral anonymous guest column names or cell values
+            # into the permanent shared engine_proposals table (guests still benefit
+            # from read-only cache hits on common / sample inputs above).
+            if not owner_is_anonymous:
+                await proposal_repo.upsert_many(
+                    session,
+                    scope_key=schema_scope,
+                    kind="schema",
+                    proposals=proposal_cache.schema_proposals(
+                        cache_schema_results, value_fingerprints
+                    ),
+                    engine_version=health.version,
+                )
+                await proposal_repo.upsert_many(
+                    session,
+                    scope_key=ontology_scope,
+                    kind="ontology",
+                    proposals=proposal_cache.ontology_proposals(onto_results),
+                    engine_version=health.version,
+                )
             await mappings_repo.insert_mappings(session, study_id, schema_results)
             if onto_results:
                 await ontology_repo.insert_ontology_mappings(

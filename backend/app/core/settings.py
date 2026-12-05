@@ -116,6 +116,14 @@ class Settings(BaseSettings):
     anonymous_max_upload_rows: int = 500
     anonymous_max_active_jobs: int = 1
     anonymous_max_studies: int = 3
+    # Global cap on concurrent/queued guest jobs across all anonymous sessions so
+    # bursts of unauthenticated traffic can never saturate the worker pool and
+    # starve registered curators (0 = disabled).
+    anonymous_max_global_active_jobs: int = 10
+    # Per-IP hourly cap on minting new anonymous sessions (blunts automated
+    # guest-account/storage floods while still letting workshops behind one NAT
+    # start sessions cleanly; 0 = disabled).
+    anonymous_sessions_per_ip_per_hour: int = 20
 
     # ── Web / CORS ──────────────────────────────────────────────────────────
     cors_origins: str = "http://localhost:5173,http://localhost:8080"
@@ -149,7 +157,7 @@ class Settings(BaseSettings):
     # Append-only audit / activity log retention. Kept ~1 year for forensics;
     # rows are tiny (~a few hundred bytes) so it's cheap. 0 = keep forever.
     retention_audit_days: int = 365
-    retention_engine_proposals_days: int = 0
+    retention_engine_proposals_days: int = 30
 
     # ── Observability ───────────────────────────────────────────────────────
     log_level: Literal["debug", "info", "warning", "error"] = "info"

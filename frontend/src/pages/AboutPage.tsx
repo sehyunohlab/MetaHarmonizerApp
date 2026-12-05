@@ -139,7 +139,7 @@ export default function AboutPage() {
   ];
 
   const content = (
-    <div className="mx-auto max-w-6xl space-y-5">
+    <div className="mx-auto max-w-6xl space-y-3.5">
       <PageHeader
         title="Privacy & data handling"
         description="Live transparency on where your metadata is processed, how long it is kept, and which services are active on this host."
@@ -147,7 +147,7 @@ export default function AboutPage() {
         actions={
           <Link
             to="/guide"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition hover:border-primary-300 hover:text-primary-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-primary-500/40 dark:hover:text-primary-300"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:border-primary-300 hover:text-primary-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-primary-500/40 dark:hover:text-primary-300"
           >
             <BookOpen className="h-3.5 w-3.5 text-primary-600 dark:text-primary-400" />
             How to use guide
@@ -157,7 +157,7 @@ export default function AboutPage() {
 
       {/* Live status hero strip */}
       <Card className={allLocal ? 'border-emerald-200/80 bg-emerald-50/40 dark:border-emerald-500/25 dark:bg-emerald-500/10' : ''}>
-        <CardBody className="flex flex-wrap items-center justify-between gap-4 p-4">
+        <CardBody className="flex flex-wrap items-center justify-between gap-3 p-3.5">
           <div className="flex items-center gap-3.5">
             <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
               <Lock className="h-5 w-5" />
@@ -186,7 +186,7 @@ export default function AboutPage() {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {kpis.map(({ icon: Icon, tone, label, value, hint }) => (
           <Card key={label}>
-            <CardBody className="flex items-start gap-3 p-4">
+            <CardBody className="flex items-start gap-3 p-3.5">
               <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${tone}`}>
                 <Icon className="h-4 w-4" />
               </span>
@@ -202,11 +202,11 @@ export default function AboutPage() {
 
       {/* Visual data lifecycle strip */}
       <Card>
-        <CardBody className="p-4">
-          <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+        <CardBody className="p-3.5">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Where your data goes
           </p>
-          <div className="grid gap-3 md:grid-cols-3">
+          <div className="grid gap-2.5 md:grid-cols-3">
             {[
               {
                 icon: Laptop,
@@ -226,12 +226,12 @@ export default function AboutPage() {
             ].map(({ icon: Icon, step, detail }, idx) => (
               <div
                 key={step}
-                className="relative flex items-start gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40"
+                className="relative flex items-start gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-800/40"
               >
                 <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary-50 text-primary-600 dark:bg-primary-500/15 dark:text-primary-300">
                   <Icon className="h-4 w-4" />
                 </span>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">{step}</p>
                   <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">{detail}</p>
                 </div>
@@ -245,17 +245,17 @@ export default function AboutPage() {
       </Card>
 
       {/* Main 2-column visual breakdown: Privacy guarantees + Live service status */}
-      <div className="grid gap-5 lg:grid-cols-12">
+      <div className="grid gap-3.5 lg:grid-cols-12">
         <div className="grid gap-3 sm:grid-cols-2 lg:col-span-7">
           {guarantees.map(({ icon: Icon, tone, title, desc }) => (
             <Card key={title}>
-              <CardBody className="flex h-full flex-col gap-2.5 p-4">
-                <span className={`grid h-9 w-9 place-items-center rounded-xl ${tone}`}>
+              <CardBody className="flex h-full flex-col gap-2 p-3.5">
+                <span className={`grid h-8 w-8 place-items-center rounded-xl ${tone}`}>
                   <Icon className="h-4 w-4" />
                 </span>
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{title}</h3>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">{desc}</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">{desc}</p>
                 </div>
               </CardBody>
             </Card>
@@ -263,7 +263,7 @@ export default function AboutPage() {
         </div>
 
         <Card className="lg:col-span-5">
-          <CardBody className="flex h-full flex-col justify-between gap-4 p-4">
+          <CardBody className="flex h-full flex-col justify-between gap-3 p-3.5">
             <div>
               <div className="flex items-center gap-2 text-slate-900 dark:text-slate-100">
                 <Server className="h-4 w-4 text-primary-600 dark:text-primary-400" />
@@ -272,20 +272,20 @@ export default function AboutPage() {
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                 Queried directly from this server&apos;s active configuration.
               </p>
-              <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
+              <div className="mt-2 divide-y divide-slate-100 dark:divide-slate-800">
                 {services.map(({ icon: Icon, tone, name, desc, badge, badgeClass }) => (
-                  <div key={name} className="flex items-start gap-3 py-3 first:pt-1 last:pb-0">
-                    <span className={`mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg ${tone}`}>
-                      <Icon className="h-4 w-4" />
+                  <div key={name} className="flex items-start gap-2.5 py-2.5 first:pt-1 last:pb-0">
+                    <span className={`mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg ${tone}`}>
+                      <Icon className="h-3.5 w-3.5" />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
                         <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">{name}</p>
                         <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${badgeClass}`}>
                           {badge}
                         </span>
                       </div>
-                      <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">{desc}</p>
+                      <p className="mt-0.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">{desc}</p>
                     </div>
                   </div>
                 ))}
@@ -299,10 +299,10 @@ export default function AboutPage() {
       <div className="grid gap-3 sm:grid-cols-3">
         <Link
           to="/guide"
-          className="card flex items-center justify-between gap-3 p-4 transition hover:border-primary-300 hover:bg-primary-50/30 dark:hover:border-primary-500/40 dark:hover:bg-primary-500/10"
+          className="card flex items-center justify-between gap-3 p-3 transition hover:border-primary-300 hover:bg-primary-50/30 dark:hover:border-primary-500/40 dark:hover:bg-primary-500/10"
         >
           <div className="flex items-center gap-3">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-500/15 dark:text-primary-300">
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-500/15 dark:text-primary-300">
               <BookOpen className="h-4 w-4" />
             </span>
             <div>
@@ -317,10 +317,10 @@ export default function AboutPage() {
           href={`${DOCS_BASE}/docs/admin-guide.md`}
           target="_blank"
           rel="noreferrer"
-          className="card flex items-center justify-between gap-3 p-4 transition hover:border-primary-300 hover:bg-primary-50/30 dark:hover:border-primary-500/40 dark:hover:bg-primary-500/10"
+          className="card flex items-center justify-between gap-3 p-3 transition hover:border-primary-300 hover:bg-primary-50/30 dark:hover:border-primary-500/40 dark:hover:bg-primary-500/10"
         >
           <div className="flex items-center gap-3">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
               <Server className="h-4 w-4" />
             </span>
             <div>
@@ -335,10 +335,10 @@ export default function AboutPage() {
           href={cfg?.license_url ?? `${DOCS_BASE}/LICENSE`}
           target="_blank"
           rel="noreferrer"
-          className="card flex items-center justify-between gap-3 p-4 transition hover:border-primary-300 hover:bg-primary-50/30 dark:hover:border-primary-500/40 dark:hover:bg-primary-500/10"
+          className="card flex items-center justify-between gap-3 p-3 transition hover:border-primary-300 hover:bg-primary-50/30 dark:hover:border-primary-500/40 dark:hover:bg-primary-500/10"
         >
           <div className="flex items-center gap-3">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300">
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300">
               <Scale className="h-4 w-4" />
             </span>
             <div>
@@ -357,14 +357,14 @@ export default function AboutPage() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50 dark:bg-slate-950">
+    <div className="flex min-h-screen flex-col overflow-x-clip bg-slate-50 dark:bg-slate-950">
       <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/80 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/80">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:h-16 sm:gap-4 sm:px-6">
           <Brand />
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <Link
               to="/guide"
-              className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              className="hidden items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-sm font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 sm:inline-flex dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
             >
               <BookOpen className="h-3.5 w-3.5" />
               Guide
@@ -372,7 +372,7 @@ export default function AboutPage() {
             <ThemeToggle />
             <Link
               to="/login"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 sm:px-3 sm:text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               Sign in
@@ -380,9 +380,22 @@ export default function AboutPage() {
           </div>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 sm:px-6">
         {content}
       </main>
+      <footer className="sticky bottom-0 z-30 border-t border-slate-200/80 bg-white/90 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/90">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2 text-xs text-slate-500 sm:px-6 dark:text-slate-400">
+          <span className="truncate">MetaHarmonizer · De-identified metadata only · Local server processing</span>
+          <nav className="flex shrink-0 items-center gap-x-4">
+            <Link to="/guide" className="font-medium transition hover:text-slate-900 dark:hover:text-slate-100">
+              How to use
+            </Link>
+            <Link to="/about" className="font-medium transition hover:text-slate-900 dark:hover:text-slate-100">
+              About &amp; Privacy
+            </Link>
+          </nav>
+        </div>
+      </footer>
     </div>
   );
 }
