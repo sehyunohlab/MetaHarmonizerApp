@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -18,6 +18,7 @@ import {
   FolderOpen,
   Lock,
   Search,
+  HelpCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import FileUploader from '../components/FileUploader';
@@ -27,6 +28,8 @@ import StatusBadge from '../components/StatusBadge';
 import PageHeader from '../components/ui/PageHeader';
 import { Card, CardBody } from '../components/ui/Card';
 import Button from '../components/ui/Button';
+
+const SchemaCompareModal = lazy(() => import('../components/SchemaCompareModal'));
 import {
   uploadAndHarmonize,
   listEngineTargetSchemas,
@@ -70,12 +73,25 @@ export default function UploadPage() {
   const [runningSampleId, setRunningSampleId] = useState<string | null>(null);
   const [preview, setPreview] = useState<ParsedPreview | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [schemaGuideOpen, setSchemaGuideOpen] = useState(false);
   const [studySearch, setStudySearch] = useState('');
 
   const { data: studies } = useStudies();
-  const { data: engineSchemas } = useQuery({ queryKey: ['engine-target-schemas'], queryFn: listEngineTargetSchemas });
-  const { data: publicSamples } = useQuery({ queryKey: ['public-samples'], queryFn: listPublicSamples });
-  const { data: serverConfig } = useQuery({ queryKey: ['server-config'], queryFn: getServerConfig });
+  const { data: engineSchemas } = useQuery({
+    queryKey: ['engine-target-schemas'],
+    queryFn: listEngineTargetSchemas,
+    staleTime: 5 * 60_000,
+  });
+  const { data: publicSamples } = useQuery({
+    queryKey: ['public-samples'],
+    queryFn: listPublicSamples,
+    staleTime: 5 * 60_000,
+  });
+  const { data: serverConfig } = useQuery({
+    queryKey: ['server-config'],
+    queryFn: getServerConfig,
+    staleTime: 5 * 60_000,
+  });
 
   const externalNciEnabled = Boolean(serverConfig?.nci_evs_enabled);
   const effectiveNoEgress = !externalNciEnabled || skipExternalNci;
@@ -223,6 +239,18 @@ export default function UploadPage() {
         onCancel={cancelPendingFile}
       />
 
+      {schemaGuideOpen && (
+        <Suspense fallback={null}>
+          <SchemaCompareModal
+            open={schemaGuideOpen}
+            onClose={() => setSchemaGuideOpen(false)}
+            liveSchemas={engineSchemas}
+            selectedKey={selectedSchemaKey}
+            onSelect={(key, isDefault) => setTargetSchema(isDefault ? undefined : key)}
+          />
+        </Suspense>
+      )}
+
       {file ? (
         /* File selected: single compact action bar + balanced side-by-side options & preview (fits desktop viewport without page scroll) */
         <div className="space-y-3.5">
@@ -318,9 +346,19 @@ export default function UploadPage() {
 
                 {mode !== 'ontology' && (
                   <div>
-                    <label htmlFor="target-standard" className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      Target standard
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="target-standard" className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Target standard
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setSchemaGuideOpen(true)}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-primary-600 hover:underline dark:text-primary-400"
+                      >
+                        <HelpCircle className="h-3 w-3" />
+                        Compare standards
+                      </button>
+                    </div>
                     <select
                       id="target-standard"
                       className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
@@ -418,6 +456,15 @@ export default function UploadPage() {
                   <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
                     <Database className="h-3.5 w-3.5 text-primary-600 dark:text-primary-400" />
                     <span>Target standard</span>
+                    <button
+                      type="button"
+                      onClick={() => setSchemaGuideOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-primary-600 transition hover:bg-primary-50 dark:text-primary-400 dark:hover:bg-primary-500/15"
+                      title="Compare target standards and see when to use each"
+                    >
+                      <HelpCircle className="h-3 w-3" />
+                      Compare
+                    </button>
                   </div>
                   <div
                     role="radiogroup"

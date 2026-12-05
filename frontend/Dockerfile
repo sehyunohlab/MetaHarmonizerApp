@@ -30,6 +30,11 @@ ARG SOURCE_COMMIT=unknown
 LABEL org.opencontainers.image.revision="${SOURCE_COMMIT}"
 COPY --from=build /app/dist ./
 RUN apk upgrade --no-cache \
+	&& apk add --no-cache brotli \
+	&& find /dist -type f \( -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.svg' -o -name '*.json' \) \
+		-exec brotli -f -k -q 11 {} + \
+		-exec gzip -f -k -9 {} + \
+	&& apk del --no-cache brotli \
 	&& addgroup -g 1000 app \
 	&& adduser -D -u 1000 -G app app \
 	&& chown -R app:app /dist

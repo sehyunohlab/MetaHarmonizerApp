@@ -33,6 +33,14 @@ import ThemeToggle from '../components/ThemeToggle';
 import { Card, CardBody } from '../components/ui/Card';
 import { useAuth } from '../context/AuthContext';
 import { useTour } from '../components/Walkthrough';
+import { TARGET_SCHEMA_GUIDES } from '../components/SchemaGuideData';
+import stepUploadImg from '../assets/guide/step-upload.webp';
+import stepConfigureImg from '../assets/guide/step-configure.webp';
+import stepSchemaImg from '../assets/guide/step-schema.webp';
+import stepOntologyImg from '../assets/guide/step-ontology.webp';
+import stepQualityImg from '../assets/guide/step-quality.webp';
+import stepExportImg from '../assets/guide/step-export.webp';
+import stepDownloadsImg from '../assets/guide/step-downloads.webp';
 
 type CalloutColor = 'blue' | 'violet' | 'emerald' | 'amber';
 
@@ -116,7 +124,7 @@ const STEPS: GuideStep[] = [
     whenToUse: 'Start here whenever you bring a new study or resume an active one — the top bar tabs are your main navigation everywhere in the app.',
     icon: Upload,
     accent: 'bg-primary-50 text-primary-600 dark:bg-primary-500/15 dark:text-primary-300',
-    image: '/guide/step-upload.png',
+    image: stepUploadImg,
     imageAlt: 'MetaHarmonizer Upload tab showing top navigation tabs, dropzone, public samples, and active studies',
     caption: 'Upload tab — top tabs, interactive target standard, dropzone & sample chips',
     annotations: [
@@ -162,7 +170,7 @@ const STEPS: GuideStep[] = [
     whenToUse: 'Appears automatically right after you drop or choose a CSV/TSV on the Upload tab — review settings before clicking Run harmonization.',
     icon: SlidersHorizontal,
     accent: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300',
-    image: '/guide/step-configure.png',
+    image: stepConfigureImg,
     imageAlt: 'Post-upload configure view showing Run harmonization bar, run mode, target standard selector, ontology columns filter, and file preview',
     caption: 'After selecting a file — Run mode, Target standard, Ontology columns & live preview',
     annotations: [
@@ -254,7 +262,7 @@ const STEPS: GuideStep[] = [
     whenToUse: 'Move here right after Upload finishes to confirm column names, override wrong fields, and leave rationale notes.',
     icon: Table2,
     accent: 'bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300',
-    image: '/guide/step-schema.png',
+    image: stepSchemaImg,
     imageAlt: 'Schema tab showing stage breakdown, filters, mapping rows with actions, and expanded top-5 alternatives',
     caption: 'Schema tab — stage breakdown, filters, provenance badges & column context',
     annotations: [
@@ -299,7 +307,7 @@ const STEPS: GuideStep[] = [
     whenToUse: 'Switch to Ontology after Schema to approve pending terms (< 90%) or search local corpora for exact CURIEs.',
     icon: Tags,
     accent: 'bg-teal-50 text-teal-600 dark:bg-teal-500/15 dark:text-teal-300',
-    image: '/guide/step-ontology.png',
+    image: stepOntologyImg,
     imageAlt: 'Ontology tab showing progress KPIs, resolved values preview, status filters, and grouped ontology terms with CURIEs',
     caption: 'Ontology tab — field-grouped terms, verified CURIEs & rewrite preview',
     annotations: [
@@ -344,7 +352,7 @@ const STEPS: GuideStep[] = [
     whenToUse: 'Check Quality before exporting to spot pending columns, verify confidence distribution, or score against ground truth.',
     icon: BarChart3,
     accent: 'bg-violet-50 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300',
-    image: '/guide/step-quality.png',
+    image: stepQualityImg,
     imageAlt: 'Quality tab showing top navigation bar, readiness checklist, coverage KPIs, and confidence charts',
     caption: 'Quality tab — cross-tab navigation, readiness gate & confidence diagnostics',
     annotations: [
@@ -390,7 +398,7 @@ const STEPS: GuideStep[] = [
     whenToUse: 'Open Export → Preview changes to audit every renamed column and ontology rewrite without triggering an export.',
     icon: FileDiff,
     accent: 'bg-cyan-50 text-cyan-600 dark:bg-cyan-500/15 dark:text-cyan-300',
-    image: '/guide/step-export.png',
+    image: stepExportImg,
     imageAlt: 'Export Preview tab showing Downloads/Preview switcher, summary tiles, Columns picker, and cell-level diff table',
     caption: 'Export → Preview changes — summary tiles, Columns filter & cell diff grid',
     annotations: [
@@ -435,7 +443,7 @@ const STEPS: GuideStep[] = [
     whenToUse: 'Finish on Export → Downloads to pull clean tabular data, cBioPortal study bundles, FAIR SSSOM tables, or ML training corpora.',
     icon: Download,
     accent: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300',
-    image: '/guide/step-downloads.png',
+    image: stepDownloadsImg,
     imageAlt: 'Export Downloads tab showing Harmonized CSV, cBioPortal Format, cBioPortal Study ZIP, SSSOM TSV, Mapping Report JSON, and Labeled Dataset',
     caption: 'Export → Downloads — all 6 export formats & what each delivers',
     annotations: [
@@ -626,7 +634,11 @@ function AnnotatedScreenshot({
         <img
           src={step.image}
           alt={step.imageAlt}
-          className="block w-full rounded-lg"
+          width={1280}
+          height={800}
+          decoding="async"
+          fetchPriority={step.id === 'step-upload' ? 'high' : 'auto'}
+          className="block h-auto w-full rounded-lg"
         />
         {step.annotations.map((ann) => {
           const style = COLOR_STYLES[ann.color];
@@ -696,20 +708,25 @@ export default function GuidePage() {
     restDelta: 0.001,
   });
 
-  // Preload & decode all guide screenshots once so switching steps never stutters.
+  // Warm only the immediate next screenshot after idle so Step 01 LCP never
+  // competes with 6 off-screen images during initial load.
   useEffect(() => {
-    const preloaded: HTMLImageElement[] = [];
-    for (const s of STEPS) {
-      if (!s.image) continue;
+    const nextImg = STEPS[activeIndex + 1]?.image || STEPS[activeIndex + 2]?.image;
+    if (!nextImg) return;
+    const warm = () => {
       const img = new Image();
-      img.src = s.image;
+      img.decoding = 'async';
+      img.src = nextImg;
       img.decode?.().catch(() => {});
-      preloaded.push(img);
-    }
-    return () => {
-      preloaded.length = 0;
     };
-  }, []);
+    const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void });
+    if (ric.requestIdleCallback) {
+      const id = ric.requestIdleCallback(warm, { timeout: 1500 });
+      return () => ric.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(warm, 600);
+    return () => window.clearTimeout(timer);
+  }, [activeIndex]);
 
   const selectIndex = useCallback((nextIdx: number) => {
     const clamped = Math.max(0, Math.min(STEPS.length - 1, nextIdx));
@@ -1109,6 +1126,62 @@ export default function GuidePage() {
           </div>
         </div>
       </div>
+
+      {/* Target standards decision guide cleanly separated below the stage */}
+      <Card>
+        <CardBody className="space-y-3 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Which target standard should I choose?
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                Pick the standard that matches your study domain — learned curation rules stay scoped per standard so decisions never collide across schemas.
+              </p>
+            </div>
+            <span className="rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              4 installed standards
+            </span>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            {TARGET_SCHEMA_GUIDES.map((g) => (
+              <div
+                key={g.key}
+                className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3.5 dark:border-slate-800 dark:bg-slate-800/30"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-xs font-bold text-slate-900 dark:text-slate-100">{g.shortName}</p>
+                      {g.badge && (
+                        <span className="rounded-full bg-primary-100 px-2 py-0.5 text-[10px] font-semibold text-primary-700 dark:bg-primary-500/20 dark:text-primary-300">
+                          {g.badge}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">{g.domain}</p>
+                  </div>
+                  <span className="shrink-0 rounded-md bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700">
+                    {g.defaultFields} fields
+                  </span>
+                </div>
+                <p className="mt-1.5 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                  {g.namingStyle}
+                </p>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                  <strong className="text-slate-900 dark:text-slate-100">When to use:</strong> {g.whenToUse}
+                </p>
+                <p className="mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                  <strong className="text-slate-700 dark:text-slate-300">Difference:</strong> {g.difference}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  <strong className="text-slate-700 dark:text-slate-300">Ontology:</strong> {g.ontologyCoverage}
+                </p>
+              </div>
+            ))}
+          </div>
+        </CardBody>
+      </Card>
 
       {/* Reference legend cleanly separated below the scrollytelling stage */}
       <div className="grid gap-4 pb-2 md:grid-cols-3">

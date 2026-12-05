@@ -118,7 +118,15 @@ def available_schemas() -> list[dict]:
     order = [first, *(k for k in _ORDER if k != first)]
     ordered = [found[k] for k in order if k in found]
     ordered += [v for k, v in found.items() if k not in order]
-    return [{"key": s["key"], "label": s["label"], "fields": s["fields"]} for s in ordered]
+    return [
+        {
+            "key": s["key"],
+            "label": s["label"],
+            "fields": s["fields"],
+            "has_ontology_dict": bool(s.get("dictionary_path")),
+        }
+        for s in ordered
+    ]
 
 
 def resolve(key: str | None) -> dict | None:
