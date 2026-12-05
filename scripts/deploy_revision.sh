@@ -772,6 +772,15 @@ commit_success_state "$success_tool_source" \
   "$deployed_commit" "$deployed_api_image" "$deployed_web_image" \
   "$deployed_db_revision" "$deployed_web_revision"
 
+if [[ "${DEPLOY_POST_PRUNE:-1}" == "1" ]]; then
+  keep_gb="${DEPLOY_BUILD_CACHE_KEEP_GB:-2}"
+  log "Reclaiming dangling Docker images and trimming build cache to ${keep_gb}GB (preserving rollback tags)"
+  docker image prune -f >/dev/null 2>&1 ||
+    log "Warning: post-deploy dangling image prune failed (non-fatal)"
+  docker builder prune -f --keep-storage "${keep_gb}GB" >/dev/null 2>&1 ||
+    log "Warning: post-deploy build cache prune failed (non-fatal)"
+fi
+
 log "Deployment succeeded"
 log "Revision: ${target_commit}"
 log "API image: ${new_api_image}"

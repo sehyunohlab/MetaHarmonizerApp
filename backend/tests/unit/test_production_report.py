@@ -415,3 +415,58 @@ def test_overrun_alert_does_not_change_while_it_lasts():
     assert production_report.assess(first, require_backup=False) == production_report.assess(
         later, require_backup=False
     )
+
+
+def test_reclaim_storage_prunes_stale_containers_dangling_images_and_capped_cache(monkeypatch):
+    commands: list[list[str]] = []
+    snapshots = iter([
+        {
+            "Images": {"size_bytes": 10_000, "reclaimable_bytes": 4_000},
+            "Build Cache": {"size_bytes": 8_000, "reclaimable_bytes": 8_000},
+        },
+        {
+            "Images": {"size_bytes": 6_000, "reclaimable_bytes": 0},
+            "Build Cache": {"size_bytes": 2_000, "reclaimable_bytes": 0},
+        },
+    ])
+    monkeypatch.setattr(production_report, "docker_storage", lambda: next(snapshots))
+    monkeypatch.setattr(production_report, "reclaim_orphaned_cache_volumes", lambda: [])
+    monkeypatch.setattr(production_report, "run", lambda cmd, **_kw: commands.append(list(cmd)) or "")
+    monkeypatch.delenv("OPS_BUILD_CACHE_KEEP_GB", raising=False)
+    monkeypatch.delenv("OPS_CONTAINER_PRUNE_MAX_AGE_HOURS", raising=False)
+
+    result = production_report.reclaim_storage(cap_build_cache=True)
+
+    assert ["docker", "container", "prune", "-f", "--filter", "until=24h"] in commands
+    assert ["docker", "image", "prune", "-f"] in commands
+    assert ["docker", "builder", "prune", "-f", "--keep-storage=2GB"] in commands
+    assert result["freed_bytes"] == 10_000
+
+
+def test_prune_command_skips_during_active_deployment_and_forwards_cap_flag(tmp_path: Path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    state = tmp_path / "ops"
+
+    monkeypatch.setattr(production_report, "deployment_lock_owner", lambda *_: 12345)
+    monkeypatch.setattr(production_report, "reclaim_storage", lambda **_: pytest.fail("must not prune"))
+    assert production_report.main(["prune", "--cap-build-cache", "--repo", str(tmp_path), "--state-dir", str(state)]) == 0
+    assert "prune skipped" in json.loads(capsys.readouterr().out)["skipped"]
+
+    seen_cap: list[bool] = []
+    monkeypatch.setattr(production_report, "deployment_lock_owner", lambda *_: None)
+    monkeypatch.setattr(
+        production_report,
+        "reclaim_storage",
+        lambda *, cap_build_cache=False, **_kw: seen_cap.append(cap_build_cache) or {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "capped_build_cache": cap_build_cache,
+            "freed_bytes": 1024**3,
+            "freed_by_type": {"Build Cache": 1024**3},
+            "removed_volumes": [],
+            "docker_storage": {"Images": {"size_bytes": 1024**3, "reclaimable_bytes": 0}},
+        },
+    )
+    monkeypatch.setattr(production_report, "filesystem_usage", lambda: capacity_check(30.0)["filesystem"])
+    assert production_report.main(["prune", "--cap-build-cache", "--repo", str(tmp_path), "--state-dir", str(state)]) == 0
+    assert seen_cap == [True]
+    assert (state / "last-prune.json").exists()
