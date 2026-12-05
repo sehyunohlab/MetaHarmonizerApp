@@ -469,11 +469,13 @@ def reclaim_storage(
     but the filesystem is already under pressure.
     """
     age = build_cache_max_age_hours or int(os.getenv("OPS_BUILD_CACHE_MAX_AGE_HOURS", "168"))
+    container_age = int(os.getenv("OPS_CONTAINER_PRUNE_MAX_AGE_HOURS", "24"))
     before = docker_storage()
+    run(["docker", "container", "prune", "-f", "--filter", f"until={container_age}h"], timeout=300)
     run(["docker", "image", "prune", "-f"], timeout=600)
     run(["docker", "builder", "prune", "-f", "--filter", f"until={age}h"], timeout=900)
     if cap_build_cache:
-        keep = os.getenv("OPS_BUILD_CACHE_KEEP_GB", "4")
+        keep = os.getenv("OPS_BUILD_CACHE_KEEP_GB", "2")
         run(["docker", "builder", "prune", "-f", f"--keep-storage={keep}GB"], timeout=900)
     removed_volumes = reclaim_orphaned_cache_volumes()
     after = docker_storage()
@@ -729,12 +731,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("command", choices=("check", "report", "prune"))
     parser.add_argument("--repo", type=Path, default=Path(os.getenv("OPS_REPO_ROOT", Path.cwd())))
     parser.add_argument("--state-dir", type=Path, default=Path(os.getenv("OPS_STATE_DIR", Path.home() / ".local/state/metaharmonizer/operations")))
+    parser.add_argument(
+        "--cap-build-cache",
+        action="store_true",
+        help="Also trim Docker BuildKit cache down to OPS_BUILD_CACHE_KEEP_GB (default 2 GB) during prune.",
+    )
     args = parser.parse_args(argv)
     os.chdir(args.repo)
     args.state_dir.mkdir(parents=True, exist_ok=True)
 
     if args.command == "prune":
-        result = reclaim_storage()
+        # Never race an active deploy/build holding the deploy lock.
+        if deployment_lock_owner() is not None:
+            print(json.dumps({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "skipped": "A deployment holds the deploy lock; prune skipped.",
+            }))
+            return 0
+        result = reclaim_storage(cap_build_cache=args.cap_build_cache)
         write_json(args.state_dir / "last-prune.json", result)
         print(json.dumps({"freed_bytes": result["freed_bytes"], "capacity": capacity_summary({
             "filesystem": filesystem_usage(),

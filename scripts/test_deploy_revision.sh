@@ -129,6 +129,14 @@ if [[ "$1" == "image" && "$2" == "inspect" ]]; then
   exit 0
 fi
 
+if [[ "$1" == "image" && "$2" == "prune" ]]; then
+  exit 0
+fi
+
+if [[ "$1" == "builder" && "$2" == "prune" ]]; then
+  exit 0
+fi
+
 if [[ "$1" == "tag" ]]; then
   source_image="$2"
   destination="$3"
@@ -310,6 +318,8 @@ grep -Fxq "commit=$future_commit" "$state/current.env"
 grep -Fxq "previous_commit=$live_commit" "$state/current.env"
 grep -Fxq "$MOCK_BUILT_API_IMAGE" "$MOCK_DOCKER_STATE/running_api"
 grep -Fxq "$future_commit" "$MOCK_DOCKER_STATE/served_web_revision"
+grep -q 'docker image prune -f' "$MOCK_COMMAND_LOG"
+grep -q 'docker builder prune -f --keep-storage 2GB' "$MOCK_COMMAND_LOG"
 
 printf 'revision = "def456"\ndown_revision = "abc123"\n' \
   >backend/alembic/versions/new_revision.py

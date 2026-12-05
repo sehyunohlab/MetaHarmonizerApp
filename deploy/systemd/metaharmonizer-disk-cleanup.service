@@ -1,0 +1,16 @@
+[Unit]
+Description=MetaHarmonizer daily Docker disk hygiene (dangling images, old containers, capped build cache)
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/metaHarmonizer
+Environment=OPS_REPO_ROOT=/home/ubuntu/metaHarmonizer
+Environment=OPS_STATE_DIR=/home/ubuntu/.local/state/metaharmonizer/operations
+EnvironmentFile=-/home/ubuntu/.config/metaharmonizer/ops-monitor.env
+ExecStart=/usr/bin/python3 /home/ubuntu/metaHarmonizer/scripts/production_report.py prune --cap-build-cache
+
+[Install]
+WantedBy=multi-user.target

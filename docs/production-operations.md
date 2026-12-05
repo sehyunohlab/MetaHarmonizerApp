@@ -48,6 +48,7 @@ Two systemd timers run independently of the application containers:
 | Timer | Frequency | Output |
 |---|---|---|
 | `metaharmonizer-ops-check.timer` | Every 5 minutes | Health/threshold JSON and deduplicated alerts |
+| `metaharmonizer-disk-cleanup.timer` | Daily at 03:30 UTC | Lock-aware Docker hygiene (exited containers >24h, dangling images, orphaned cache volumes, build cache capped at `2 GB`) |
 | `metaharmonizer-ops-report.timer` | Daily at 04:00 UTC | JSON snapshot and Markdown capacity report |
 
 Reports are retained under
@@ -83,9 +84,10 @@ rollback record are documented in [release-process.md](release-process.md).
 Install or update the units:
 
 ```bash
-sudo cp deploy/systemd/metaharmonizer-ops-* /etc/systemd/system/
+sudo cp deploy/systemd/metaharmonizer-ops-* deploy/systemd/metaharmonizer-disk-cleanup.* /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now metaharmonizer-ops-check.timer
+sudo systemctl enable --now metaharmonizer-disk-cleanup.timer
 sudo systemctl enable --now metaharmonizer-ops-report.timer
 ```
 
@@ -119,12 +121,14 @@ is recorded in the check, the alert, and the daily report.
 | `OPS_PRUNE_THRESHOLD_PERCENT` | `70` | Filesystem use that triggers reclamation |
 | `OPS_PRUNE_COOLDOWN_HOURS` | `6` | Minimum interval between automatic runs |
 | `OPS_BUILD_CACHE_MAX_AGE_HOURS` | `168` | Build cache older than this is removed first |
-| `OPS_BUILD_CACHE_KEEP_GB` | `4` | Build-cache budget kept when trimming is escalated |
+| `OPS_BUILD_CACHE_KEEP_GB` | `2` | Build-cache budget kept during daily hygiene or escalated trim |
+| `OPS_CONTAINER_PRUNE_MAX_AGE_HOURS` | `24` | Exited containers older than this are removed during cleanup |
+| `DEPLOY_POST_PRUNE` | `1` | Reclaim dangling images & trim build cache right after `deploy_revision.sh` succeeds |
 
 Reclaim manually at any time:
 
 ```bash
-python3 scripts/production_report.py prune
+python3 scripts/production_report.py prune --cap-build-cache
 ```
 
 ## Registration control
