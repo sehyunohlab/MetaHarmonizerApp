@@ -1460,6 +1460,8 @@ async def export_all_labeled(
 
 # SSSOM (Simple Standard for Sharing Ontological Mappings) TSV export
 
+SSSOM_MAPPING_PROVIDER_URI = "https://w3id.org/metaharmonizer/app"
+
 SSSOM_COLUMNS = [
     "subject_id",
     "subject_label",
@@ -1469,6 +1471,8 @@ SSSOM_COLUMNS = [
     "mapping_justification",
     "confidence",
     "author_id",
+    "reviewer_id",
+    "object_source_version",
     "mapping_provider",
     "comment",
 ]
@@ -1561,6 +1565,26 @@ def _sssom_ontology_justification(source: str, confidence: float | None) -> str:
     return "semapv:SemanticSimilarityThresholdMatching"
 
 
+def _sssom_actors(row: Mapping[str, Any], source: str) -> tuple[str, str]:
+    """Return SSSOM 1.0 ``(author_id, reviewer_id)`` CURIEs.
+
+    Distinguishes who produced the mapping (engine vs. curator/rule) from the
+    human reviewer who confirmed or overrode it, using the real user ID when
+    recorded on the mapping row.
+    """
+    reviewed_by = row.get("reviewed_by")
+    reviewer_curie = (
+        f"mh_actor:user_{_sssom_slug(str(reviewed_by))}"
+        if reviewed_by is not None and str(reviewed_by).strip()
+        else ("mh_actor:curator" if source == "human" else "")
+    )
+    if source == "human":
+        return (reviewer_curie or "mh_actor:curator", reviewer_curie or "mh_actor:curator")
+    if source in ("personal_rule", "shared_rule"):
+        return (f"mh_actor:{_sssom_slug(source)}", reviewer_curie)
+    return ("mh_actor:metaharmonizer_engine", reviewer_curie)
+
+
 def build_sssom_tsv(
     *,
     study_id: str,
@@ -1575,7 +1599,7 @@ def build_sssom_tsv(
     include_pending: bool = False,
     human_only: bool = False,
 ) -> str:
-    """Build a valid SSSOM 1.0 TSV with embedded YAML front-matter metadata.
+    """Build a spec-compliant SSSOM 1.0 TSV with embedded YAML front-matter.
 
     Pure builder so both the API endpoint and offline evaluation benchmarks can
     generate and validate SSSOM exports identically.
@@ -1583,12 +1607,8 @@ def build_sssom_tsv(
     allowed_statuses = {"accepted", "pending"} if include_pending else {"accepted"}
     safe_study = _sssom_slug(study_id)
     schema_key = (target_schema or "default").strip().lower()
-    provider_parts = [f"target_schema={schema_key}"]
-    if schema_version:
-        provider_parts.append(f"schema_version={_sssom_clean(schema_version)}")
-    if ontology_version:
-        provider_parts.append(f"ontology_version={_sssom_clean(ontology_version)}")
-    mapping_provider = "; ".join(provider_parts)
+    schema_ver_clean = _sssom_clean(schema_version) or f"{schema_key}:default"
+    onto_ver_clean = _sssom_clean(ontology_version) or _sssom_clean(tool_version)
 
     rows: list[dict[str, str]] = []
     extra_prefixes: set[str] = set()
@@ -1614,11 +1634,7 @@ def build_sssom_tsv(
         justification = _sssom_schema_justification(
             source, str(m.get("stage") or ""), str(m.get("method") or "")
         )
-        author_id = (
-            f"mh_actor:{_sssom_slug(source)}"
-            if source != "engine_auto"
-            else "mh_actor:metaharmonizer_engine"
-        )
+        author_id, reviewer_id = _sssom_actors(m, source)
         comment_parts = [
             "kind=schema",
             f"status={status}",
@@ -1641,7 +1657,9 @@ def build_sssom_tsv(
                 "mapping_justification": justification,
                 "confidence": conf_str,
                 "author_id": author_id,
-                "mapping_provider": mapping_provider,
+                "reviewer_id": reviewer_id,
+                "object_source_version": schema_ver_clean,
+                "mapping_provider": SSSOM_MAPPING_PROVIDER_URI,
                 "comment": "; ".join(comment_parts),
             }
         )
@@ -1674,11 +1692,7 @@ def build_sssom_tsv(
             else "skos:closeMatch"
         )
         justification = _sssom_ontology_justification(source, conf)
-        author_id = (
-            f"mh_actor:{_sssom_slug(source)}"
-            if source != "engine_auto"
-            else "mh_actor:metaharmonizer_engine"
-        )
+        author_id, reviewer_id = _sssom_actors(o, source)
         comment_parts = [
             "kind=ontology",
             f"field={_sssom_clean(field_name)}",
@@ -1698,7 +1712,9 @@ def build_sssom_tsv(
                 "mapping_justification": justification,
                 "confidence": conf_str,
                 "author_id": author_id,
-                "mapping_provider": mapping_provider,
+                "reviewer_id": reviewer_id,
+                "object_source_version": onto_ver_clean,
+                "mapping_provider": SSSOM_MAPPING_PROVIDER_URI,
                 "comment": "; ".join(comment_parts),
             }
         )
@@ -1709,16 +1725,22 @@ def build_sssom_tsv(
             curie_map[prefix] = f"http://purl.obolibrary.org/obo/{prefix}_"
 
     date_str = mapping_date or date.today().isoformat()
+    set_version = f"{schema_ver_clean}+{onto_ver_clean}" if onto_ver_clean else schema_ver_clean
     meta_lines = ["#curie_map:"]
     for prefix, uri in curie_map.items():
         meta_lines.append(f"#  {_sssom_yaml_scalar(prefix)}: {_sssom_yaml_scalar(uri)}")
     meta_lines.extend(
         [
             f"#mapping_set_id: https://w3id.org/metaharmonizer/mappings/{safe_study}",
+            f"#mapping_set_version: {_sssom_yaml_scalar(set_version)}",
             f"#mapping_set_title: {_sssom_yaml_scalar(f'MetaHarmonizer mappings for {study_name or study_id}')}",
             f"#mapping_date: {date_str}",
             "#mapping_tool: MetaHarmonizerApp",
             f"#mapping_tool_version: {_sssom_yaml_scalar(tool_version)}",
+            f"#mapping_provider: {SSSOM_MAPPING_PROVIDER_URI}",
+            f"#subject_source: mh_source:{safe_study}",
+            f"#object_source: mh_schema:{_sssom_slug(schema_key)}",
+            f"#object_source_version: {_sssom_yaml_scalar(schema_ver_clean)}",
             "#license: https://opensource.org/licenses/MIT",
         ]
     )
