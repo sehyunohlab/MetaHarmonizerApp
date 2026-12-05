@@ -8,11 +8,11 @@
 }
 
 {$DOMAIN} {
-	encode gzip
+	encode zstd gzip
 
 	# HSTS + hardening headers (TLS is on, so HSTS is safe here). CSP is validated
-	# against the actual Vite build (external module script; inline styles + Google
-	# Fonts allowed; data: favicon).
+	# against the actual Vite build (self-hosted fonts + external module script;
+	# inline styles for React/Tailwind runtime; data: favicon; zero 3rd-party calls).
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
 		X-Content-Type-Options nosniff
@@ -22,7 +22,7 @@
 		-Server
 	}
 	@app_pages not path /docs /docs/* /openapi.json
-	header @app_pages Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+	header @app_pages Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
 	handle /redoc {
 		respond 404
 	}
@@ -57,6 +57,8 @@
 		header @shell Cache-Control "no-cache"
 
 		try_files {path} /index.html
-		file_server
+		file_server {
+			precompressed br zstd gzip
+		}
 	}
 }

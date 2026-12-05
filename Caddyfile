@@ -5,7 +5,7 @@
 # Production TLS lives in Caddyfile.prod (used by docker-compose.prod.yml).
 
 :80 {
-	encode gzip
+	encode zstd gzip
 
 	# Backend: REST + WebSocket (Caddy proxies WS upgrades transparently).
 	@api path /api/* /healthz /readyz /metrics
@@ -39,19 +39,20 @@
 		header @shell Cache-Control "no-cache"
 
 		try_files {path} /index.html
-		file_server
+		file_server {
+			precompressed br zstd gzip
+		}
 	}
 
 	header {
 		# Hardening for the served production build (the Vite dev server is separate).
-		# CSP is validated against the actual build: the entry is an external module
-		# script (script-src 'self'); styles need 'unsafe-inline' (React inline styles
-		# + Google Fonts); the favicon is a data: URI.
+		# CSP is validated against the actual build: self-hosted fonts + external module
+		# script (script-src 'self'); inline styles for React/Tailwind; data: favicon.
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		Referrer-Policy strict-origin-when-cross-origin
 		Permissions-Policy "camera=(), microphone=(), geolocation=(), browsing-topics=()"
-		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
 		-Server
 	}
 }

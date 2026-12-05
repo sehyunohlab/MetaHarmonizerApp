@@ -441,32 +441,34 @@ async def get_column_context(
 
     key = study["file_path"]
     sep = "\t" if str(key).lower().endswith((".tsv", ".txt")) else ","
-    try:
+    capped_limit = max(1, min(limit, 100))
+
+    def _read_column_summary() -> dict:
         with get_storage().local(key) as local_csv:
-            # Only the requested column is read into memory.
+            # Only the requested column is read into memory (offloaded off event loop).
             series = pd.read_csv(local_csv, sep=sep, usecols=[column], dtype=str)[column]
+        total = int(len(series))
+        non_null = series.dropna()
+        null_count = total - int(len(non_null))
+        counts = non_null.value_counts()
+        samples = [
+            {"value": str(v), "count": int(c)} for v, c in counts.head(capped_limit).items()
+        ]
+        return {
+            "study_id": study_id,
+            "column": column,
+            "total_rows": total,
+            "distinct_values": int(counts.shape[0]),
+            "null_count": null_count,
+            "samples": samples,
+        }
+
+    try:
+        return await anyio.to_thread.run_sync(_read_column_summary)
     except ValueError:
         raise HTTPException(status_code=404, detail=f"Column '{column}' not found")
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=422, detail=f"Failed to read column: {exc}")
-
-    total = int(len(series))
-    non_null = series.dropna()
-    null_count = total - int(len(non_null))
-    counts = non_null.value_counts()
-    limit = max(1, min(limit, 100))
-    samples = [
-        {"value": str(v), "count": int(c)} for v, c in counts.head(limit).items()
-    ]
-
-    return {
-        "study_id": study_id,
-        "column": column,
-        "total_rows": total,
-        "distinct_values": int(counts.shape[0]),
-        "null_count": null_count,
-        "samples": samples,
-    }
 
 
 # ---------------------------------------------------------------------------

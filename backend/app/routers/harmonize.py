@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 
 import pandas as pd
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -433,9 +433,10 @@ def _bundled_sample_catalog() -> tuple[dict, ...]:
 
 
 @router.get("/samples")
-async def list_public_samples() -> list[dict]:
+async def list_public_samples(response: Response) -> list[dict]:
     """List bundled, de-identified public sample datasets runnable end-to-end
     without an account (Bioinformatics Application Notes executable examples)."""
+    response.headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=600"
     return [dict(item) for item in _bundled_sample_catalog()]
 
 
@@ -447,7 +448,8 @@ async def download_public_sample(sample_id: str) -> PlainTextResponse:
         content=path.read_text(encoding="utf-8"),
         media_type="text/csv",
         headers={
-            "Content-Disposition": f"attachment; filename={meta['filename']}"
+            "Content-Disposition": f"attachment; filename={meta['filename']}",
+            "Cache-Control": "public, max-age=300, stale-while-revalidate=600",
         },
     )
 
@@ -580,11 +582,13 @@ async def list_target_schemas(
 
 @router.get("/target-schemas")
 async def list_engine_target_schemas(
+    response: Response,
     user: User = Depends(require_role("curator")),
 ) -> list[dict]:
     """Target schemas the engine can map into (GDC / cBioPortal / cMD / …), for
     the upload picker. Reads the installed SchemaRegistry artifacts — no engine
     import, so it's cheap even on a cold server."""
+    response.headers["Cache-Control"] = "private, max-age=300"
     return schema_catalog.available_schemas()
 
 

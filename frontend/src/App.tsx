@@ -12,22 +12,53 @@ import { LoadingBlock } from './components/ui/Feedback';
 import { useAuth } from './context/AuthContext';
 import type { Role } from './api/types';
 
-// Eager: tiny entry pages. Lazy: heavier feature pages (code-split per route).
+// Eager: login entry page. Lazy: secondary auth & feature routes (code-split).
 import LoginPage from './pages/LoginPage';
-import RegisterPage from './pages/RegisterPage';
-import VerifyEmailPage from './pages/VerifyEmailPage';
-import ForgotPasswordPage from './pages/ForgotPasswordPage';
-import ResetPasswordPage from './pages/ResetPasswordPage';
-const UploadPage = lazy(() => import('./pages/UploadPage'));
-const MappingReview = lazy(() => import('./pages/MappingReview'));
-const OntologyReview = lazy(() => import('./pages/OntologyReview'));
-const QualityDashboard = lazy(() => import('./pages/QualityDashboard'));
-const ExportPage = lazy(() => import('./pages/ExportPage'));
-const ProfilePage = lazy(() => import('./pages/ProfilePage'));
-const AdminPage = lazy(() => import('./pages/AdminPage'));
-const ActivityPage = lazy(() => import('./pages/ActivityPage'));
-const AboutPage = lazy(() => import('./pages/AboutPage'));
-const GuidePage = lazy(() => import('./pages/GuidePage'));
+const loadRegisterPage = () => import('./pages/RegisterPage');
+const loadVerifyEmailPage = () => import('./pages/VerifyEmailPage');
+const loadForgotPasswordPage = () => import('./pages/ForgotPasswordPage');
+const loadResetPasswordPage = () => import('./pages/ResetPasswordPage');
+const loadUploadPage = () => import('./pages/UploadPage');
+const loadMappingReview = () => import('./pages/MappingReview');
+const loadOntologyReview = () => import('./pages/OntologyReview');
+const loadQualityDashboard = () => import('./pages/QualityDashboard');
+const loadExportPage = () => import('./pages/ExportPage');
+const loadProfilePage = () => import('./pages/ProfilePage');
+const loadAdminPage = () => import('./pages/AdminPage');
+const loadActivityPage = () => import('./pages/ActivityPage');
+const loadAboutPage = () => import('./pages/AboutPage');
+const loadGuidePage = () => import('./pages/GuidePage');
+
+const RegisterPage = lazy(loadRegisterPage);
+const VerifyEmailPage = lazy(loadVerifyEmailPage);
+const ForgotPasswordPage = lazy(loadForgotPasswordPage);
+const ResetPasswordPage = lazy(loadResetPasswordPage);
+const UploadPage = lazy(loadUploadPage);
+const MappingReview = lazy(loadMappingReview);
+const OntologyReview = lazy(loadOntologyReview);
+const QualityDashboard = lazy(loadQualityDashboard);
+const ExportPage = lazy(loadExportPage);
+const ProfilePage = lazy(loadProfilePage);
+const AdminPage = lazy(loadAdminPage);
+const ActivityPage = lazy(loadActivityPage);
+const AboutPage = lazy(loadAboutPage);
+const GuidePage = lazy(loadGuidePage);
+
+const ROUTE_PREFETCH: Record<string, () => Promise<unknown>> = {
+  '/upload': loadUploadPage,
+  '/review': loadMappingReview,
+  '/ontology': loadOntologyReview,
+  '/quality': loadQualityDashboard,
+  '/export': loadExportPage,
+  '/admin': loadAdminPage,
+  '/activity': loadActivityPage,
+  '/guide': loadGuidePage,
+  '/about': loadAboutPage,
+};
+
+function prefetchRoute(path: string) {
+  ROUTE_PREFETCH[path]?.();
+}
 
 const NAV_ITEMS: {
   to: string;
@@ -62,6 +93,8 @@ function TopNav() {
               key={to}
               to={to}
               end={end}
+              onMouseEnter={() => prefetchRoute(to)}
+              onFocus={() => prefetchRoute(to)}
               className={({ isActive }) =>
                 `relative flex items-center gap-1 whitespace-nowrap rounded-xl px-2 py-1.5 text-[13px] font-medium transition xl:gap-1.5 xl:px-3 xl:py-2 xl:text-sm ${
                   isActive
@@ -86,6 +119,8 @@ function TopNav() {
               <span aria-hidden className="mx-0.5 h-5 w-px bg-slate-200 dark:bg-slate-800" />
               <NavLink
                 to="/admin"
+                onMouseEnter={() => prefetchRoute('/admin')}
+                onFocus={() => prefetchRoute('/admin')}
                 className={({ isActive }) =>
                   `flex items-center gap-1 whitespace-nowrap rounded-xl px-2 py-1.5 text-[13px] font-medium transition xl:gap-1.5 xl:px-3 xl:py-2 xl:text-sm ${
                     isActive
@@ -99,6 +134,8 @@ function TopNav() {
               </NavLink>
               <NavLink
                 to="/activity"
+                onMouseEnter={() => prefetchRoute('/activity')}
+                onFocus={() => prefetchRoute('/activity')}
                 className={({ isActive }) =>
                   `flex items-center gap-1 whitespace-nowrap rounded-xl px-2 py-1.5 text-[13px] font-medium transition xl:gap-1.5 xl:px-3 xl:py-2 xl:text-sm ${
                     isActive
@@ -119,6 +156,8 @@ function TopNav() {
             to="/guide"
             aria-label="How to use guide"
             title="How to use"
+            onMouseEnter={() => prefetchRoute('/guide')}
+            onFocus={() => prefetchRoute('/guide')}
             className={({ isActive }) =>
               `grid h-9 w-9 shrink-0 place-items-center rounded-xl border transition ${
                 isActive
@@ -315,10 +354,10 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<PublicOnly><LoginPage /></PublicOnly>} />
-      <Route path="/register" element={<PublicOnly><RegisterPage /></PublicOnly>} />
-      <Route path="/verify" element={<VerifyEmailPage />} />
-      <Route path="/forgot" element={<PublicOnly><ForgotPasswordPage /></PublicOnly>} />
-      <Route path="/reset" element={<ResetPasswordPage />} />
+      <Route path="/register" element={<PublicOnly><Suspense fallback={<LoadingBlock />}><RegisterPage /></Suspense></PublicOnly>} />
+      <Route path="/verify" element={<Suspense fallback={<LoadingBlock />}><VerifyEmailPage /></Suspense>} />
+      <Route path="/forgot" element={<PublicOnly><Suspense fallback={<LoadingBlock />}><ForgotPasswordPage /></Suspense></PublicOnly>} />
+      <Route path="/reset" element={<Suspense fallback={<LoadingBlock />}><ResetPasswordPage /></Suspense>} />
       <Route path="/about" element={<MaybeShell><AboutPage /></MaybeShell>} />
       <Route path="/privacy" element={<Navigate to="/about" replace />} />
       <Route path="/guide" element={<MaybeShell><GuidePage /></MaybeShell>} />

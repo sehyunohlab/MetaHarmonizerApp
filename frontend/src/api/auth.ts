@@ -30,6 +30,47 @@ export async function register(input: {
     });
 }
 
+const SESSION_HINT_KEY = 'mh_has_session';
+const PUBLIC_PATHS = new Set([
+    '/login',
+    '/register',
+    '/guide',
+    '/help',
+    '/about',
+    '/privacy',
+    '/verify',
+    '/verify-email',
+    '/forgot',
+    '/forgot-password',
+    '/reset',
+    '/reset-password',
+]);
+
+function markSessionHint(active: boolean) {
+    try {
+        if (active) localStorage.setItem(SESSION_HINT_KEY, '1');
+        else localStorage.removeItem(SESSION_HINT_KEY);
+    } catch {
+        /* ignore storage restrictions */
+    }
+}
+
+function hasSessionHint(): boolean {
+    try {
+        return localStorage.getItem(SESSION_HINT_KEY) === '1';
+    } catch {
+        return false;
+    }
+}
+
+function isPublicPath(): boolean {
+    try {
+        return PUBLIC_PATHS.has(window.location.pathname);
+    } catch {
+        return false;
+    }
+}
+
 export async function login(input: { email: string; password: string; remember?: boolean }): Promise<TokenResponse> {
     const res = await apiFetch<TokenResponse>('/auth/login', {
         method: 'POST',
@@ -38,6 +79,7 @@ export async function login(input: { email: string; password: string; remember?:
         skipAuthRetry: true,
     });
     setAccessToken(res.access_token);
+    markSessionHint(true);
     return res;
 }
 
@@ -48,6 +90,7 @@ export async function startAnonymousSession(): Promise<TokenResponse> {
         skipAuthRetry: true,
     });
     setAccessToken(res.access_token);
+    markSessionHint(true);
     return res;
 }
 
@@ -109,34 +152,42 @@ let bootstrapInFlight: Promise<User | null> | null = null;
 export async function bootstrapSession(): Promise<User | null> {
     if (bootstrapInFlight) return bootstrapInFlight;
     bootstrapInFlight = (async () => {
-        try {
-            const res = await apiFetch<TokenResponse>('/auth/refresh', {
-                method: 'POST',
-                skipAuthRetry: true,
-            });
-            setAccessToken(res.access_token);
-            return res.user;
-        } catch {
-            setAccessToken(null);
-            // No session cookie. Only probe /auth/me when the server explicitly
-            // advertises AUTH_MODE=none (local dev); in JWT mode /config is
-            // rate-limit exempt and avoids a spurious 401 on every /login load.
+        // On public pages (/login, /guide, /about…), skip speculative
+        // /auth/refresh when this browser has no session hint — avoids a 450ms
+        // wasted RTT and browser console 401 on every unauthenticated visit.
+        const shouldTryRefresh = !isPublicPath() || hasSessionHint();
+        if (shouldTryRefresh) {
             try {
-                const cfg = await apiFetch<{ auth_mode?: string }>('/config', {
+                const res = await apiFetch<TokenResponse>('/auth/refresh', {
+                    method: 'POST',
                     skipAuthRetry: true,
                 });
-                if (cfg.auth_mode === 'none') {
-                    return await apiFetch<User>('/auth/me', { skipAuthRetry: true });
-                }
+                setAccessToken(res.access_token);
+                markSessionHint(true);
+                return res.user;
             } catch {
-                // Server unreachable or auth-required; fall through to login screen.
+                setAccessToken(null);
+                markSessionHint(false);
             }
-            return null;
-        } finally {
-            // Allow a later, deliberate re-bootstrap (e.g. after logout) to run.
-            bootstrapInFlight = null;
         }
-    })();
+        // No session cookie. Only probe /auth/me when the server explicitly
+        // advertises AUTH_MODE=none (local dev); in JWT mode /config is
+        // rate-limit exempt and avoids a spurious 401 on every /login load.
+        try {
+            const cfg = await apiFetch<{ auth_mode?: string }>('/config', {
+                skipAuthRetry: true,
+            });
+            if (cfg.auth_mode === 'none') {
+                return await apiFetch<User>('/auth/me', { skipAuthRetry: true });
+            }
+        } catch {
+            // Server unreachable or auth-required; fall through to login screen.
+        }
+        return null;
+    })().finally(() => {
+        // Allow a later, deliberate re-bootstrap (e.g. after logout) to run.
+        bootstrapInFlight = null;
+    });
     return bootstrapInFlight;
 }
 
@@ -149,6 +200,7 @@ export async function logout(): Promise<void> {
         await apiFetch('/auth/logout', { method: 'POST', json: false });
     } finally {
         setAccessToken(null);
+        markSessionHint(false);
     }
 }
 

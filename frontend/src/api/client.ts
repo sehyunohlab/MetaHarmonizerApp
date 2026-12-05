@@ -121,6 +121,7 @@ export interface EngineTargetSchema {
     key: string;
     label: string;
     fields: number;
+    has_ontology_dict?: boolean;
 }
 
 /** Target schemas the engine can map into (GDC / cBioPortal / cMD / …). */

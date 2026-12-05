@@ -9,7 +9,7 @@ import os
 import threading
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.logging import configure_logging
@@ -163,8 +163,9 @@ async def health():
 
 @app.get("/config", tags=["config"])
 @app.get("/api/v1/config", tags=["config"])
-async def config():
+async def config(response: Response):
     """Public feature flags and data-handling metadata the SPA reads."""
+    response.headers["Cache-Control"] = "public, max-age=60, stale-while-revalidate=300"
     # Upstream metaharmonizer >= def791593fca disables live NCI EVS Stage-2
     # lookups by default unless SM_NCI_ONTOLOGY is explicitly opted in.
     nci_opted_in = os.getenv("SM_NCI_ONTOLOGY", "").strip().lower() in {

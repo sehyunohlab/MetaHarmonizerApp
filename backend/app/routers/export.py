@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
+import anyio
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
@@ -101,14 +102,18 @@ async def _load_raw_frames(
     # next logout. Pre-export checks and previews pass ``mark_export=False``.
     if mark_export:
         await studies_repo.mark_exported(db, study_id)
-    with storage.local(key) as local_csv:
-        raw_df = pd.read_csv(local_csv, sep=sep, low_memory=False)
-        raw_text = (
-            pd.read_csv(local_csv, sep=sep, dtype=str, keep_default_na=False)
-            if with_text
-            else None
-        )
-    return raw_df, raw_text
+
+    def _read_frames() -> tuple[pd.DataFrame, pd.DataFrame | None]:
+        with storage.local(key) as local_csv:
+            df = pd.read_csv(local_csv, sep=sep, low_memory=False)
+            text_df = (
+                pd.read_csv(local_csv, sep=sep, dtype=str, keep_default_na=False)
+                if with_text
+                else None
+            )
+        return df, text_df
+
+    return await anyio.to_thread.run_sync(_read_frames)
 
 
 async def _load_raw_df(
@@ -158,14 +163,16 @@ async def export_preview(
     )
     table = await build_harmonized_table(db, study_id, raw_df, raw_text)
     try:
-        return build_preview(
-            study_id,
-            raw_text,
-            table,
-            offset=offset,
-            limit=limit,
-            changed_only=changed_only,
-            columns=column,
+        return await anyio.to_thread.run_sync(
+            lambda: build_preview(
+                study_id,
+                raw_text,
+                table,
+                offset=offset,
+                limit=limit,
+                changed_only=changed_only,
+                columns=column,
+            )
         )
     except UnknownColumnError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
