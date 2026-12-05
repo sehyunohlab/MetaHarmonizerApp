@@ -29,8 +29,14 @@ def test_the_lab_vocabulary_is_the_default_and_listed_first(monkeypatch):
 
     assert _schema_registry.default_key() == "omicsmlprepo_cbio"
     first, *rest = _schema_registry.available_schemas()
-    assert first == {"key": "omicsmlprepo_cbio", "label": "cBioPortal curated (lab vocabulary)", "fields": 44}
+    assert first == {
+        "key": "omicsmlprepo_cbio",
+        "label": "cBioPortal curated (lab vocabulary)",
+        "fields": 44,
+        "has_ontology_dict": True,
+    }
     assert [s["key"] for s in rest] == ["cbioportal", "gdc", "cmd"]
+    assert next(s for s in rest if s["key"] == "gdc")["has_ontology_dict"] is False
 
 
 def test_an_operator_default_is_listed_first(monkeypatch):

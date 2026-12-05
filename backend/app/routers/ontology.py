@@ -203,13 +203,14 @@ def _rank_search_candidates(
 
 @router.get("/search", response_model=list[OntologySearchResult])
 async def search_ontology(
-    response: Response,
     query: str = Query(..., min_length=1),
     ontology: str = Query(default="", description="Filter by ontology prefix: NCIT, UBERON, MONDO, EFO"),
     limit: int = Query(default=20, ge=1, le=100),
+    response: Response = None,  # type: ignore[assignment]
 ):
     """Search real ontology terms by name, synonym, or CURIE."""
-    response.headers["Cache-Control"] = "private, max-age=120"
+    if response is not None:
+        response.headers["Cache-Control"] = "private, max-age=120"
     q = query.strip().lower()
     if not q:
         return []
