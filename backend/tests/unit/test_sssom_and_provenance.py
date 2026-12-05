@@ -168,6 +168,7 @@ def test_sssom_tsv_header_metadata_and_semapv_justifications(monkeypatch):
             "curator_note": "Confirmed with pathologist",
             "status": "accepted",
             "decision_source": "human",
+            "reviewed_by": 42,
             "confidence_score": 0.68,
             "stage": "stage3",
             "method": "semantic",
@@ -228,20 +229,21 @@ def test_sssom_tsv_header_metadata_and_semapv_justifications(monkeypatch):
     meta_lines = [line for line in lines if line.startswith("#")]
     data_lines = [line for line in lines if not line.startswith("#")]
 
-    # Validate required YAML front-matter keys.
-    meta_text = "\n".join(meta_lines)
-    for key in (
-        "#curie_map:",
-        "#  NCIT:",
-        "#  UBERON:",
-        "#  semapv:",
-        "#mapping_set_id:",
-        "#mapping_date:",
-        "#mapping_tool: MetaHarmonizerApp",
-        "#mapping_tool_version:",
-        "#license: https://opensource.org/licenses/MIT",
-    ):
-        assert key in meta_text
+    # Validate required SSSOM 1.0 YAML front-matter slots (parsed as real YAML).
+    import yaml
+
+    meta_parsed = yaml.safe_load("\n".join(line[1:] for line in meta_lines))
+    assert "NCIT" in meta_parsed["curie_map"]
+    assert "UBERON" in meta_parsed["curie_map"]
+    assert "semapv" in meta_parsed["curie_map"]
+    assert meta_parsed["mapping_set_id"] == "https://w3id.org/metaharmonizer/mappings/study_demo"
+    assert meta_parsed["mapping_set_version"] == "omicsmlprepo_cbio:v1+0.4.1+ca5a1bb29bb3"
+    assert meta_parsed["mapping_tool"] == "MetaHarmonizerApp"
+    assert meta_parsed["mapping_provider"] == "https://w3id.org/metaharmonizer/app"
+    assert meta_parsed["subject_source"] == "mh_source:study_demo"
+    assert meta_parsed["object_source"] == "mh_schema:omicsmlprepo_cbio"
+    assert meta_parsed["object_source_version"] == "omicsmlprepo_cbio:v1"
+    assert meta_parsed["license"] == "https://opensource.org/licenses/MIT"
 
     reader = csv.DictReader(io.StringIO("\n".join(data_lines)), delimiter="\t")
     assert reader.fieldnames == exporter.SSSOM_COLUMNS
@@ -251,16 +253,25 @@ def test_sssom_tsv_header_metadata_and_semapv_justifications(monkeypatch):
     by_subj = {r["subject_label"]: r for r in rows}
 
     assert by_subj["gender"]["mapping_justification"] == "semapv:LexicalMatching"
+    assert by_subj["gender"]["author_id"] == "mh_actor:metaharmonizer_engine"
+    assert by_subj["gender"]["reviewer_id"] == ""
+    assert by_subj["gender"]["object_source_version"] == "omicsmlprepo_cbio:v1"
+    assert by_subj["gender"]["mapping_provider"] == "https://w3id.org/metaharmonizer/app"
+
     assert by_subj["dx_desc"]["mapping_justification"] == "semapv:ManualMappingCuration"
+    assert by_subj["dx_desc"]["author_id"] == "mh_actor:user_42"
+    assert by_subj["dx_desc"]["reviewer_id"] == "mh_actor:user_42"
     assert by_subj["dx_desc"]["object_label"] == "cancer_type"
     assert "Confirmed with pathologist" in by_subj["dx_desc"]["comment"]
     assert by_subj["tumor_loc"]["mapping_justification"] == "semapv:SemanticSimilarityThresholdMatching"
 
     assert by_subj["stool"]["object_id"] == "UBERON:0001988"
     assert by_subj["stool"]["mapping_justification"] == "semapv:ManualMappingCuration"
+    assert by_subj["stool"]["reviewer_id"] == "mh_actor:curator"
     assert by_subj["lung cancer"]["object_id"] == "EFO:0001071"
     assert by_subj["lung cancer"]["mapping_justification"] == "semapv:SemanticSimilarityThresholdMatching"
-    assert "ontology_version=0.4.1+ca5a1bb29bb3" in by_subj["lung cancer"]["mapping_provider"]
+    assert by_subj["lung cancer"]["object_source_version"] == "0.4.1+ca5a1bb29bb3"
+    assert by_subj["lung cancer"]["mapping_provider"] == "https://w3id.org/metaharmonizer/app"
 
     # human_only=True emits only the 2 manually curated rows.
     human_tsv = asyncio.run(exporter.export_sssom_tsv(object(), "study_demo", human_only=True))
