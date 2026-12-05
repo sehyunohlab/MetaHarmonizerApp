@@ -72,8 +72,16 @@ def test_harmonize_table():
 
 
 def test_tools_are_registered():
-    # The FastMCP server exposes exactly the three contracted tools.
+    # The FastMCP server exposes exactly the three contracted tools and
+    # delegates cleanly through their callable tool wrappers.
     from metaharmonizer_mcp import server
 
     names = {t.name for t in server.mcp._tool_manager.list_tools()}
     assert {"harmonize_table", "harmonize_columns", "harmonize_values"} <= names
+
+    cols = server.harmonize_columns(["gender", "age"])
+    assert {r["raw_column"] for r in cols} == {"gender", "age"}
+    vals = server.harmonize_values("SEX", ["male", "female"])
+    assert {r["raw_value"] for r in vals} == {"male", "female"}
+    tbl = server.harmonize_table("gender,age\nmale,57\n")
+    assert tbl["row_count"] == 1 and len(tbl["schema_mappings"]) == 2

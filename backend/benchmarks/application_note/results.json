@@ -1,7 +1,7 @@
 {
   "metadata": {
-    "generated_at": "2026-12-04T15:07:40.772589+00:00",
-    "elapsed_seconds": 115.78,
+    "generated_at": "2026-12-05T15:11:08.038527+00:00",
+    "elapsed_seconds": 76.32,
     "engine": {
       "engine_ref": "def791593fca",
       "wheel_name": "metaharmonizer-0.4.1-py3-none-any.whl",
@@ -10,7 +10,7 @@
     "target_schema": "omicsmlprepo_cbio",
     "no_egress": true,
     "input_table_count": 11,
-    "input_manifest_sha256": "2a8503d6f19bd1d741812d50634befe5f5114ec2c95254f8ccb36dbebb0fd7aa"
+    "input_manifest_sha256": "9f39c076ce19987336173e75ed68866e7a19c30dd939c1a6a58297c1ea0cbaf9"
   },
   "corpus_unit_deduplication": {
     "schemas_audited": [
@@ -19,24 +19,24 @@
       "gdc",
       "cmd"
     ],
-    "declared_schema_field_unit_mappings": 36,
-    "unique_units_built": 23,
-    "official_engine_corpus_units": 1,
-    "custom_indexed_field_units": 22,
-    "deduplication_ratio": 1.565,
-    "reduction_pct": 36.11,
+    "declared_schema_field_unit_mappings": 75,
+    "unique_units_built": 44,
+    "official_engine_corpus_units": 3,
+    "custom_indexed_field_units": 41,
+    "deduplication_ratio": 1.705,
+    "reduction_pct": 41.33,
     "per_schema": [
       {
         "schema": "omicsmlprepo_cbio",
-        "fields_with_corpus": 5,
-        "declared_unit_layers": 7,
-        "unique_units_in_schema": 5
+        "fields_with_corpus": 17,
+        "declared_unit_layers": 29,
+        "unique_units_in_schema": 21
       },
       {
         "schema": "cbioportal",
-        "fields_with_corpus": 0,
-        "declared_unit_layers": 0,
-        "unique_units_in_schema": 0
+        "fields_with_corpus": 3,
+        "declared_unit_layers": 3,
+        "unique_units_in_schema": 3
       },
       {
         "schema": "gdc",
@@ -46,16 +46,52 @@
       },
       {
         "schema": "cmd",
-        "fields_with_corpus": 21,
-        "declared_unit_layers": 29,
-        "unique_units_in_schema": 22
+        "fields_with_corpus": 29,
+        "declared_unit_layers": 43,
+        "unique_units_in_schema": 28
       }
     ],
     "shared_unit_examples": [
       {
-        "unit_id": "ncit_c7057_descendant",
+        "unit_id": "ncit_terms_d63dd78ad8",
         "ontology": "ncit",
-        "root": "NCIT:C7057",
+        "root": "",
+        "prop": "descendant",
+        "fixed_term_count": 2,
+        "reuses_official_engine_corpus": false,
+        "official_corpus": null,
+        "consumer_count": 6,
+        "consumers": [
+          {
+            "schema": "cmd",
+            "field": "antibiotics_current_use"
+          },
+          {
+            "schema": "cmd",
+            "field": "disease_response_orr"
+          },
+          {
+            "schema": "cmd",
+            "field": "disease_response_pfs"
+          },
+          {
+            "schema": "cmd",
+            "field": "obgyn_birth_control"
+          },
+          {
+            "schema": "cmd",
+            "field": "obgyn_lactating"
+          },
+          {
+            "schema": "cmd",
+            "field": "westernized"
+          }
+        ]
+      },
+      {
+        "unit_id": "mondo_0000001_descendant",
+        "ontology": "mondo",
+        "root": "MONDO:0000001",
         "prop": "descendant",
         "fixed_term_count": 0,
         "reuses_official_engine_corpus": false,
@@ -85,62 +121,14 @@
         ]
       },
       {
-        "unit_id": "mondo_0000001_descendant",
-        "ontology": "mondo",
-        "root": "MONDO:0000001",
-        "prop": "descendant",
-        "fixed_term_count": 0,
-        "reuses_official_engine_corpus": false,
-        "official_corpus": null,
-        "consumer_count": 3,
-        "consumers": [
-          {
-            "schema": "cmd",
-            "field": "disease"
-          },
-          {
-            "schema": "cmd",
-            "field": "disease_details"
-          },
-          {
-            "schema": "cmd",
-            "field": "target_condition"
-          }
-        ]
-      },
-      {
-        "unit_id": "ncit_terms_91991272bc",
+        "unit_id": "ncit_c100104_descendant",
         "ontology": "ncit",
-        "root": "",
-        "prop": "descendant",
-        "fixed_term_count": 1,
-        "reuses_official_engine_corpus": false,
-        "official_corpus": null,
-        "consumer_count": 3,
-        "consumers": [
-          {
-            "schema": "cmd",
-            "field": "disease"
-          },
-          {
-            "schema": "cmd",
-            "field": "disease_details"
-          },
-          {
-            "schema": "cmd",
-            "field": "target_condition"
-          }
-        ]
-      },
-      {
-        "unit_id": "efo_0000408_descendant",
-        "ontology": "efo",
-        "root": "EFO:0000408",
+        "root": "NCIT:C100104",
         "prop": "descendant",
         "fixed_term_count": 0,
         "reuses_official_engine_corpus": false,
         "official_corpus": null,
-        "consumer_count": 2,
+        "consumer_count": 5,
         "consumers": [
           {
             "schema": "omicsmlprepo_cbio",
@@ -149,6 +137,142 @@
           {
             "schema": "omicsmlprepo_cbio",
             "field": "target_condition"
+          },
+          {
+            "schema": "cmd",
+            "field": "disease"
+          },
+          {
+            "schema": "cmd",
+            "field": "disease_details"
+          },
+          {
+            "schema": "cmd",
+            "field": "target_condition"
+          }
+        ]
+      },
+      {
+        "unit_id": "ncit_c2991_descendant",
+        "ontology": "ncit",
+        "root": "NCIT:C2991",
+        "prop": "descendant",
+        "fixed_term_count": 0,
+        "reuses_official_engine_corpus": false,
+        "official_corpus": null,
+        "consumer_count": 5,
+        "consumers": [
+          {
+            "schema": "omicsmlprepo_cbio",
+            "field": "disease_type"
+          },
+          {
+            "schema": "omicsmlprepo_cbio",
+            "field": "target_condition"
+          },
+          {
+            "schema": "cmd",
+            "field": "disease"
+          },
+          {
+            "schema": "cmd",
+            "field": "disease_details"
+          },
+          {
+            "schema": "cmd",
+            "field": "target_condition"
+          }
+        ]
+      },
+      {
+        "unit_id": "ncit_c36278_descendant",
+        "ontology": "ncit",
+        "root": "NCIT:C36278",
+        "prop": "descendant",
+        "fixed_term_count": 0,
+        "reuses_official_engine_corpus": false,
+        "official_corpus": null,
+        "consumer_count": 5,
+        "consumers": [
+          {
+            "schema": "omicsmlprepo_cbio",
+            "field": "disease_type"
+          },
+          {
+            "schema": "omicsmlprepo_cbio",
+            "field": "target_condition"
+          },
+          {
+            "schema": "cmd",
+            "field": "disease"
+          },
+          {
+            "schema": "cmd",
+            "field": "disease_details"
+          },
+          {
+            "schema": "cmd",
+            "field": "target_condition"
+          }
+        ]
+      },
+      {
+        "unit_id": "ncit_c12219_descendant_ex_7962ac9d",
+        "ontology": "ncit",
+        "root": "NCIT:C12219",
+        "prop": "descendant",
+        "fixed_term_count": 0,
+        "reuses_official_engine_corpus": false,
+        "official_corpus": null,
+        "consumer_count": 2,
+        "consumers": [
+          {
+            "schema": "omicsmlprepo_cbio",
+            "field": "body_site"
+          },
+          {
+            "schema": "omicsmlprepo_cbio",
+            "field": "specimen_type"
+          }
+        ]
+      },
+      {
+        "unit_id": "ncit_c1909_descendant",
+        "ontology": "ncit",
+        "root": "NCIT:C1909",
+        "prop": "descendant",
+        "fixed_term_count": 0,
+        "reuses_official_engine_corpus": true,
+        "official_corpus": "treatment/ncit",
+        "consumer_count": 2,
+        "consumers": [
+          {
+            "schema": "omicsmlprepo_cbio",
+            "field": "treatment_name"
+          },
+          {
+            "schema": "omicsmlprepo_cbio",
+            "field": "treatment_type"
+          }
+        ]
+      },
+      {
+        "unit_id": "ncit_c25218_descendant",
+        "ontology": "ncit",
+        "root": "NCIT:C25218",
+        "prop": "descendant",
+        "fixed_term_count": 0,
+        "reuses_official_engine_corpus": false,
+        "official_corpus": null,
+        "consumer_count": 2,
+        "consumers": [
+          {
+            "schema": "omicsmlprepo_cbio",
+            "field": "treatment_name"
+          },
+          {
+            "schema": "omicsmlprepo_cbio",
+            "field": "treatment_type"
           }
         ]
       },
@@ -173,6 +297,26 @@
         ]
       },
       {
+        "unit_id": "ncit_c3262_descendant",
+        "ontology": "ncit",
+        "root": "NCIT:C3262",
+        "prop": "descendant",
+        "fixed_term_count": 0,
+        "reuses_official_engine_corpus": true,
+        "official_corpus": "disease/ncit",
+        "consumer_count": 2,
+        "consumers": [
+          {
+            "schema": "omicsmlprepo_cbio",
+            "field": "cancer_type"
+          },
+          {
+            "schema": "omicsmlprepo_cbio",
+            "field": "cancer_type_detailed"
+          }
+        ]
+      },
+      {
         "unit_id": "ncit_terms_291cbd553d",
         "ontology": "ncit",
         "root": "",
@@ -189,6 +333,46 @@
           {
             "schema": "cmd",
             "field": "disease_response_os_unit"
+          }
+        ]
+      },
+      {
+        "unit_id": "ncit_terms_655f643913",
+        "ontology": "ncit",
+        "root": "",
+        "prop": "descendant",
+        "fixed_term_count": 2,
+        "reuses_official_engine_corpus": false,
+        "official_corpus": null,
+        "consumer_count": 2,
+        "consumers": [
+          {
+            "schema": "omicsmlprepo_cbio",
+            "field": "sex"
+          },
+          {
+            "schema": "cmd",
+            "field": "sex"
+          }
+        ]
+      },
+      {
+        "unit_id": "ncit_terms_d6f41dbd4c",
+        "ontology": "ncit",
+        "root": "",
+        "prop": "descendant",
+        "fixed_term_count": 1,
+        "reuses_official_engine_corpus": false,
+        "official_corpus": null,
+        "consumer_count": 2,
+        "consumers": [
+          {
+            "schema": "cmd",
+            "field": "disease"
+          },
+          {
+            "schema": "cmd",
+            "field": "disease_details"
           }
         ]
       },
@@ -237,15 +421,15 @@
   "grouped_triage": {
     "aggregate": {
       "tables": 11,
-      "total_columns": 593,
-      "auto_accepted": 62,
-      "pending_columns": 531,
-      "target_groups": 197,
-      "batchable_groups": 97,
-      "columns_in_batchable_groups": 431,
-      "batch_compression_ratio": 2.695,
-      "click_reduction_pct": 62.9,
-      "evaluated_multi_groups": 97,
+      "total_columns": 581,
+      "auto_accepted": 57,
+      "pending_columns": 524,
+      "target_groups": 191,
+      "batchable_groups": 96,
+      "columns_in_batchable_groups": 429,
+      "batch_compression_ratio": 2.743,
+      "click_reduction_pct": 63.55,
+      "evaluated_multi_groups": 96,
       "rank_scatter_events_naive": 77,
       "rank_scatter_events_stable": 0,
       "rank_scatter_events_avoided": 77,
@@ -269,7 +453,7 @@
         "rank_scatter_events_avoided": 6,
         "naive_total_rank_displacement": 28,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 16.22
+        "elapsed_sec": 14.91
       },
       {
         "table": "Clark.csv",
@@ -288,7 +472,7 @@
         "rank_scatter_events_avoided": 2,
         "naive_total_rank_displacement": 2,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 4.33
+        "elapsed_sec": 4.5
       },
       {
         "table": "Dou.csv",
@@ -307,7 +491,7 @@
         "rank_scatter_events_avoided": 22,
         "naive_total_rank_displacement": 206,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 14.38
+        "elapsed_sec": 9.87
       },
       {
         "table": "Gillette.csv",
@@ -326,7 +510,7 @@
         "rank_scatter_events_avoided": 8,
         "naive_total_rank_displacement": 41,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 7.83
+        "elapsed_sec": 6.02
       },
       {
         "table": "Huang.csv",
@@ -345,7 +529,7 @@
         "rank_scatter_events_avoided": 8,
         "naive_total_rank_displacement": 24,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 6.01
+        "elapsed_sec": 6.54
       },
       {
         "table": "Krug.csv",
@@ -364,7 +548,7 @@
         "rank_scatter_events_avoided": 9,
         "naive_total_rank_displacement": 31,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 6.59
+        "elapsed_sec": 5.41
       },
       {
         "table": "McDermott.csv",
@@ -383,7 +567,7 @@
         "rank_scatter_events_avoided": 3,
         "naive_total_rank_displacement": 10,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 4.48
+        "elapsed_sec": 4.46
       },
       {
         "table": "Satpathy.csv",
@@ -402,7 +586,7 @@
         "rank_scatter_events_avoided": 7,
         "naive_total_rank_displacement": 27,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 9.24
+        "elapsed_sec": 6.93
       },
       {
         "table": "Vasaikar.csv",
@@ -421,7 +605,7 @@
         "rank_scatter_events_avoided": 7,
         "naive_total_rank_displacement": 35,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 6.03
+        "elapsed_sec": 4.98
       },
       {
         "table": "Wang.csv",
@@ -440,26 +624,26 @@
         "rank_scatter_events_avoided": 5,
         "naive_total_rank_displacement": 11,
         "target_schema": "omicsmlprepo_cbio",
-        "elapsed_sec": 5.06
+        "elapsed_sec": 4.8
       },
       {
-        "table": "AsnicarF_2017.csv",
-        "total_columns": 24,
-        "auto_accepted": 17,
-        "pending_columns": 7,
-        "target_groups": 6,
-        "batchable_groups": 1,
-        "columns_in_batchable_groups": 2,
-        "risky_columns": 7,
-        "batch_compression_ratio": 1.167,
-        "click_reduction_pct": 14.29,
-        "evaluated_multi_groups": 1,
+        "table": "microbiome_demo.csv",
+        "total_columns": 12,
+        "auto_accepted": 12,
+        "pending_columns": 0,
+        "target_groups": 0,
+        "batchable_groups": 0,
+        "columns_in_batchable_groups": 0,
+        "risky_columns": 0,
+        "batch_compression_ratio": 1.0,
+        "click_reduction_pct": 0.0,
+        "evaluated_multi_groups": 0,
         "rank_scatter_events_naive": 0,
         "rank_scatter_events_stable": 0,
         "rank_scatter_events_avoided": 0,
         "naive_total_rank_displacement": 0,
         "target_schema": "cmd",
-        "elapsed_sec": 3.21
+        "elapsed_sec": 3.34
       }
     ]
   },
@@ -1319,17 +1503,18 @@
     },
     "cross_schema_collision_audit": {
       "cptac_learned_keys": 457,
-      "cmd_column_keys": 24,
-      "unscoped_key_collisions": 1,
+      "cmd_column_keys": 12,
+      "unscoped_key_collisions": 2,
       "scoped_key_collisions": 0,
       "example_colliding_keys": [
-        "age"
+        "age",
+        "bmi"
       ]
     }
   },
   "worked_trace": {
     "sample_file": "cptac_clinical_demo.csv",
-    "sample_sha256": "c5865112835e834307fb6726b2d5c3e2edbc3c26e7665217117b69b4d0d6988f",
+    "sample_sha256": "b05342839fac17f0613e4670b452a9b9e92eff930e33bcd58ea476847d60c54f",
     "target_schema": "omicsmlprepo_cbio",
     "rows": 18,
     "columns": 12,
@@ -1603,25 +1788,25 @@
     },
     "sssom_preview_lines": [
       "#curie_map:",
-      "#  NCIT: http://purl.obolibrary.org/obo/NCIT_",
-      "#  UBERON: http://purl.obolibrary.org/obo/UBERON_",
-      "#  MONDO: http://purl.obolibrary.org/obo/MONDO_",
-      "#  EFO: http://www.ebi.ac.uk/efo/EFO_",
-      "#  OHMI: http://purl.obolibrary.org/obo/OHMI_",
-      "#  HANCESTRO: http://purl.obolibrary.org/obo/HANCESTRO_",
-      "#  CLO: http://purl.obolibrary.org/obo/CLO_",
-      "#  OBI: http://purl.obolibrary.org/obo/OBI_",
-      "#  skos: http://www.w3.org/2004/02/skos/core#",
-      "#  semapv: https://w3id.org/semapv/vocab/",
-      "#  mh_source: https://w3id.org/metaharmonizer/source/",
-      "#  mh_schema: https://w3id.org/metaharmonizer/schema/",
-      "#  mh_value: https://w3id.org/metaharmonizer/value/",
-      "#  mh_actor: https://w3id.org/metaharmonizer/actor/",
+      "#  NCIT: \"http://purl.obolibrary.org/obo/NCIT_\"",
+      "#  UBERON: \"http://purl.obolibrary.org/obo/UBERON_\"",
+      "#  MONDO: \"http://purl.obolibrary.org/obo/MONDO_\"",
+      "#  EFO: \"http://www.ebi.ac.uk/efo/EFO_\"",
+      "#  OHMI: \"http://purl.obolibrary.org/obo/OHMI_\"",
+      "#  HANCESTRO: \"http://purl.obolibrary.org/obo/HANCESTRO_\"",
+      "#  CLO: \"http://purl.obolibrary.org/obo/CLO_\"",
+      "#  OBI: \"http://purl.obolibrary.org/obo/OBI_\"",
+      "#  skos: \"http://www.w3.org/2004/02/skos/core#\"",
+      "#  semapv: \"https://w3id.org/semapv/vocab/\"",
+      "#  mh_source: \"https://w3id.org/metaharmonizer/source/\"",
+      "#  mh_schema: \"https://w3id.org/metaharmonizer/schema/\"",
+      "#  mh_value: \"https://w3id.org/metaharmonizer/value/\"",
+      "#  mh_actor: \"https://w3id.org/metaharmonizer/actor/\"",
       "#mapping_set_id: https://w3id.org/metaharmonizer/mappings/cptac_clinical_demo",
       "#mapping_set_title: MetaHarmonizer mappings for cptac_clinical_demo",
-      "#mapping_date: 2026-12-04",
+      "#mapping_date: 2026-12-05",
       "#mapping_tool: MetaHarmonizerApp",
-      "#mapping_tool_version: 0.4.1@def791593fca",
+      "#mapping_tool_version: \"0.4.1@def791593fca\"",
       "#license: https://opensource.org/licenses/MIT",
       "subject_id\tsubject_label\tpredicate_id\tobject_id\tobject_label\tmapping_justification\tconfidence\tauthor_id\tmapping_provider\tcomment",
       "mh_source:cptac_clinical_demo/CASE_ID\tCASE_ID\tskos:exactMatch\tmh_schema:omicsmlprepo_cbio/patientId\tpatientId\tsemapv:ManualMappingCuration\t0.7647\tmh_actor:personal_rule\ttarget_schema=omicsmlprepo_cbio; schema_version=omicsmlprepo_cbio:v1; ontology_version=0.4.1@def791593fca+local\tkind=schema; status=accepted; decision_source=personal_rule; stage=stage3; method=semantic",

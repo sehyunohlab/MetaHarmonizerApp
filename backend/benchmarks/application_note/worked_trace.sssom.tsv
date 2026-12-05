@@ -1,23 +1,23 @@
 #curie_map:
-#  NCIT: http://purl.obolibrary.org/obo/NCIT_
-#  UBERON: http://purl.obolibrary.org/obo/UBERON_
-#  MONDO: http://purl.obolibrary.org/obo/MONDO_
-#  EFO: http://www.ebi.ac.uk/efo/EFO_
-#  OHMI: http://purl.obolibrary.org/obo/OHMI_
-#  HANCESTRO: http://purl.obolibrary.org/obo/HANCESTRO_
-#  CLO: http://purl.obolibrary.org/obo/CLO_
-#  OBI: http://purl.obolibrary.org/obo/OBI_
-#  skos: http://www.w3.org/2004/02/skos/core#
-#  semapv: https://w3id.org/semapv/vocab/
-#  mh_source: https://w3id.org/metaharmonizer/source/
-#  mh_schema: https://w3id.org/metaharmonizer/schema/
-#  mh_value: https://w3id.org/metaharmonizer/value/
-#  mh_actor: https://w3id.org/metaharmonizer/actor/
+#  NCIT: "http://purl.obolibrary.org/obo/NCIT_"
+#  UBERON: "http://purl.obolibrary.org/obo/UBERON_"
+#  MONDO: "http://purl.obolibrary.org/obo/MONDO_"
+#  EFO: "http://www.ebi.ac.uk/efo/EFO_"
+#  OHMI: "http://purl.obolibrary.org/obo/OHMI_"
+#  HANCESTRO: "http://purl.obolibrary.org/obo/HANCESTRO_"
+#  CLO: "http://purl.obolibrary.org/obo/CLO_"
+#  OBI: "http://purl.obolibrary.org/obo/OBI_"
+#  skos: "http://www.w3.org/2004/02/skos/core#"
+#  semapv: "https://w3id.org/semapv/vocab/"
+#  mh_source: "https://w3id.org/metaharmonizer/source/"
+#  mh_schema: "https://w3id.org/metaharmonizer/schema/"
+#  mh_value: "https://w3id.org/metaharmonizer/value/"
+#  mh_actor: "https://w3id.org/metaharmonizer/actor/"
 #mapping_set_id: https://w3id.org/metaharmonizer/mappings/cptac_clinical_demo
 #mapping_set_title: MetaHarmonizer mappings for cptac_clinical_demo
-#mapping_date: 2026-12-04
+#mapping_date: 2026-12-05
 #mapping_tool: MetaHarmonizerApp
-#mapping_tool_version: 0.4.1@def791593fca
+#mapping_tool_version: "0.4.1@def791593fca"
 #license: https://opensource.org/licenses/MIT
 subject_id	subject_label	predicate_id	object_id	object_label	mapping_justification	confidence	author_id	mapping_provider	comment
 mh_source:cptac_clinical_demo/CASE_ID	CASE_ID	skos:exactMatch	mh_schema:omicsmlprepo_cbio/patientId	patientId	semapv:ManualMappingCuration	0.7647	mh_actor:personal_rule	target_schema=omicsmlprepo_cbio; schema_version=omicsmlprepo_cbio:v1; ontology_version=0.4.1@def791593fca+local	kind=schema; status=accepted; decision_source=personal_rule; stage=stage3; method=semantic
@@ -43,7 +43,7 @@ mh_value:cptac_clinical_demo/vital_status/Alive	Alive	skos:exactMatch	NCIT:C3798
 mh_value:cptac_clinical_demo/vital_status/Dead	Dead	skos:exactMatch	NCIT:C28554	Dead	semapv:LexicalMatching	1.0000	mh_actor:metaharmonizer_engine	target_schema=omicsmlprepo_cbio; schema_version=omicsmlprepo_cbio:v1; ontology_version=0.4.1@def791593fca+local	kind=ontology; field=vital_status; status=accepted; decision_source=engine_auto
 mh_value:cptac_clinical_demo/treatment_type/Surgery	Surgery	skos:exactMatch	NCIT:C17173	Surgery	semapv:ManualMappingCuration	0.7370	mh_actor:human	target_schema=omicsmlprepo_cbio; schema_version=omicsmlprepo_cbio:v1; ontology_version=0.4.1@def791593fca+local	kind=ontology; field=treatment_type; status=accepted; decision_source=human
 mh_value:cptac_clinical_demo/treatment_type/Chemotherapy	Chemotherapy	skos:exactMatch	NCIT:C15632	Chemotherapy	semapv:LexicalMatching	1.0000	mh_actor:metaharmonizer_engine	target_schema=omicsmlprepo_cbio; schema_version=omicsmlprepo_cbio:v1; ontology_version=0.4.1@def791593fca+local	kind=ontology; field=treatment_type; status=accepted; decision_source=engine_auto
-mh_value:cptac_clinical_demo/treatment_type/Hormone%20Therapy	Hormone Therapy	skos:exactMatch	mh_schema:omicsmlprepo_cbio/term/Hormone%20Therapy	Hormone Therapy	semapv:LexicalMatching	1.0000	mh_actor:metaharmonizer_engine	target_schema=omicsmlprepo_cbio; schema_version=omicsmlprepo_cbio:v1; ontology_version=0.4.1@def791593fca+local	kind=ontology; field=treatment_type; status=accepted; decision_source=engine_auto
-mh_value:cptac_clinical_demo/treatment_type/Radiation%20Therapy	Radiation Therapy	skos:exactMatch	mh_schema:omicsmlprepo_cbio/term/Radiation%20Therapy	Radiation Therapy	semapv:LexicalMatching	1.0000	mh_actor:metaharmonizer_engine	target_schema=omicsmlprepo_cbio; schema_version=omicsmlprepo_cbio:v1; ontology_version=0.4.1@def791593fca+local	kind=ontology; field=treatment_type; status=accepted; decision_source=engine_auto
+mh_value:cptac_clinical_demo/treatment_type/Hormone%20Therapy	Hormone Therapy	skos:exactMatch	NCIT:C15445	Hormone Therapy	semapv:LexicalMatching	1.0000	mh_actor:metaharmonizer_engine	target_schema=omicsmlprepo_cbio; schema_version=omicsmlprepo_cbio:v1; ontology_version=0.4.1@def791593fca+local	kind=ontology; field=treatment_type; status=accepted; decision_source=engine_auto
+mh_value:cptac_clinical_demo/treatment_type/Radiation%20Therapy	Radiation Therapy	skos:exactMatch	NCIT:C15313	Radiation Therapy	semapv:LexicalMatching	1.0000	mh_actor:metaharmonizer_engine	target_schema=omicsmlprepo_cbio; schema_version=omicsmlprepo_cbio:v1; ontology_version=0.4.1@def791593fca+local	kind=ontology; field=treatment_type; status=accepted; decision_source=engine_auto
 mh_value:cptac_clinical_demo/treatment_type/Immunotherapy	Immunotherapy	skos:exactMatch	NCIT:C15262	Immunotherapy	semapv:LexicalMatching	1.0000	mh_actor:metaharmonizer_engine	target_schema=omicsmlprepo_cbio; schema_version=omicsmlprepo_cbio:v1; ontology_version=0.4.1@def791593fca+local	kind=ontology; field=treatment_type; status=accepted; decision_source=engine_auto
-mh_value:cptac_clinical_demo/treatment_type/Targeted%20Therapy	Targeted Therapy	skos:exactMatch	mh_schema:omicsmlprepo_cbio/term/Targeted%20Therapy	Targeted Therapy	semapv:LexicalMatching	1.0000	mh_actor:metaharmonizer_engine	target_schema=omicsmlprepo_cbio; schema_version=omicsmlprepo_cbio:v1; ontology_version=0.4.1@def791593fca+local	kind=ontology; field=treatment_type; status=accepted; decision_source=engine_auto
+mh_value:cptac_clinical_demo/treatment_type/Targeted%20Therapy	Targeted Therapy	skos:exactMatch	NCIT:C93352	Targeted Therapy	semapv:LexicalMatching	1.0000	mh_actor:metaharmonizer_engine	target_schema=omicsmlprepo_cbio; schema_version=omicsmlprepo_cbio:v1; ontology_version=0.4.1@def791593fca+local	kind=ontology; field=treatment_type; status=accepted; decision_source=engine_auto

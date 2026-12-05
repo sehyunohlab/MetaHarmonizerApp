@@ -36,9 +36,11 @@ def _ensure_backend_on_path() -> None:
     env_dir = os.getenv("METAHARMONIZER_BACKEND_DIR")
     if env_dir:
         candidates.append(Path(env_dir))
-    # mcp/src/metaharmonizer_mcp/engine.py -> repo root is parents[3]
-    repo_root = Path(__file__).resolve().parents[3]
-    candidates.append(repo_root / "backend")
+    # mcp/src/metaharmonizer_mcp/engine.py -> repo root is parents[3] in a
+    # monorepo checkout; guard depth when installed into a shallow container path.
+    parents = Path(__file__).resolve().parents
+    if len(parents) > 3:
+        candidates.append(parents[3] / "backend")
 
     for cand in candidates:
         if (cand / "app" / "engine_adapter").is_dir():
@@ -65,7 +67,8 @@ def _curated_df() -> pd.DataFrame:
     schema dictionary; only the mock heuristic reads the columns).
     """
     env_path = os.getenv("METAHARMONIZER_CURATED")
-    repo_root = Path(__file__).resolve().parents[3]
+    parents = Path(__file__).resolve().parents
+    repo_root = parents[3] if len(parents) > 3 else parents[-1]
     path = Path(env_path) if env_path else repo_root / "metadata_samples" / "curated_meta.csv"
     if path.exists():
         return pd.read_csv(path, nrows=0)
