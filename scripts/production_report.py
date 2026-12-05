@@ -742,7 +742,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "prune":
         # Never race an active deploy/build holding the deploy lock.
-        if deployment_lock_owner() is not None:
+        lock_file = Path(os.getenv("OPS_DEPLOY_LOCK_FILE", str(DEPLOY_LOCK_FILE)))
+        if deployment_lock_owner(lock_file) is not None:
             print(json.dumps({
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "skipped": "A deployment holds the deploy lock; prune skipped.",
