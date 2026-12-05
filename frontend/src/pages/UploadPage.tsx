@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  BookOpen,
   CheckCircle2,
   AlertCircle,
   FileSpreadsheet,
@@ -18,7 +17,7 @@ import {
   Database,
   FolderOpen,
   Lock,
-  ShieldCheck,
+  Search,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import FileUploader from '../components/FileUploader';
@@ -49,9 +48,9 @@ import type { PublicSample } from '../api/types';
 type UploadState = 'idle' | 'uploading' | 'error';
 
 const MODES: { value: HarmonizeMode; label: string; desc: string }[] = [
-  { value: 'both', label: 'Both', desc: 'Map columns to schema fields, then resolve values to ontology terms' },
-  { value: 'schema', label: 'Schema only', desc: 'Map column names to target fields; skip ontology pass' },
-  { value: 'ontology', label: 'Ontology only', desc: 'Resolve categorical values to ontology terms' },
+  { value: 'both', label: 'Both', desc: 'Schema + ontology' },
+  { value: 'schema', label: 'Schema only', desc: 'Columns only' },
+  { value: 'ontology', label: 'Ontology only', desc: 'Values only' },
 ];
 
 export default function UploadPage() {
@@ -71,6 +70,7 @@ export default function UploadPage() {
   const [runningSampleId, setRunningSampleId] = useState<string | null>(null);
   const [preview, setPreview] = useState<ParsedPreview | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [studySearch, setStudySearch] = useState('');
 
   const { data: studies } = useStudies();
   const { data: engineSchemas } = useQuery({ queryKey: ['engine-target-schemas'], queryFn: listEngineTargetSchemas });
@@ -88,7 +88,13 @@ export default function UploadPage() {
     () => (currentStudyId ? jobs.find((j) => j.studyId === currentStudyId) ?? null : null),
     [currentStudyId, jobs],
   );
-  const recentStudies = useMemo(() => (studies ?? []).slice(0, 6), [studies]);
+  const recentStudies = useMemo(() => {
+    const list = studies ?? [];
+    const q = studySearch.trim().toLowerCase();
+    const filtered = q ? list.filter((s) => s.name.toLowerCase().includes(q)) : list;
+    return filtered.slice(0, 8);
+  }, [studies, studySearch]);
+  const selectedSchemaKey = targetSchema ?? engineSchemas?.[0]?.key ?? '';
 
   const acceptFile = (f: File) => {
     setFile(f);
@@ -205,26 +211,8 @@ export default function UploadPage() {
     <div className="space-y-4">
       <PageHeader
         title="Harmonize study metadata"
-        description="Upload a clinical metadata table to map columns to curated target standards and biomedical ontologies."
+        description="Drop a clinical metadata table to map column headers to curated standards and resolve values to biomedical ontologies."
         icon={<Upload className="h-6 w-6" />}
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Link
-              to="/guide"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-primary-300 hover:text-primary-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-primary-500/40 dark:hover:text-primary-300"
-            >
-              <BookOpen className="h-3.5 w-3.5 text-primary-600 dark:text-primary-400" />
-              How to use
-            </Link>
-            <Link
-              to="/about"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3 py-1.5 text-xs font-medium text-emerald-800 transition hover:bg-emerald-100/70 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              {externalNciEnabled ? 'Privacy & lookups' : 'Local-only · Privacy'}
-            </Link>
-          </div>
-        }
       />
 
       <PhiUploadConsentDialog
@@ -236,20 +224,13 @@ export default function UploadPage() {
       />
 
       {file ? (
-        /* File selected: full-width run bar + side-by-side options & live preview */
-        <div className="space-y-5">
-          <FileUploader
-            onFileSelected={handleFileSelected}
-            disabled={state === 'uploading'}
-            selectedName={file.name}
-            hint={uploadHint}
-          />
-
+        /* File selected: single compact action bar + balanced side-by-side options & preview (fits desktop viewport without page scroll) */
+        <div className="space-y-3.5">
           <Card>
-            <CardBody className="flex flex-wrap items-center justify-between gap-4">
+            <CardBody className="flex flex-wrap items-center justify-between gap-3 p-3.5">
               <div className="flex min-w-0 items-center gap-3">
-                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-500/15 dark:text-primary-300">
-                  <FileSpreadsheet className="h-5 w-5" />
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-500/15 dark:text-primary-300">
+                  <FileSpreadsheet className="h-4.5 w-4.5" />
                 </span>
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{file.name}</p>
@@ -259,7 +240,22 @@ export default function UploadPage() {
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800">
+                  <Upload className="h-3.5 w-3.5" />
+                  Replace
+                  <input
+                    type="file"
+                    className="hidden"
+                    accept=".csv,.tsv,.txt"
+                    disabled={state === 'uploading'}
+                    onChange={(e) => {
+                      const next = e.target.files?.[0];
+                      if (next) handleFileSelected(next);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
                 <Button
                   variant="ghost"
                   size="sm"
@@ -273,9 +269,10 @@ export default function UploadPage() {
                   Clear
                 </Button>
                 <Button
+                  size="sm"
                   onClick={handleUpload}
                   loading={state === 'uploading'}
-                  icon={state === 'uploading' ? undefined : <Sparkles className="h-4 w-4" />}
+                  icon={state === 'uploading' ? undefined : <Sparkles className="h-3.5 w-3.5" />}
                 >
                   {state === 'uploading' ? 'Uploading…' : 'Run harmonization'}
                 </Button>
@@ -285,7 +282,7 @@ export default function UploadPage() {
 
           {state === 'error' && error && (
             <Card className="border-rose-200 bg-rose-50/50 dark:border-rose-500/30 dark:bg-rose-500/10">
-              <CardBody className="flex items-start gap-3">
+              <CardBody className="flex items-start gap-3 p-3.5">
                 <AlertCircle className="mt-0.5 h-5 w-5 text-rose-600 dark:text-rose-400" />
                 <div>
                   <h3 className="text-sm font-semibold text-rose-900 dark:text-rose-200">Harmonization failed</h3>
@@ -295,26 +292,25 @@ export default function UploadPage() {
             </Card>
           )}
 
-          <div className={preview ? 'grid gap-5 lg:grid-cols-12 lg:items-stretch' : ''}>
+          <div className={preview ? 'grid gap-4 lg:grid-cols-12 lg:items-stretch' : ''}>
             <Card className={preview ? 'h-full lg:col-span-5' : 'h-full'}>
-              <CardBody className="space-y-5">
+              <CardBody className="space-y-3.5 p-4">
                 <div>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Run mode</p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Choose which mappers run on this upload.</p>
-                  <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Run mode</p>
+                  <div className="mt-2 grid grid-cols-3 gap-2">
                     {MODES.map((m) => (
                       <button
                         key={m.value}
                         type="button"
                         onClick={() => setMode(m.value)}
-                        className={`rounded-xl border p-3 text-left transition ${
+                        className={`rounded-xl border px-2.5 py-2 text-left transition ${
                           mode === m.value
                             ? 'border-primary-400 bg-primary-50 ring-1 ring-primary-200 dark:border-primary-500/60 dark:bg-primary-500/15 dark:ring-primary-500/30'
                             : 'border-slate-200 hover:border-slate-300 dark:border-slate-700 dark:hover:border-slate-600'
                         }`}
                       >
-                        <span className="block text-sm font-semibold text-slate-900 dark:text-slate-100">{m.label}</span>
-                        <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">{m.desc}</span>
+                        <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100">{m.label}</span>
+                        <span className="mt-0.5 block truncate text-[11px] text-slate-500 dark:text-slate-400">{m.desc}</span>
                       </button>
                     ))}
                   </div>
@@ -322,13 +318,12 @@ export default function UploadPage() {
 
                 {mode !== 'ontology' && (
                   <div>
-                    <label htmlFor="target-standard" className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    <label htmlFor="target-standard" className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       Target standard
                     </label>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Which target schema to map your columns into.</p>
                     <select
                       id="target-standard"
-                      className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                       value={targetSchema ?? ''}
                       onChange={(e) => setTargetSchema(e.target.value || undefined)}
                     >
@@ -344,11 +339,11 @@ export default function UploadPage() {
 
                 {mode !== 'schema' && (
                   <div>
-                    <label htmlFor="onto-cols" className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    <label htmlFor="onto-cols" className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       Ontology columns (optional)
                     </label>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Restrict value-to-ontology matching to specific columns, or leave blank for all.
+                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      Leave blank to resolve all ontology-backed columns.
                     </p>
                     <ColumnTokenInput
                       id="onto-cols"
@@ -362,8 +357,8 @@ export default function UploadPage() {
 
                 {/* Only show the local-only opt-out if the operator actually enabled external NCI EVS lookups */}
                 {externalNciEnabled && (
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40">
-                    <label className="flex cursor-pointer items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-800/40">
+                    <label className="flex cursor-pointer items-start gap-2 text-xs text-slate-700 dark:text-slate-300">
                       <input
                         type="checkbox"
                         className="checkbox mt-0.5"
@@ -375,9 +370,6 @@ export default function UploadPage() {
                           <Lock className="h-3 w-3 text-slate-400" />
                           Keep all values local (skip external NCI lookup)
                         </span>
-                        <span className="mt-0.5 block text-slate-500 dark:text-slate-400">
-                          Use only locally cached terminology hits and never send column values to the external NCI EVS API.
-                        </span>
                       </span>
                     </label>
                   </div>
@@ -387,7 +379,7 @@ export default function UploadPage() {
 
             {preview && (
               <Card className="h-full lg:col-span-7">
-                <CardBody className="flex h-full flex-col gap-3">
+                <CardBody className="flex h-full flex-col gap-2.5 p-4">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-2">
                       <Table2 className="h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500" />
@@ -399,85 +391,115 @@ export default function UploadPage() {
                     <button
                       type="button"
                       onClick={() => setPreviewOpen(true)}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                     >
                       <Maximize2 className="h-3.5 w-3.5" />
-                      Expand
+                      {preview.rows.length > COMPACT_PREVIEW_ROWS ? `Expand (${preview.rows.length}${preview.truncated ? '+' : ''})` : 'Expand'}
                     </button>
                   </div>
                   <PreviewTable
                     columns={preview.columns}
                     rows={compactPreviewRows(preview.rows)}
-                    heightClass="max-h-72 lg:max-h-none lg:min-h-0 lg:flex-1"
+                    heightClass="max-h-60 lg:max-h-[250px] lg:min-h-0 lg:flex-1"
                   />
-                  <button
-                    type="button"
-                    onClick={() => setPreviewOpen(true)}
-                    className="w-full rounded-lg py-1 text-center text-xs font-semibold text-primary-600 transition hover:bg-primary-50 dark:text-primary-300 dark:hover:bg-primary-500/10"
-                  >
-                    {preview.rows.length > COMPACT_PREVIEW_ROWS
-                      ? `View all ${preview.rows.length}${preview.truncated ? '+' : ''} rows`
-                      : 'Open full preview'}
-                  </button>
                 </CardBody>
               </Card>
             )}
           </div>
         </div>
       ) : (
-        /* Default workspace: balanced full-width grid that fits cleanly inside a desktop viewport */
+        /* Option A: Minimal Action-First Workbench (interactive target standard + dropzone + inline samples + studies worklist) */
         <div className="space-y-4">
-          {/* Row 1: Equal-height upload dropzone (7 cols) + installed target standards (5 cols) */}
-          <div className="grid gap-4 lg:grid-cols-12 lg:items-stretch">
-            <div className="lg:col-span-7">
+          <Card>
+            <CardBody className="space-y-3.5 p-4 sm:p-5">
+              {/* Interactive Target Standard selector right inside the upload workbench */}
+              {engineSchemas && engineSchemas.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-100 pb-3 dark:border-slate-800">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    <Database className="h-3.5 w-3.5 text-primary-600 dark:text-primary-400" />
+                    <span>Target standard</span>
+                  </div>
+                  <div
+                    role="radiogroup"
+                    aria-label="Target standard"
+                    className="flex flex-wrap items-center gap-1.5"
+                  >
+                    {engineSchemas.map((schema, idx) => {
+                      const active = selectedSchemaKey === schema.key;
+                      return (
+                        <button
+                          key={schema.key}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => setTargetSchema(idx === 0 ? undefined : schema.key)}
+                          className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-medium transition ${
+                            active
+                              ? 'border-primary-300 bg-primary-50 text-primary-800 ring-1 ring-inset ring-primary-200 dark:border-primary-500/50 dark:bg-primary-500/15 dark:text-primary-200 dark:ring-primary-500/30'
+                              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          <span>{schema.label}</span>
+                          <span className="font-mono text-[10px] opacity-70">{schema.fields}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Primary full-width upload dropzone */}
               <FileUploader
                 onFileSelected={handleFileSelected}
                 disabled={state === 'uploading'}
                 selectedName={null}
                 hint={uploadHint}
               />
-            </div>
 
-            {engineSchemas && engineSchemas.length > 0 && (
-              <Card className="lg:col-span-5">
-                <CardBody className="flex h-full flex-col justify-between gap-2.5 p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Database className="h-4 w-4 text-primary-600 dark:text-primary-400" />
-                      <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        Installed target schemas
-                      </h2>
-                    </div>
-                    <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                      Selectable after upload
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {engineSchemas.map((schema, idx) => (
-                      <div
-                        key={schema.key}
-                        className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/40"
+              {/* Compact single-line inline public sample strip */}
+              {publicSamples && publicSamples.length > 0 && (
+                <div
+                  aria-label="Executable public samples"
+                  className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800"
+                >
+                  <span className="font-medium text-slate-500 dark:text-slate-400">
+                    Try a sample:
+                  </span>
+                  {publicSamples.map((sample) => (
+                    <div
+                      key={sample.id}
+                      className="inline-flex items-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70 dark:border-slate-700 dark:bg-slate-800/50"
+                    >
+                      <button
+                        type="button"
+                        disabled={runningSampleId !== null}
+                        onClick={() => handleRunSample(sample)}
+                        title={sample.description}
+                        aria-label={`Run sample: ${sample.name}`}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 font-medium text-slate-700 transition hover:bg-primary-50 hover:text-primary-700 disabled:opacity-50 dark:text-slate-200 dark:hover:bg-primary-500/15 dark:hover:text-primary-300"
                       >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100" title={schema.label}>
-                            {schema.label}
-                          </span>
-                          {idx === 0 && (
-                            <span className="shrink-0 rounded bg-primary-50 px-1.5 py-0.5 text-[10px] font-semibold text-primary-700 dark:bg-primary-500/15 dark:text-primary-300">
-                              Default
-                            </span>
-                          )}
-                        </div>
-                        <span className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                          {schema.fields} fields
+                        <Play className="h-3 w-3 shrink-0 text-primary-600 dark:text-primary-400" />
+                        <span>{runningSampleId === sample.id ? 'Starting…' : sample.name}</span>
+                        <span className="hidden font-mono text-[10px] text-slate-400 sm:inline">
+                          {sample.rows}×{sample.columns}
                         </span>
-                      </div>
-                    ))}
-                  </div>
-                </CardBody>
-              </Card>
-            )}
-          </div>
+                      </button>
+                      <a
+                        href={sample.download_url}
+                        download={sample.filename}
+                        title={`Download raw ${sample.filename}`}
+                        aria-label={`Download ${sample.filename}`}
+                        className="inline-flex items-center gap-1 border-l border-slate-200 px-2 py-1 text-[11px] text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+                      >
+                        <Download className="h-3 w-3" />
+                        CSV
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardBody>
+          </Card>
 
           <JobsPanel />
 
@@ -524,130 +546,104 @@ export default function UploadPage() {
             </Card>
           )}
 
-          {/* Row 2: Compact full-width side-by-side public sample datasets */}
-          {publicSamples && publicSamples.length > 0 && (
-            <section aria-label="Executable public samples" className="space-y-2.5">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Try an executable public sample
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Run a bundled de-identified dataset through the live pipeline, or download the raw CSV.
-                </p>
-              </div>
-              <div className="grid gap-3 md:grid-cols-2">
-                {publicSamples.map((sample) => (
-                  <Card key={sample.id}>
-                    <CardBody className="flex h-full flex-col justify-between gap-3 p-4">
-                      <div className="flex items-start justify-between gap-2.5">
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{sample.name}</p>
-                          <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                            {sample.description}
-                          </p>
-                        </div>
-                        <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                          {sample.target_schema}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {sample.rows} rows · {sample.columns} cols · {sample.license}
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <a
-                            href={sample.download_url}
-                            download={sample.filename}
-                            title={`Download ${sample.filename}`}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                            CSV
-                          </a>
-                          <Button
-                            size="sm"
-                            loading={runningSampleId === sample.id}
-                            disabled={runningSampleId !== null}
-                            onClick={() => handleRunSample(sample)}
-                            icon={runningSampleId === sample.id ? undefined : <Play className="h-3.5 w-3.5" />}
-                          >
-                            Run sample
-                          </Button>
-                        </div>
-                      </div>
-                    </CardBody>
-                  </Card>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Row 3: Full-width compact Active studies worklist */}
+          {/* Full-width Your Studies Worklist */}
           <Card>
             <CardBody className="p-4">
-              {recentStudies.length === 0 ? (
+              {(studies?.length ?? 0) === 0 ? (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
                     <FolderOpen className="h-4 w-4 text-slate-400" />
                     <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">Active studies</span>
                     <span className="text-xs text-slate-500 dark:text-slate-400">
-                      No studies yet — upload a CSV/TSV above or run a sample dataset.
+                      No studies yet — drop a CSV/TSV above or click a sample chip to begin.
                     </span>
                   </div>
                   <Link
                     to="/guide"
                     className="inline-flex items-center gap-1 text-xs font-medium text-primary-600 hover:underline dark:text-primary-400"
                   >
-                    See step-by-step walkthrough
+                    How to use
                     <ArrowRight className="h-3 w-3" />
                   </Link>
                 </div>
               ) : (
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <FolderOpen className="h-4 w-4 text-slate-400" />
-                      <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Active studies</h2>
+                      <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Active studies
+                      </h2>
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        {studies?.length}
+                      </span>
                     </div>
-                    <Link
-                      to="/review"
-                      className="text-xs font-medium text-primary-600 hover:underline dark:text-primary-400"
-                    >
-                      View all ({studies?.length})
-                    </Link>
+                    <div className="flex items-center gap-2.5">
+                      {(studies?.length ?? 0) > 3 && (
+                        <label className="relative">
+                          <span className="sr-only">Filter studies</span>
+                          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                          <input
+                            type="search"
+                            value={studySearch}
+                            onChange={(e) => setStudySearch(e.target.value)}
+                            placeholder="Filter studies…"
+                            className="w-44 rounded-lg border border-slate-200 bg-white py-1 pl-7 pr-2.5 text-xs text-slate-700 outline-hidden focus:border-primary-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          />
+                        </label>
+                      )}
+                      <Link
+                        to="/review"
+                        className="text-xs font-medium text-primary-600 hover:underline dark:text-primary-400"
+                      >
+                        View all
+                      </Link>
+                    </div>
                   </div>
-                  <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {recentStudies.map((study) => (
-                      <li key={study.id} className="flex flex-wrap items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
-                        <div className="min-w-0 flex-1">
-                          <Link
-                            to={`/review/${study.id}`}
-                            className="block truncate text-sm font-medium text-slate-900 hover:text-primary-600 dark:text-slate-100 dark:hover:text-primary-400"
-                          >
-                            {study.name}
-                          </Link>
-                          <p className="text-xs text-slate-400 dark:text-slate-500">
-                            {study.row_count ?? '—'} rows · {study.column_count ?? '—'} cols
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <StatusBadge status={study.status} />
-                          <Link
-                            to={`/review/${study.id}`}
-                            className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                          >
-                            Review
-                          </Link>
-                          <Link
-                            to={`/export/${study.id}`}
-                            className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                          >
-                            Export
-                          </Link>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
+                  {recentStudies.length === 0 ? (
+                    <p className="py-3 text-center text-xs text-slate-500 dark:text-slate-400">
+                      No studies match &ldquo;{studySearch}&rdquo;.
+                    </p>
+                  ) : (
+                    <ul className="max-h-44 divide-y divide-slate-100 overflow-y-auto pr-1 dark:divide-slate-800">
+                      {recentStudies.map((study) => (
+                        <li key={study.id} className="flex flex-wrap items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
+                          <div className="min-w-0 flex-1">
+                            <Link
+                              to={`/review/${study.id}`}
+                              className="block truncate text-sm font-medium text-slate-900 hover:text-primary-600 dark:text-slate-100 dark:hover:text-primary-400"
+                            >
+                              {study.name}
+                            </Link>
+                            <p className="text-xs text-slate-400 dark:text-slate-500">
+                              {study.row_count ?? '—'} rows · {study.column_count ?? '—'} cols
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <StatusBadge status={study.status} />
+                            <Link
+                              to={`/review/${study.id}`}
+                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                            >
+                              Schema
+                            </Link>
+                            <Link
+                              to={`/ontology/${study.id}`}
+                              className="hidden rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-50 sm:inline-block dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                            >
+                              Ontology
+                            </Link>
+                            <Link
+                              to={`/export/${study.id}`}
+                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                            >
+                              Export
+                            </Link>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               )}
             </CardBody>

@@ -1,5 +1,5 @@
 import { Routes, Route, NavLink, Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { Upload, Table2, BarChart3, Download, Shield, Activity, BookOpen, ShieldCheck } from 'lucide-react';
+import { Upload, Table2, BarChart3, Download, Shield, Activity, BookOpen } from 'lucide-react';
 import { lazy, Suspense, type ComponentType, type ReactNode } from 'react';
 import Brand from './components/Brand';
 import UserMenu from './components/UserMenu';
@@ -41,25 +41,29 @@ const NAV_ITEMS: {
   { to: '/ontology', icon: OntologyIcon, label: 'Ontology', end: false },
   { to: '/quality', icon: BarChart3, label: 'Quality', end: false },
   { to: '/export', icon: Download, label: 'Export', end: false },
-  { to: '/guide', icon: BookOpen, label: 'Guide', end: false },
 ];
 
 function TopNav() {
   const { hasRole, isGuest, exitGuest } = useAuth();
   const navigate = useNavigate();
+  const visibleNav = NAV_ITEMS.filter((i) => hasRole(i.minRole ?? 'curator'));
+  const isAdmin = hasRole('admin');
   return (
-    <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/80 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/80">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+    <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/85 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/85">
+      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:h-16 sm:px-4 lg:gap-3 lg:px-5 xl:px-8">
         <Brand />
 
-        <nav className="hidden items-center gap-1 md:flex">
-          {NAV_ITEMS.filter((i) => hasRole(i.minRole ?? 'curator')).map(({ to, icon: Icon, label, end }) => (
+        <nav
+          aria-label="Primary"
+          className="hidden min-w-0 items-center gap-0.5 lg:flex xl:gap-1"
+        >
+          {visibleNav.map(({ to, icon: Icon, label, end }) => (
             <NavLink
               key={to}
               to={to}
               end={end}
               className={({ isActive }) =>
-                `relative flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-medium transition ${
+                `relative flex items-center gap-1 whitespace-nowrap rounded-xl px-2 py-1.5 text-[13px] font-medium transition xl:gap-1.5 xl:px-3 xl:py-2 xl:text-sm ${
                   isActive
                     ? 'text-primary-700 dark:text-primary-300'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100'
@@ -77,52 +81,53 @@ function TopNav() {
               )}
             </NavLink>
           ))}
-          {hasRole('admin') && (
-            <NavLink
-              to="/admin"
-              className={({ isActive }) =>
-                `flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-medium transition ${
-                  isActive
-                    ? 'bg-primary-50 text-primary-700 dark:bg-primary-500/15 dark:text-primary-300'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100'
-                }`
-              }
-            >
-              <Shield className="h-4 w-4 shrink-0" />
-              Admin
-            </NavLink>
-          )}
-          {hasRole('admin') && (
-            <NavLink
-              to="/activity"
-              className={({ isActive }) =>
-                `flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-medium transition ${
-                  isActive
-                    ? 'bg-primary-50 text-primary-700 dark:bg-primary-500/15 dark:text-primary-300'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100'
-                }`
-              }
-            >
-              <Activity className="h-4 w-4 shrink-0" />
-              Activity
-            </NavLink>
+          {isAdmin && (
+            <>
+              <span aria-hidden className="mx-0.5 h-5 w-px bg-slate-200 dark:bg-slate-800" />
+              <NavLink
+                to="/admin"
+                className={({ isActive }) =>
+                  `flex items-center gap-1 whitespace-nowrap rounded-xl px-2 py-1.5 text-[13px] font-medium transition xl:gap-1.5 xl:px-3 xl:py-2 xl:text-sm ${
+                    isActive
+                      ? 'bg-primary-50 text-primary-700 dark:bg-primary-500/15 dark:text-primary-300'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+                  }`
+                }
+              >
+                <Shield className="h-4 w-4 shrink-0" />
+                Admin
+              </NavLink>
+              <NavLink
+                to="/activity"
+                className={({ isActive }) =>
+                  `flex items-center gap-1 whitespace-nowrap rounded-xl px-2 py-1.5 text-[13px] font-medium transition xl:gap-1.5 xl:px-3 xl:py-2 xl:text-sm ${
+                    isActive
+                      ? 'bg-primary-50 text-primary-700 dark:bg-primary-500/15 dark:text-primary-300'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+                  }`
+                }
+              >
+                <Activity className="h-4 w-4 shrink-0" />
+                Activity
+              </NavLink>
+            </>
           )}
         </nav>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <NavLink
-            to="/about"
-            title="Privacy & data handling"
+            to="/guide"
+            aria-label="How to use guide"
+            title="How to use"
             className={({ isActive }) =>
-              `hidden items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-medium transition sm:inline-flex ${
+              `grid h-9 w-9 shrink-0 place-items-center rounded-xl border transition ${
                 isActive
-                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                  : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+                  ? 'border-primary-200 bg-primary-50 text-primary-700 dark:border-primary-500/40 dark:bg-primary-500/15 dark:text-primary-300'
+                  : 'border-slate-200 bg-white text-slate-600 shadow-2xs hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100'
               }`
             }
           >
-            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden lg:inline">Privacy</span>
+            <BookOpen className="h-4 w-4" />
           </NavLink>
           <ThemeToggle />
           {isGuest ? (
@@ -133,7 +138,7 @@ function TopNav() {
                   await exitGuest();
                   navigate('/login');
                 }}
-                className="rounded-xl px-3 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                className="whitespace-nowrap rounded-xl px-2 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 sm:px-3 sm:py-2 sm:text-sm dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
               >
                 Sign in
               </button>
@@ -143,7 +148,7 @@ function TopNav() {
                   await exitGuest();
                   navigate('/register');
                 }}
-                className="rounded-xl bg-primary-600 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-primary-700"
+                className="hidden whitespace-nowrap rounded-xl bg-primary-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-primary-700 sm:inline-block sm:px-3.5 sm:py-2 sm:text-sm"
               >
                 Create account
               </button>
@@ -157,9 +162,12 @@ function TopNav() {
         </div>
       </div>
 
-      {/* Mobile nav */}
-      <nav className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 px-3 py-2 md:hidden dark:border-slate-800">
-        {NAV_ITEMS.filter((i) => hasRole(i.minRole ?? 'curator')).map(({ to, icon: Icon, label, end }) => (
+      {/* Tablet / mobile secondary tab strip (includes Admin & Activity when applicable) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 px-3 py-1.5 lg:hidden dark:border-slate-800"
+      >
+        {visibleNav.map(({ to, icon: Icon, label, end }) => (
           <NavLink
             key={to}
             to={to}
@@ -174,6 +182,32 @@ function TopNav() {
             {label}
           </NavLink>
         ))}
+        {isAdmin && (
+          <>
+            <NavLink
+              to="/admin"
+              className={({ isActive }) =>
+                `flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                  isActive ? 'bg-primary-50 text-primary-700 dark:bg-primary-500/15 dark:text-primary-300' : 'text-slate-600 dark:text-slate-300'
+                }`
+              }
+            >
+              <Shield className="h-3.5 w-3.5 shrink-0" />
+              Admin
+            </NavLink>
+            <NavLink
+              to="/activity"
+              className={({ isActive }) =>
+                `flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                  isActive ? 'bg-primary-50 text-primary-700 dark:bg-primary-500/15 dark:text-primary-300' : 'text-slate-600 dark:text-slate-300'
+                }`
+              }
+            >
+              <Activity className="h-3.5 w-3.5 shrink-0" />
+              Activity
+            </NavLink>
+          </>
+        )}
       </nav>
     </header>
   );
@@ -183,7 +217,7 @@ function AppLayout({ children }: { children: ReactNode }) {
   const { isGuest, exitGuest } = useAuth();
   const navigate = useNavigate();
   return (
-    <div className="relative flex min-h-screen flex-col">
+    <div className="relative flex min-h-screen flex-col overflow-x-clip">
       {/* Layered ambient background */}
       <div className="pointer-events-none fixed inset-0 -z-10 bg-slate-50 dark:bg-slate-950" />
       <div className="pointer-events-none fixed inset-0 -z-10 bg-mesh-primary" />
@@ -191,7 +225,7 @@ function AppLayout({ children }: { children: ReactNode }) {
 
       <TopNav />
       {isGuest && (
-        <div className="border-b border-slate-200/80 bg-slate-100/80 px-4 py-1.5 text-center text-xs text-slate-600 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-300">
+        <div className="border-b border-slate-200/80 bg-slate-100/80 px-4 py-1 text-center text-xs text-slate-600 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-300">
           <span>Guest workspace (isolated · auto-purged after 24h) — </span>
           <button
             type="button"
@@ -217,15 +251,15 @@ function AppLayout({ children }: { children: ReactNode }) {
           <span> to keep studies and personal curation rules.</span>
         </div>
       )}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-4 sm:px-6 sm:py-5 lg:px-8">
         <Suspense fallback={<LoadingBlock />}>
           <div className="animate-fade-in">{children}</div>
         </Suspense>
       </main>
-      <footer className="border-t border-slate-200/70 bg-white/60 backdrop-blur-xs dark:border-slate-800/80 dark:bg-slate-900/50">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 text-xs text-slate-500 sm:px-6 lg:px-8 dark:text-slate-400">
-          <span>MetaHarmonizer · De-identified metadata only · Local server processing</span>
-          <nav className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      <footer className="sticky bottom-0 z-30 border-t border-slate-200/80 bg-white/90 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/90">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2 text-xs text-slate-500 sm:px-6 lg:px-8 dark:text-slate-400">
+          <span className="truncate">MetaHarmonizer · De-identified metadata only · Local server processing</span>
+          <nav className="flex shrink-0 items-center gap-x-4">
             <Link to="/guide" className="font-medium transition hover:text-slate-900 dark:hover:text-slate-100">
               How to use
             </Link>
@@ -236,7 +270,7 @@ function AppLayout({ children }: { children: ReactNode }) {
               href="https://github.com/sehyunohlab/MetaHarmonizerApp/blob/main/LICENSE"
               target="_blank"
               rel="noreferrer"
-              className="transition hover:text-slate-900 dark:hover:text-slate-100"
+              className="hidden transition hover:text-slate-900 sm:inline dark:hover:text-slate-100"
             >
               MIT License
             </a>

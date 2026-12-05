@@ -90,6 +90,16 @@ async def count_for_owner(db: AsyncSession, owner_id: int) -> int:
     return int(await db.scalar(stmt) or 0)
 
 
+async def count_active_anonymous_jobs(db: AsyncSession) -> int:
+    """Count all currently active/queued studies owned by anonymous guests."""
+    anon_owners = select(User.id).where(User.is_anonymous.is_(True))
+    stmt = select(func.count()).select_from(Study).where(
+        Study.owner_id.in_(anon_owners),
+        Study.status.in_(_ACTIVE_STATUSES),
+    )
+    return int(await db.scalar(stmt) or 0)
+
+
 async def create_study(
     db: AsyncSession,
     *,
@@ -276,6 +286,18 @@ async def purge_idle_studies_global(db: AsyncSession, *, dry_run: bool = False) 
         ],
         dry_run=dry_run,
     )
+
+
+async def purge_anonymous_user(db: AsyncSession, user_id: int) -> int:
+    """Immediately delete one ephemeral anonymous user along with all of its
+    studies and uploaded blobs (e.g. on explicit guest exit/logout). Safe no-op
+    for registered accounts."""
+    user = await db.get(User, user_id)
+    if user is None or not getattr(user, "is_anonymous", False):
+        return 0
+    studies_purged = await _delete_studies(db, [Study.owner_id == user_id])
+    await db.execute(delete(User).where(User.id == user_id))
+    return studies_purged
 
 
 async def purge_expired_anonymous_users(

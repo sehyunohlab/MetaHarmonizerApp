@@ -52,7 +52,7 @@ export default function ExportPage() {
       <SegmentedControl<ExportView>
         value={view}
         onChange={setView}
-        className="mb-6"
+        className="mb-4"
         segments={[
           { value: 'downloads', label: 'Downloads', icon: <Download className="h-4 w-4" /> },
           { value: 'preview', label: 'Preview changes', icon: <FileDiff className="h-4 w-4" /> },

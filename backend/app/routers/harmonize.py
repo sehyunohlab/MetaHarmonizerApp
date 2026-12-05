@@ -10,6 +10,7 @@ from functools import lru_cache
 import hashlib
 import logging
 import shutil
+import uuid
 from pathlib import Path
 
 import pandas as pd
@@ -277,6 +278,23 @@ async def _submit_harmonize(
     if (
         owner_id
         and getattr(user, "is_anonymous", False)
+        and settings.anonymous_max_global_active_jobs > 0
+    ):
+        global_anon_active = await studies_repo.count_active_anonymous_jobs(db_session)
+        if global_anon_active >= settings.anonymous_max_global_active_jobs:
+            save_path.unlink(missing_ok=True)
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Guest harmonization capacity is currently full. "
+                    "Please retry in a moment or sign in with an account."
+                ),
+                headers={"Retry-After": "30"},
+            )
+
+    if (
+        owner_id
+        and getattr(user, "is_anonymous", False)
         and settings.anonymous_max_studies > 0
     ):
         existing_count = await studies_repo.count_for_owner(db_session, owner_id)
@@ -523,7 +541,12 @@ async def harmonize_study(
         )
 
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    study_id = generate_study_id(file.filename)
+    # Use an opaque study_id for anonymous custom uploads so raw uploaded
+    # filenames never appear in object-storage keys or logs.
+    if getattr(user, "is_anonymous", False):
+        study_id = f"guest_{uuid.uuid4().hex[:12]}"
+    else:
+        study_id = generate_study_id(file.filename)
     save_path = UPLOAD_DIR / f"{study_id}{suffix}"
 
     max_mb = _effective_upload_mb(user)

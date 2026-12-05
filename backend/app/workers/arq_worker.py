@@ -20,7 +20,7 @@ from arq import Retry, cron
 from arq.connections import RedisSettings
 
 from app.core.settings import settings
-from app.workers.retention import run_retention
+from app.workers.retention import purge_expired_anonymous_sessions, run_retention
 from app.workers.tasks import (
     RetryableJobError,
     nightly_labeled_export,
@@ -50,6 +50,13 @@ async def retention_job(ctx) -> None:
     logger.info("retention purge: %s", counts)
 
 
+async def anonymous_purge_job(ctx) -> None:
+    """Hourly cron entry point — reclaim expired anonymous guest workspaces."""
+    counts = await purge_expired_anonymous_sessions()
+    if counts["users"] or counts["studies"]:
+        logger.info("anonymous guest purge: %s", counts)
+
+
 async def _startup(ctx) -> None:
     # Load the engine + dictionaries once so the first job isn't cold.
     try:
@@ -68,6 +75,8 @@ class WorkerSettings:
         cron(nightly_labeled_export_job, hour=2, minute=30, run_at_startup=False),
         # Nightly data-retention purge (§6.8), 03:30 server time.
         cron(retention_job, hour=3, minute=30, run_at_startup=False),
+        # Hourly ephemeral guest cleanup so expired workspaces purge near TTL.
+        cron(anonymous_purge_job, minute=15, run_at_startup=False),
     ]
     on_startup = _startup
     max_jobs = settings.worker_max_jobs

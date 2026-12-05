@@ -76,20 +76,25 @@ function PipelineMock() {
     { icon: Upload, label: 'Upload' },
     { icon: Table2, label: 'Schema' },
     { icon: Microscope, label: 'Ontology' },
-    { icon: Check, label: 'Review' },
+    { icon: BarChart3, label: 'Quality' },
     { icon: Download, label: 'Export' },
   ];
   return (
-    <div className="flex flex-wrap items-center justify-center gap-1.5">
-      {steps.map((s, i) => (
-        <div key={s.label} className="flex items-center gap-1.5">
-          <div className="flex flex-col items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800">
-            <s.icon className="h-4 w-4 text-primary-600 dark:text-primary-400" />
-            <span className="text-[10px] font-medium text-slate-600 dark:text-slate-300">{s.label}</span>
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-center gap-1.5">
+        {steps.map((s, i) => (
+          <div key={s.label} className="flex items-center gap-1.5">
+            <div className="flex flex-col items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800">
+              <s.icon className="h-4 w-4 text-primary-600 dark:text-primary-400" />
+              <span className="text-[10px] font-medium text-slate-600 dark:text-slate-300">{s.label}</span>
+            </div>
+            {i < steps.length - 1 && <ArrowRight className="h-3 w-3 text-slate-300" />}
           </div>
-          {i < steps.length - 1 && <ArrowRight className="h-3 w-3 text-slate-300" />}
-        </div>
-      ))}
+        ))}
+      </div>
+      <p className="text-center text-[10px] text-slate-400">
+        Switch freely between any of the 5 top-bar tabs — every review decision stays synced automatically.
+      </p>
     </div>
   );
 }
@@ -180,19 +185,24 @@ function BatchMock() {
           </div>
         ))}
       </div>
-      {/* A single, ungrouped row still supports per-row edit */}
-      <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2 border-t border-slate-100 px-3 py-1.5 dark:border-slate-800">
-        <span className="h-4 w-4 rounded-sm border border-slate-300" />
-        <span className="flex items-center gap-1 truncate text-slate-700 dark:text-slate-300">
-          <code className="rounded-sm bg-slate-100 px-1 text-[11px] dark:bg-slate-800">MSI_status</code>
-          <ArrowRight className="h-3 w-3 shrink-0 text-slate-300" />msi_status
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="text-[10px] font-semibold text-emerald-600">96%</span>
-          <span className="grid h-4 w-4 place-items-center rounded-sm bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-            <Pencil className="h-2.5 w-2.5" />
+      {/* A single, ungrouped row supports per-row edit + curator comment note */}
+      <div className="border-t border-slate-100 px-3 py-1.5 dark:border-slate-800">
+        <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2">
+          <span className="h-4 w-4 rounded-sm border border-slate-300" />
+          <span className="flex items-center gap-1 truncate text-slate-700 dark:text-slate-300">
+            <code className="rounded-sm bg-slate-100 px-1 text-[11px] dark:bg-slate-800">MSI_status</code>
+            <ArrowRight className="h-3 w-3 shrink-0 text-slate-300" />msi_status
           </span>
-        </span>
+          <span className="flex items-center gap-1.5">
+            <span className="text-[10px] font-semibold text-emerald-600">96%</span>
+            <span className="grid h-4 w-4 place-items-center rounded-sm bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+              <Pencil className="h-2.5 w-2.5" />
+            </span>
+          </span>
+        </div>
+        <p className="mt-1 pl-6 text-[10px] italic text-slate-400">
+          Note: “Verified against study clinical protocol” · saved to audit &amp; SSSOM
+        </p>
       </div>
     </div>
   );
@@ -294,8 +304,8 @@ function QualityMock() {
 function ExportMock() {
   const items = [
     { icon: FileSpreadsheet, label: 'Harmonized CSV', sub: 'renamed fields + ontology IDs' },
-    { icon: Database, label: 'cBioPortal format', sub: 'TSV with clinical headers' },
-    { icon: FolderArchive, label: 'cBioPortal study folder', sub: '.zip · meta + data files' },
+    { icon: FolderArchive, label: 'cBioPortal study ZIP', sub: 'meta + clinical TSVs' },
+    { icon: Database, label: 'SSSOM 1.0 TSV', sub: 'FAIR CURIEs + curator notes' },
     { icon: FileJson, label: 'Mapping report', sub: '.json · full audit trail' },
     { icon: Tags, label: 'Labeled dataset', sub: 'CSV / JSONL · training corpus' },
   ];
@@ -367,8 +377,8 @@ const FEATURE_SLIDES: Slide[] = [
   {
     icon: <CheckCheck className="h-5 w-5" />,
     tone: 'bg-violet-50 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300',
-    title: 'Review & accept in batches',
-    action: 'Accept, reject, or edit any match — and since look-alike columns are grouped, clear a whole group at once.',
+    title: 'Review, edit & add comments',
+    action: 'Accept or reject look-alike groups in one click, or edit any match with a curator note that flows into Audit & SSSOM exports.',
     visual: (
       <Frame label="Schema review">
         <BatchMock />

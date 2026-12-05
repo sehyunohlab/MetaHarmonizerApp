@@ -443,7 +443,11 @@ async def run(origin: str) -> AuditReport:
             require(quality["total_columns"] == 4, f"quality total wrong: {quality}")
             current = checked(await client.get(f"/api/v1/mappings/{study_id}", headers=auth)).json()
             truth = {
-                row["raw_column"]: row.get("curator_field") or row.get("matched_field") or ""
+                row["raw_column"]: (
+                    ""
+                    if row.get("status") == "rejected"
+                    else (row.get("curator_field") or row.get("matched_field") or "")
+                )
                 for row in current
             }
             evaluation = checked(

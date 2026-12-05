@@ -19,10 +19,11 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import logging
+import time
 import uuid
 
 import jwt
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.email import (
@@ -51,6 +52,7 @@ from app.core.settings import settings
 from app.db.models import User
 from app.db.session import get_db
 from app.repositories import sessions as sessions_repo
+from app.repositories import studies as studies_repo
 from app.repositories import users as users_repo
 from app.routers.deps import current_user
 from app.schemas.auth import (
@@ -384,6 +386,40 @@ async def reset_password(
     return MessageResponse(message="Password updated. You can now sign in.")
 
 
+async def _enforce_anonymous_creation_cap(request: Request) -> None:
+    """Cap how many fresh anonymous sessions one IP may mint per hour (fail-open
+    if Redis is unavailable) so automated callers cannot flood guest accounts or
+    upload storage."""
+    limit = settings.anonymous_sessions_per_ip_per_hour
+    if limit <= 0:
+        return
+    ip = client_ip(request)
+    window = 3600
+    now = time.time()
+    key = f"anon:create:{ip}"
+    try:
+        r = get_redis()
+        async with r.pipeline(transaction=True) as pipe:
+            pipe.zremrangebyscore(key, 0, now - window)
+            pipe.zadd(key, {f"{now}:{uuid.uuid4().hex}": now})
+            pipe.zcard(key)
+            pipe.expire(key, window)
+            results = await pipe.execute()
+            count = int(results[2])
+    except Exception:  # noqa: BLE001 — fail open on Redis hiccup
+        logger.warning("anonymous creation cap check skipped (redis unavailable)")
+        return
+    if count > limit:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                "Too many guest sessions started from this network in the last hour. "
+                "Please sign in with an account or try again later."
+            ),
+            headers={"Retry-After": str(window)},
+        )
+
+
 @router.post("/anonymous", response_model=TokenResponse, status_code=201)
 async def create_anonymous_session(
     request: Request,
@@ -401,6 +437,7 @@ async def create_anonymous_session(
     """
     if not settings.anonymous_access_enabled:
         raise ForbiddenError("Anonymous guest sessions are disabled on this instance.")
+    await _enforce_anonymous_creation_cap(request)
 
     token_id = uuid.uuid4().hex[:16]
     user = await users_repo.create_user(
@@ -474,6 +511,12 @@ async def logout(
         try:
             payload = decode_token(raw)
             await sessions_repo.revoke_by_jti(db, payload.get("jti", ""))
+            sub = payload.get("sub")
+            if sub is not None:
+                try:
+                    await studies_repo.purge_anonymous_user(db, int(sub))
+                except (TypeError, ValueError):
+                    pass
             await db.commit()
         except jwt.PyJWTError:
             pass

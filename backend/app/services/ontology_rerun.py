@@ -30,6 +30,7 @@ from app.repositories import mappings as mappings_repo
 from app.repositories import ontology as ontology_repo
 from app.repositories import schema_versions as schema_versions_repo
 from app.repositories import studies as studies_repo
+from app.repositories import users as users_repo
 from app.services import engine_proposal_cache as proposal_cache
 from app.services.exporter import mapping_target
 from app.services.harmonizer import supports_ontology_mapping
@@ -144,13 +145,20 @@ async def rerun_column_ontology(
                         engine.map_values, raw_df, schema_mappings, target_schema=target_schema
                     )
                 )
-                await proposal_repo.upsert_many(
-                    db,
-                    scope_key=ontology_scope,
-                    kind="ontology",
-                    proposals=proposal_cache.ontology_proposals(new_rows),
-                    engine_version=health.version,
+                owner_id = study.get("owner_id") if study else None
+                owner = (
+                    await users_repo.get_by_id(db, owner_id)
+                    if owner_id is not None and hasattr(db, "get")
+                    else None
                 )
+                if not (owner and getattr(owner, "is_anonymous", False)):
+                    await proposal_repo.upsert_many(
+                        db,
+                        scope_key=ontology_scope,
+                        kind="ontology",
+                        proposals=proposal_cache.ontology_proposals(new_rows),
+                        engine_version=health.version,
+                    )
         except Exception as exc:  # noqa: BLE001 — never let the engine break the edit
             logger.warning("ontology re-run: engine map_values failed: %s", exc)
             new_rows = []

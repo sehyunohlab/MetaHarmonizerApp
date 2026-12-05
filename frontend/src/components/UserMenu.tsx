@@ -32,12 +32,12 @@ export default function UserMenu() {
 
   return (
     <DropdownMenu.Root>
-      <DropdownMenu.Trigger aria-label="Account menu" className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white py-1.5 pl-1.5 pr-2.5 text-sm font-medium text-slate-700 shadow-xs transition hover:bg-slate-50 data-[state=open]:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:data-[state=open]:bg-slate-800">
-        <span className="grid h-7 w-7 place-items-center rounded-lg bg-primary-600 text-white">
+      <DropdownMenu.Trigger aria-label="Account menu" className="flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white py-1 pl-1 pr-2 text-sm font-medium text-slate-700 shadow-xs transition hover:bg-slate-50 data-[state=open]:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:data-[state=open]:bg-slate-800">
+        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-primary-600 text-white">
           <UserIcon className="h-4 w-4" />
         </span>
-        <span className="hidden max-w-40 truncate sm:block">{user.name || user.email}</span>
-        <ChevronDown className="h-4 w-4 text-slate-400" />
+        <span className="hidden max-w-28 truncate xl:block">{user.name || user.email}</span>
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
       </DropdownMenu.Trigger>
 
       <DropdownMenu.Portal>
