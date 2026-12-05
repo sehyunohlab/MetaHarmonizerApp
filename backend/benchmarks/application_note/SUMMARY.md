@@ -1,6 +1,6 @@
 # MetaHarmonizerApp — Application Note Empirical Evaluation
 
-- Generated (UTC): `2026-12-05T15:11:08.038527+00:00`
+- Generated (UTC): `2026-12-05T18:36:00.247279+00:00`
 - Engine ref: `def791593fca` (`metaharmonizer-0.4.1-py3-none-any.whl`, SHA-256 `6c543788d892953a...`)
 - No-egress mode: `True`
 - Target schema (CPTAC): `omicsmlprepo_cbio`
@@ -25,11 +25,11 @@
 
 ## 2. Rank-Stable Grouped Triage Quantification
 
-- Tables evaluated: **11** (581 total columns)
-- Pending columns: **524** across **191** target groups
-- Multi-column batchable groups: **96** (covering **429** pending columns)
-- Overall batch compression ratio: **2.743x** (**63.55%** batch click reduction)
-- Rank-scatter events avoided vs naive confidence re-sorting: **77** / 96 multi-member groups (total rank displacement avoided: **415** positions; rank-stable scatter events: **0**)
+- Tables evaluated: **11** (710 total columns)
+- Pending columns: **623** across **230** target groups
+- Multi-column batchable groups: **117** (covering **510** pending columns)
+- Overall batch compression ratio: **2.709x** (**63.08%** batch click reduction)
+- Rank-scatter events avoided vs naive confidence re-sorting: **93** / 117 multi-member groups (total rank displacement avoided: **546** positions; rank-stable scatter events: **0**)
 
 | Table | Cols | Pending | Groups | Batchable | Compression | Scatter Avoided |
 |---|---:|---:|---:|---:|---:|---:|
@@ -43,7 +43,7 @@
 | `Satpathy.csv` | 82 | 75 | 22 | 11 | 3.409x | 7 |
 | `Vasaikar.csv` | 45 | 42 | 24 | 8 | 1.75x | 7 |
 | `Wang.csv` | 28 | 23 | 14 | 6 | 1.643x | 5 |
-| `microbiome_demo.csv` | 12 | 0 | 0 | 0 | 1.0x | 0 |
+| `new_meta.csv` | 141 | 99 | 39 | 21 | 2.538x | 16 |
 
 ## 3. Cross-Study Decision-Reuse Ablation (Study 1 -> N)
 
