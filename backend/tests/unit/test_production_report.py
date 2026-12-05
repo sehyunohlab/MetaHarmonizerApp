@@ -446,14 +446,23 @@ def test_reclaim_storage_prunes_stale_containers_dangling_images_and_capped_cach
 def test_prune_command_skips_during_active_deployment_and_forwards_cap_flag(tmp_path: Path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     state = tmp_path / "ops"
+    seen_lock_paths: list[Path] = []
 
-    monkeypatch.setattr(production_report, "deployment_lock_owner", lambda *_: 12345)
+    def locked_owner(lock_file: Path, _proc_locks: Path = production_report.PROC_LOCKS) -> int | None:
+        seen_lock_paths.append(lock_file)
+        return 12345
+
+    def unlocked_owner(lock_file: Path, _proc_locks: Path = production_report.PROC_LOCKS) -> int | None:
+        seen_lock_paths.append(lock_file)
+        return None
+
+    monkeypatch.setattr(production_report, "deployment_lock_owner", locked_owner)
     monkeypatch.setattr(production_report, "reclaim_storage", lambda **_: pytest.fail("must not prune"))
     assert production_report.main(["prune", "--cap-build-cache", "--repo", str(tmp_path), "--state-dir", str(state)]) == 0
     assert "prune skipped" in json.loads(capsys.readouterr().out)["skipped"]
 
     seen_cap: list[bool] = []
-    monkeypatch.setattr(production_report, "deployment_lock_owner", lambda *_: None)
+    monkeypatch.setattr(production_report, "deployment_lock_owner", unlocked_owner)
     monkeypatch.setattr(
         production_report,
         "reclaim_storage",
@@ -469,4 +478,5 @@ def test_prune_command_skips_during_active_deployment_and_forwards_cap_flag(tmp_
     monkeypatch.setattr(production_report, "filesystem_usage", lambda: capacity_check(30.0)["filesystem"])
     assert production_report.main(["prune", "--cap-build-cache", "--repo", str(tmp_path), "--state-dir", str(state)]) == 0
     assert seen_cap == [True]
+    assert len(seen_lock_paths) == 2
     assert (state / "last-prune.json").exists()
