@@ -217,7 +217,7 @@ def add_alias(source: str, field_name: str) -> None:
     df = pd.concat(
         [df, pd.DataFrame([{"source": src, "field_name": fld}])], ignore_index=True
     )
-    _ALIAS_DIR.mkdir(parents=True, exist_ok=True)
+    _ADMIN_ALIAS.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(_ADMIN_ALIAS, index=False)
     _invalidate()
 

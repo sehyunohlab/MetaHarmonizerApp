@@ -281,7 +281,7 @@ test.describe('authenticated journey', () => {
         await expect(page.getByText(EMAIL!).first()).toBeVisible({ timeout: 10_000 });
 
         for (const tab of ['Schema versions', 'Aliases', 'Knowledge', 'Federation']) {
-          await page.getByRole('button', { name: new RegExp(tab, 'i') }).first().click();
+          await page.getByRole('tab', { name: new RegExp(tab, 'i') }).click();
           await expect(page.locator('#root')).toBeVisible();
         }
         // Federation tab must surface the node's public signing key / export UI.
