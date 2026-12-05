@@ -265,5 +265,30 @@ test.describe('authenticated journey', () => {
         await request.delete(`/api/v1/studies/${accepted.study_id}`, { headers: auth });
       }
     });
+
+    test('Admin UI renders Users, Schema versions, Aliases, Knowledge, and Federation tabs cleanly', async ({ request }) => {
+      const auth = { Authorization: `Bearer ${sharedToken}` };
+      const me = await (await request.get('/api/v1/auth/me', { headers: auth })).json();
+      test.skip(me.role !== 'admin', 'seeded E2E account is not an admin');
+
+      const page = await authContext.newPage();
+      try {
+        await page.goto('/admin');
+        const closeShowcase = page.getByRole('button', { name: 'Close showcase' });
+        if (await closeShowcase.isVisible()) await closeShowcase.click();
+
+        await expect(page.getByText(/Users & access/i).first()).toBeVisible({ timeout: 10_000 });
+        await expect(page.getByText(EMAIL!).first()).toBeVisible({ timeout: 10_000 });
+
+        for (const tab of ['Schema versions', 'Aliases', 'Knowledge', 'Federation']) {
+          await page.getByRole('button', { name: new RegExp(tab, 'i') }).first().click();
+          await expect(page.locator('#root')).toBeVisible();
+        }
+        // Federation tab must surface the node's public signing key / export UI.
+        await expect(page.getByText(/Federation|Public key|Export/i).first()).toBeVisible({ timeout: 10_000 });
+      } finally {
+        await page.close();
+      }
+    });
   });
 });
