@@ -12,7 +12,6 @@ import {
   FileSpreadsheet,
   FolderArchive,
   Layers,
-  Microscope,
   Pencil,
   Rocket,
   ShieldCheck,
@@ -23,6 +22,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import OntologyIcon from './icons/OntologyIcon';
 import type { Role } from '../api/types';
 
 function Frame({ label, children }: { label: string; children: ReactNode }) {
@@ -43,7 +43,7 @@ function PipelineMock() {
   const steps = [
     { icon: Upload, label: 'Upload' },
     { icon: Table2, label: 'Schema' },
-    { icon: Microscope, label: 'Ontology' },
+    { icon: OntologyIcon, label: 'Ontology' },
     { icon: BarChart3, label: 'Quality' },
     { icon: Download, label: 'Export' },
   ];
@@ -337,7 +337,7 @@ const FEATURE_SLIDES: Slide[] = [
     visual: <Frame label="Learned decisions"><LearnMock /></Frame>,
   },
   {
-    icon: <Microscope className="h-5 w-5" />,
+    icon: <OntologyIcon className="h-5 w-5" />,
     tone: 'bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300',
     title: 'Confirm ontology codes',
     action: 'Each value resolves to a real code from the ontologies your target schema uses (NCIt, UBERON, MONDO…) to accept or override.',
