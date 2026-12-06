@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { motion, useScroll, useSpring } from 'framer-motion';
@@ -23,12 +23,12 @@ import {
   SlidersHorizontal,
   Sparkles,
   Table2,
-  Tags,
   Upload,
   X,
   ZoomIn,
 } from 'lucide-react';
 import Brand from '../components/Brand';
+import OntologyIcon from '../components/icons/OntologyIcon';
 import ThemeToggle from '../components/ThemeToggle';
 import { Card, CardBody } from '../components/ui/Card';
 import { useAuth } from '../context/AuthContext';
@@ -63,7 +63,7 @@ interface GuideStep {
   title: string;
   subtitle: string;
   whenToUse: string;
-  icon: typeof Upload;
+  icon: ComponentType<{ className?: string }>;
   accent: string;
   kind?: 'screenshot' | 'engine-diagram';
   image: string;
@@ -305,7 +305,7 @@ const STEPS: GuideStep[] = [
     title: 'Curate standardized ontology terms & CURIEs',
     subtitle: 'Categorical values map locally against NCIt, UBERON, MONDO, and EFO corpora with verified codes.',
     whenToUse: 'Switch to Ontology after Schema to approve pending terms (< 90%) or search local corpora for exact CURIEs.',
-    icon: Tags,
+    icon: OntologyIcon,
     accent: 'bg-teal-50 text-teal-600 dark:bg-teal-500/15 dark:text-teal-300',
     image: stepOntologyImg,
     imageAlt: 'Ontology tab showing progress KPIs, resolved values preview, status filters, and grouped ontology terms with CURIEs',
