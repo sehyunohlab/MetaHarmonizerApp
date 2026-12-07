@@ -1,4 +1,4 @@
-fastapi==0.165.0
+fastapi==0.165.1
 starlette==1.10.0
 # Pin opentelemetry-api to 1.45.2 (fixes CVE-2026-126360 and stays below 1.46.0,
 # whose _logs.get_logger() signature change breaks fastapi 0.143.0 telemetry).
@@ -6,12 +6,12 @@ opentelemetry-api==1.45.3
 uvicorn[standard]==0.55.0
 python-multipart==0.0.34
 pydantic==2.14.4
-pydantic-settings==2.16.3
+pydantic-settings==2.16.4
 pandas==2.3.3
 rapidfuzz==3.14.7
 numpy==1.26.4
 sentence-transformers==5.7.0
-transformers==5.25.0
+transformers==5.26.0
 # Docker images preinstall the hash-pinned 2.14.0+cpu wheel for their
 # architecture; keep this compatibility floor synchronized with Dockerfile.
 torch>=2.14.0
