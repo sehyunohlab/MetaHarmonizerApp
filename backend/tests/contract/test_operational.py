@@ -1,11 +1,15 @@
-"""Operational-contract tests: error envelope, request-id, pagination (spec §6.1)."""
+"""Operational-contract tests: error envelope, request-id, pagination (spec §6.1)
+and bounded metrics labels."""
 
 from __future__ import annotations
+
+import uuid
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from app.core.errors import ConflictError
+from app.core.metrics import REQUEST_COUNT, MetricsMiddleware
 from app.core.middleware import REQUEST_ID_HEADER, install_observability
 from app.core.pagination import (
     DEFAULT_LIMIT,
@@ -77,6 +81,31 @@ def test_unhandled_error_is_enveloped_not_leaked():
     body = r.json()
     assert body["error"]["code"] == "INTERNAL_ERROR"
     assert "kaboom" not in body["error"]["message"]  # no internal detail leaked
+
+
+# ── metrics ──────────────────────────────────────────────────────────────────
+def test_unknown_urls_share_one_metrics_label():
+    """Each label set stays in memory for the life of the process, so random
+    URLs must not add one per path."""
+    app = FastAPI()
+    app.add_middleware(MetricsMiddleware)
+
+    @app.get("/probe/{item_id}")
+    async def probe(item_id: str):
+        return {"id": item_id}
+
+    def paths() -> set[str]:
+        return {s.labels["path"] for m in REQUEST_COUNT.collect() for s in m.samples}
+
+    before = paths()
+    client = TestClient(app)
+    for _ in range(50):
+        assert client.get(f"/no-such-page-{uuid.uuid4().hex}").status_code == 404
+    assert client.get("/probe/1").status_code == 200
+    assert client.get("/probe/2").status_code == 200
+
+    assert paths() - before <= {"unmatched", "/probe/{item_id}"}
+    assert "unmatched" in paths()
 
 
 # ── pagination ───────────────────────────────────────────────────────────────

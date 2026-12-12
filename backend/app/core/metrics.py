@@ -40,9 +40,10 @@ QUEUE_DEPTH = Gauge("job_queue_depth", "Pending jobs in the queue.")
 
 def _route_template(request: Request) -> str:
     """Use the matched route path (``/studies/{study_id}``) so cardinality stays
-    bounded instead of exploding per-id."""
+    bounded instead of exploding per-id. URLs no route matches share one label:
+    every label set lives until the process restarts."""
     route = request.scope.get("route")
-    return getattr(route, "path", request.url.path)
+    return getattr(route, "path", "unmatched")
 
 
 class MetricsMiddleware(BaseHTTPMiddleware):
