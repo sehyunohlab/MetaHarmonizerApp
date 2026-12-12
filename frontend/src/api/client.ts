@@ -96,7 +96,7 @@ export type HarmonizeMode = 'both' | 'schema' | 'ontology';
 export interface HarmonizeOptions {
     /** Which mappers to run. Default 'both'. */
     mode?: HarmonizeMode;
-    /** Registered target-schema version to map against. Omit for current. */
+    /** Registered target-schema version to map against; must belong to `targetSchema` when both are set. Omit for current. */
     schemaVersionId?: number;
     /** Engine target schema to map into (GDC / cBioPortal / cMD / …). */
     targetSchema?: string;

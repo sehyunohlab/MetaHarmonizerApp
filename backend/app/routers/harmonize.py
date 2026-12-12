@@ -132,7 +132,8 @@ async def _stream_upload(file: UploadFile, save_path: Path, max_mb: int) -> str:
 async def _resolve_schema(
     db: AsyncSession, schema_version_id: int | None, target_schema: str | None = None
 ):
-    """Resolve the schema version: explicit id, else the chosen target's current,
+    """Resolve the schema version: explicit id (which must belong to
+    ``target_schema`` when both are given), else the chosen target's current,
     else the bundled curated reference."""
     from app.repositories import schema_versions as schema_repo
 
@@ -140,6 +141,12 @@ async def _resolve_schema(
         chosen = await schema_repo.get_by_id(db, schema_version_id)
         if chosen is None:
             raise HTTPException(404, f"Schema version {schema_version_id} not found.")
+        if target_schema and target_schema != chosen.target_schema:
+            raise HTTPException(
+                400,
+                f"Schema version {schema_version_id} belongs to target schema "
+                f"'{chosen.target_schema}', not '{target_schema}'.",
+            )
     else:
         key = target_schema or schema_catalog.default_schema_key()
         chosen = await schema_repo.get_current(db, key)
@@ -404,7 +411,7 @@ async def _submit_harmonize(
             owner_id=owner_id,
             mode=mode,
             ontology_columns=onto_cols or None,
-            target_schema=target_schema,
+            target_schema=effective_target_schema,
             no_egress=effective_no_egress,
         )
     except Exception as exc:  # noqa: BLE001 — storage/queue unreachable: shed load, don't run in-process
@@ -559,8 +566,9 @@ async def harmonize_study(
 
     Returns 202 with a ``job_id``; the pipeline runs off the request path and
     the client follows ``/api/v1/ws/jobs/{study_id}``. ``mode`` is ``both`` /
-    ``schema`` / ``ontology``; ``schema_version_id`` picks the target schema
-    (default current); ``ontology_columns`` scopes the ontology pass;
+    ``schema`` / ``ontology``; ``schema_version_id`` pins a target-schema
+    version (default: the current version of ``target_schema``; 400 when it
+    belongs to another target); ``ontology_columns`` scopes the ontology pass;
     ``no_egress=true`` disables outbound NCI EVS lookups for this run.
     """
     if not file.filename:

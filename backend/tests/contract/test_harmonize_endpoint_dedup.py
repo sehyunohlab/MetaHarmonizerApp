@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.core.settings as settings_mod
 import app.db.session as db_session
-from app.db.models import JobRun, Study, User
+from app.db.models import JobRun, SchemaVersion, Study, User
 
 from _authflow import register_and_login
 
@@ -367,3 +367,48 @@ async def test_schema_only_upload_runs_while_the_ontology_kb_is_missing(env, mon
     assert schema_only.status_code == 202, schema_only.text
     assert with_ontology.status_code == 503
     assert without_schema_model.status_code == 503
+
+
+async def test_schema_version_and_target_schema_must_agree(env, monkeypatch):
+    make_client, domain = env
+    enqueued: list[dict] = []
+
+    async def capture_enqueue(**kwargs):
+        enqueued.append(kwargs)
+
+    import app.routers.harmonize as harmonize_mod
+
+    monkeypatch.setattr(harmonize_mod, "enqueue_harmonize", capture_enqueue)
+    async with db_session.SessionLocal() as s:
+        version = SchemaVersion(
+            target_schema="gdc",
+            label=f"pin-{uuid.uuid4().hex[:8]}",
+            source_path=str(harmonize_mod.CURATED_PATH),
+        )
+        s.add(version)
+        await s.commit()
+        version_id = version.id
+
+    async with make_client() as c:
+        user = await register_and_login(c, f"target-pin@{domain}")
+        headers = {"Authorization": f"Bearer {user['access_token']}"}
+
+        async def submit(csv: bytes, **form):
+            return await c.post(
+                "/api/v1/harmonize",
+                headers=headers,
+                files={"file": ("study.csv", csv, "text/csv")},
+                data={"mode": "schema", "schema_version_id": str(version_id), **form},
+            )
+
+        mismatched = await submit(b"SEX\nMale\n", target_schema="cmd")
+        matching = await submit(b"SEX\nMale\n", target_schema="gdc")
+        version_only = await submit(b"SEX\nFemale\n")
+
+    assert mismatched.status_code == 400, mismatched.text
+    assert "belongs to target schema 'gdc'" in mismatched.json()["error"]["message"]
+    assert matching.status_code == 202, matching.text
+    assert version_only.status_code == 202, version_only.text
+    # The worker gets the version's target, never a raw value it would pair
+    # with another schema's alias and value dictionaries.
+    assert [job["target_schema"] for job in enqueued] == ["gdc", "gdc"]
