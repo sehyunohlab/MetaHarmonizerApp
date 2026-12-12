@@ -410,6 +410,65 @@ async def test_finished_jobs_are_neither_rerun_nor_failed_again(env, hung_pipeli
     assert await _outcome(done) == ("succeeded", "review", 0)
 
 
+async def test_worker_runs_learned_schema_rules_only_within_the_runs_ontology_scope(
+    env, monkeypatch, tmp_path
+):
+    from app.repositories import learned_decisions as ld_repo
+    from app.services import learned_apply
+    from app.workers import tasks
+
+    _make_client, domain = env
+    # A column no other test uploads, so the stub's proposals stay out of their cache.
+    column = f"col_{uuid.uuid4().hex[:8]}"
+    upload = tmp_path / "study.csv"
+    upload.write_text(f"{column}\nMale\n")
+    remapped: list[str] = []
+
+    def schema_pipeline(*_args, **_kwargs):
+        return {
+            "schema_results": [{"raw_column": column, "matched_field": "notes"}],
+            "onto_results": [], "cache_schema_results": [],
+            "mode": "both", "columns": 1, "rows": 1, "ontology_values": 0,
+            "schema_cache_hit": False, "ontology_cache_hit": False,
+        }
+
+    async def record_rerun(_db, **kwargs):
+        remapped.append(kwargs["raw_column"])
+
+    monkeypatch.setattr(tasks, "SessionLocal", db_session.SessionLocal)
+    monkeypatch.setattr(tasks, "_run_pipeline", schema_pipeline)
+    monkeypatch.setattr(learned_apply, "rerun_column_ontology", record_rerun)
+    async with db_session.SessionLocal() as s:
+        owner = User(email=f"rules@{domain}", name="rules", role="curator",
+                     is_active=True, email_verified=True, password_hash="x")
+        s.add(owner)
+        await s.flush()
+        await ld_repo.record_personal(
+            s, owner_id=owner.id, kind="schema", source_key=ld_repo.schema_key(column),
+            decision="accept", target_field="sex",
+        )
+        await s.commit()
+        owner_id = owner.id
+
+    async def remapped_columns(mode: str, ontology_columns: list[str] | None) -> list[str]:
+        study_id = f"jobtest_{uuid.uuid4().hex[:8]}"
+        job_id = await _seed_job(study_id)
+        remapped.clear()
+        await tasks.run_harmonize(
+            job_id=job_id, study_id=study_id, file_path=str(upload), suffix=".csv",
+            curated_path=str(upload), owner_id=owner_id, mode=mode,
+            ontology_columns=ontology_columns,
+        )
+        assert (await _outcome(job_id))[0] == "succeeded"
+        return list(remapped)
+
+    # The rule re-maps its column's values only where the run's ontology pass would.
+    assert await remapped_columns("schema", None) == []
+    assert await remapped_columns("both", ["another column"]) == []
+    assert await remapped_columns("both", [column]) == [column]
+    assert await remapped_columns("both", None) == [column]
+
+
 # ── cancel flags ──────────────────────────────────────────────────────────────
 async def test_cancel_flag_roundtrip(env):
     from app.core import jobs as jobcore
