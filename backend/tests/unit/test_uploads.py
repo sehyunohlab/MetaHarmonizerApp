@@ -1,4 +1,5 @@
-"""Upload byte-size guard tests (spec §6.4). No row/column ceilings exist."""
+"""Upload guard tests: byte size (spec §6.4), stored-row caps, parsing off the
+event loop, and the sample run's target schema."""
 
 from __future__ import annotations
 
@@ -88,3 +89,38 @@ def test_retry_delay_is_exponential(monkeypatch):
 
     assert tasks.retry_delay_sec(1) == 30
     assert tasks.retry_delay_sec(2) == 60
+
+
+@pytest.mark.asyncio
+async def test_sample_run_uses_the_chosen_target_and_rejects_unknown_ones(tmp_path, monkeypatch):
+    submitted: dict = {}
+
+    async def _capacity():
+        return True
+
+    async def _submit(**kwargs):
+        submitted.update(kwargs)
+        return "accepted"
+
+    monkeypatch.setattr(harmonize_router, "UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr(harmonize_router, "has_capacity", _capacity)
+    monkeypatch.setattr(harmonize_router, "_submit_harmonize", _submit)
+
+    async def run(target_schema: str):
+        return await harmonize_router.harmonize_public_sample(
+            "microbiome_demo",
+            mode="schema",
+            target_schema=target_schema,
+            no_egress=True,
+            user=SimpleNamespace(id=1, is_anonymous=True),
+            db_session=object(),
+        )
+
+    assert await run("gdc") == "accepted"
+    assert submitted["target_schema"] == "gdc"
+
+    submitted.clear()
+    with pytest.raises(HTTPException) as exc:
+        await run("not_a_schema")
+    assert exc.value.status_code == 400
+    assert submitted == {}

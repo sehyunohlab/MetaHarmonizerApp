@@ -185,7 +185,7 @@ export default function UploadPage() {
     try {
       const res = await runPublicSample(sample.id, {
         mode: 'both',
-        targetSchema: sample.target_schema,
+        targetSchema: selectedSchemaKey || undefined,
         noEgress: effectiveNoEgress,
       });
       setCurrentStudyId(res.study_id);

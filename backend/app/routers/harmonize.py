@@ -478,6 +478,8 @@ async def harmonize_public_sample(
     """Run a bundled public sample dataset through the real harmonization pipeline."""
     meta, sample_path = _sample_record(sample_id)
     mode = _validate_mode(mode)
+    if target_schema and not schema_catalog.is_valid_schema(target_schema):
+        raise HTTPException(400, f"Unknown target schema '{target_schema}'.")
     chosen_target = target_schema or meta.get("target_schema")
     if chosen_target and not schema_catalog.is_valid_schema(chosen_target):
         chosen_target = None
