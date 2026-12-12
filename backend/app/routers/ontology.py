@@ -214,10 +214,10 @@ async def search_ontology(
     q = query.strip().lower()
     if not q:
         return []
-    entries, by_term, by_id = _get_search_index()
+    # Resolve the index in the worker thread: it is rebuilt when the corpus files change.
     ranked = await anyio.to_thread.run_sync(
         lambda: _rank_search_candidates(
-            q, entries, by_term, by_id, ontology=ontology, limit=limit
+            q, *_get_search_index(), ontology=ontology, limit=limit
         )
     )
     return [
@@ -288,6 +288,16 @@ def _is_term_like(value: str) -> bool:
     return True
 
 
+# Matching one value scans the whole term index (~50 ms per value with 80k
+# terms), so a call checks at most this many distinct values, those on the most
+# rows first. Each user may have one call queued or running, and two calls run
+# at a time: every extra CPU-bound thread delays each event-loop wake-up by
+# about one 5 ms GIL switch interval (measured locally).
+SUGGEST_MAX_VALUES = 200
+_suggest_limiter = anyio.CapacityLimiter(2)
+_suggesting: set[int] = set()
+
+
 @router.post("/suggest/{study_id}")
 async def suggest_ontology_terms(
     study_id: str,
@@ -301,28 +311,55 @@ async def suggest_ontology_terms(
     ontology term, search the in-memory ontology index and, when the best hit
     clears ``threshold``, return it keyed by mapping id. Computing this
     server-side avoids the client firing one HTTP request per value (which both
-    hammers the rate limiter and is an N+1)."""
-    ensure_study_visible(await studies_repo.get_study(db, study_id), user)
+    hammers the rate limiter and is an N+1). One call checks at most
+    ``SUGGEST_MAX_VALUES`` distinct values, those on the most rows first;
+    ``unchecked`` counts the rest. A caller whose previous call is still queued
+    or running gets 429."""
+    if user.id in _suggesting:
+        raise HTTPException(
+            status_code=429,
+            detail="Your previous suggestion search is still running. Try again when it finishes.",
+            headers={"Retry-After": "10"},
+        )
+    _suggesting.add(user.id)
+    try:
+        ensure_study_visible(await studies_repo.get_study(db, study_id), user)
 
-    rows = await ontology_repo.get_ontology_mappings(db, study_id)
+        rows = await ontology_repo.get_ontology_mappings(db, study_id)
+        # Hand the pooled connection back before waiting for the matching below.
+        await db.close()
 
-    # Distinct term-like raw values among unmatched rows → best index match once.
-    distinct: dict[str, list[int]] = {}
-    for r in rows:
-        term = r.get("curator_term") or r.get("ontology_term")
-        if term:
-            continue  # already matched
-        raw = str(r.get("raw_value", ""))
-        if not _is_term_like(raw):
-            continue
-        distinct.setdefault(raw.lower().strip(), []).append(r["id"])
+        # Distinct term-like raw values among unmatched rows → best index match once.
+        distinct: dict[str, list[int]] = {}
+        for r in rows:
+            term = r.get("curator_term") or r.get("ontology_term")
+            if term:
+                continue  # already matched
+            raw = str(r.get("raw_value", ""))
+            if not _is_term_like(raw):
+                continue
+            distinct.setdefault(raw.lower().strip(), []).append(r["id"])
 
+        suggestions, unchecked = await anyio.to_thread.run_sync(
+            _suggest, distinct, threshold, limiter=_suggest_limiter
+        )
+    finally:
+        _suggesting.discard(user.id)
+    return {
+        "study_id": study_id,
+        "count": len(suggestions),
+        "suggestions": suggestions,
+        "unchecked": unchecked,
+    }
+
+
+def _suggest(distinct: dict[str, list[int]], threshold: float) -> tuple[dict[str, dict], int]:
+    """Confident index matches for the most frequent values, keyed by mapping
+    id, and how many rarer values were left unchecked."""
+    busiest = sorted(distinct.items(), key=lambda item: -len(item[1]))[:SUGGEST_MAX_VALUES]
     suggestions: dict[str, dict] = {}
-    cache: dict[str, tuple[dict, float] | None] = {}
-    for value_key, ids in distinct.items():
-        if value_key not in cache:
-            cache[value_key] = _best_index_match(value_key)
-        match = cache[value_key]
+    for value_key, ids in busiest:
+        match = _best_index_match(value_key)
         if not match:
             continue
         entry, score = match
@@ -334,8 +371,7 @@ async def suggest_ontology_terms(
                 "ontology_id": entry["ontology_id"],
                 "score": round(score, 3),
             }
-
-    return {"study_id": study_id, "count": len(suggestions), "suggestions": suggestions}
+    return suggestions, len(distinct) - len(busiest)
 
 
 @router.post("/mappings/{mapping_id}/accept", response_model=OntologyMappingOut)

@@ -13,6 +13,7 @@ import shutil
 import uuid
 from pathlib import Path
 
+import anyio
 import pandas as pd
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import PlainTextResponse
@@ -226,7 +227,8 @@ async def _submit_harmonize(
         chosen_schema, curated_path = await _resolve_schema(
             db_session, schema_version_id, target_schema
         )
-        shape_df = _read_shape(save_path, suffix)
+        # Parsing a large upload takes seconds: keep it off the event loop.
+        shape_df = await anyio.to_thread.run_sync(_read_shape, save_path, suffix)
         _enforce_row_cap(shape_df, user)
     except Exception:
         save_path.unlink(missing_ok=True)

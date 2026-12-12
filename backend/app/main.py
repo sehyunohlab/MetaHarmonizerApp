@@ -105,6 +105,9 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
     redoc_url=None,
+    # Refuse larger bodies before they are read, so before auth runs; the extra
+    # MiB covers the form fields around a MAX_UPLOAD_MB file.
+    max_body_size=(settings.max_upload_mb + 1) * 1024 * 1024,
 )
 
 # Request-id + unified error envelope (spec §6.1).

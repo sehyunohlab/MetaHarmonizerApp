@@ -6,6 +6,7 @@ only via repository tests or not yet covered by direct HTTP contracts:
   - POST /api/v1/admin/users/{id}/approve-admin & /reject-admin
   - POST /api/v1/admin/users/{id}/logout (force-revoke all active sessions)
   - POST & DELETE /api/v1/admin/schema-aliases/entry (+ duplicate 409, export)
+  - POST & GET /api/v1/admin/schema-aliases (dictionary upload + status)
   - POST /api/v1/admin/schema-versions/{id}/promote
   - GET  /api/v1/admin/learned-decisions/candidates & /shared
   - POST /api/v1/admin/learned-decisions/promote, /review (dismiss/promote), /unpromote
@@ -13,6 +14,7 @@ only via repository tests or not yet covered by direct HTTP contracts:
 
 from __future__ import annotations
 
+import threading
 import uuid
 
 import httpx
@@ -261,6 +263,33 @@ async def test_admin_alias_entry_lifecycle_and_schema_version_promote(admin_env)
         v1 = next((v for v in versions if v["label"] == "v1"), None)
         if v1:
             await c.post(f"/api/v1/admin/schema-versions/{v1['id']}/promote", headers=hdr)
+
+
+async def test_admin_alias_dictionary_upload_is_parsed_off_the_event_loop(admin_env, monkeypatch):
+    make_client, domain, _, _ = admin_env
+    parsed_on_loop: list[bool] = []
+    alias_rows = admin_router._alias_rows
+
+    def spy(raw: bytes):
+        parsed_on_loop.append(threading.current_thread() is threading.main_thread())
+        return alias_rows(raw)
+
+    monkeypatch.setattr(admin_router, "_alias_rows", spy)
+    async with make_client() as c:
+        admin = await register_and_login(c, f"root@{domain}")
+        hdr = {"Authorization": f"Bearer {admin['access_token']}"}
+
+        uploaded = await c.post(
+            "/api/v1/admin/schema-aliases",
+            files={"file": ("aliases.csv", b"field,aliases\nsex,gender|sex at birth\n", "text/csv")},
+            headers=hdr,
+        )
+        status = await c.get("/api/v1/admin/schema-aliases", headers=hdr)
+
+    assert uploaded.status_code == 201, uploaded.text
+    assert uploaded.json() == {"present": True, "alias_count": 2, "field_count": 1}
+    assert status.json() == {"present": True, "alias_count": 2, "field_count": 1}
+    assert parsed_on_loop == [False]
 
 
 async def test_admin_learned_decisions_candidates_promote_review_and_unpromote(admin_env):

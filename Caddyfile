@@ -10,6 +10,11 @@
 	# Backend: REST + WebSocket (Caddy proxies WS upgrades transparently).
 	@api path /api/* /healthz /readyz /metrics
 	handle @api {
+		# Refuse oversized bodies at the edge. Keep MAX_REQUEST_BODY above
+		# MAX_UPLOAD_MB plus 1 MiB of form overhead.
+		request_body {
+			max_size {$MAX_REQUEST_BODY:60MB}
+		}
 		reverse_proxy api:8000
 	}
 
