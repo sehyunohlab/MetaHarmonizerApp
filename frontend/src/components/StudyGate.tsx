@@ -12,6 +12,7 @@ import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Loader2, AlertCircle, Ban, Upload } from 'lucide-react';
 import type { Study } from '../api/types';
+import { nextPollDelay } from '../lib/jobPolling';
 import { Card, CardBody } from './ui/Card';
 import Button from './ui/Button';
 import PageHeader from './ui/PageHeader';
@@ -34,13 +35,24 @@ export default function StudyGate({ study, title, icon }: { study: Study; title:
 
     // While the study is still processing, poll the studies list so this gate
     // resolves to the real page automatically when harmonization completes.
+    // Back off while the status is unchanged; pause while the tab is hidden.
     useEffect(() => {
         if (!inFlight) return;
-        const id = setInterval(() => {
+        let polls = 0;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const refresh = () => {
+            clearTimeout(timer);
+            if (document.hidden) return;
             qc.invalidateQueries({ queryKey: ['studies'] });
-        }, 2500);
-        return () => clearInterval(id);
-    }, [inFlight, qc]);
+            timer = setTimeout(refresh, nextPollDelay(polls++));
+        };
+        document.addEventListener('visibilitychange', refresh);
+        timer = setTimeout(refresh, nextPollDelay(polls++));
+        return () => {
+            clearTimeout(timer);
+            document.removeEventListener('visibilitychange', refresh);
+        };
+    }, [inFlight, status, qc]);
 
     return (
         <div className="space-y-6">
