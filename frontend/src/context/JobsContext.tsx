@@ -32,6 +32,7 @@ import { toast } from 'sonner';
 import { useAuth } from './AuthContext';
 import { useNotifications } from './NotificationsContext';
 import { cancelJob as apiCancelJob, getJobStatus } from '../api/jobs';
+import { deletedStudyIds } from '../lib/jobPolling';
 
 export type JobPhase = 'queued' | 'processing' | 'done' | 'failed' | 'cancelled';
 
@@ -258,9 +259,10 @@ export function JobsProvider({ children }: { children: ReactNode }) {
             // so collecting side-effects (notifications) inside it would leave
             // this list empty when we read it below. jobsRef.current is the
             // latest committed state, so it's a safe source of truth here.
+            const gone = deletedStudyIds(active.map((j) => j.studyId), results);
             const prev = jobsRef.current;
             const justFinished: TrackedJob[] = [];
-            const next = prev.map((j) => {
+            const next = prev.filter((j) => !gone.has(j.studyId)).map((j) => {
                 const r = results.find(
                     (x) => x.status === 'fulfilled' && x.value.id === j.studyId,
                 );
