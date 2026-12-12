@@ -28,8 +28,9 @@ from app.db.models import LearnedDecision, LearnedDecisionDismissal
 _COLLAPSE = re.compile(r"[\s\W_]+")
 
 # Values keep '+'/'-' (clinically significant: ER+ vs ER-, PR+/PR-, HER2+/HER2-,
-# blood type O+/O-). Collapse only whitespace, underscore, and other punctuation.
-_COLLAPSE_VALUE = re.compile(r"(?:[^\w+-]|_)+")
+# blood type O+/O-) and comparison symbols (<18 vs >18, >=65 vs >65, ≤5 vs ≥5).
+# Collapse only whitespace, underscore, and other punctuation.
+_COLLAPSE_VALUE = re.compile(r"(?:[^\w+<>=≤≥-]|_)+")
 
 
 def normalize(value: str | None) -> str:
@@ -39,8 +40,9 @@ def normalize(value: str | None) -> str:
 
 
 def normalize_value(value: str | None) -> str:
-    """Normalize an ontology *value*, preserving '+'/'-' so clinically opposite
-    values (e.g. ER+ vs ER-) never collapse to the same KB key."""
+    """Normalize an ontology *value*, preserving '+'/'-' and comparison symbols
+    so clinically opposite values (ER+ vs ER-, <18 vs >18) never collapse to
+    the same KB key."""
     if not value:
         return ""
     return _COLLAPSE_VALUE.sub(" ", value.strip().lower()).strip()
@@ -54,8 +56,9 @@ def schema_key(raw_column: str) -> str:
 def ontology_key(field_name: str, raw_value: str) -> str:
     """Lookup key for an ontology (value) decision: ``field::value`` normalized.
 
-    The value uses ``normalize_value`` (keeps '+'/'-') so clinically opposite
-    values like ER+ / ER- can't share a learned-decision key.
+    The value uses ``normalize_value`` (keeps '+'/'-' and comparison symbols) so
+    clinically opposite values like ER+ / ER- or <18 / >18 can't share a
+    learned-decision key.
     """
     return f"{normalize(field_name)}::{normalize_value(raw_value)}"
 
