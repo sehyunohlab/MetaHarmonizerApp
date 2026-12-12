@@ -312,7 +312,7 @@ export default function UploadPage() {
               <CardBody className="flex items-start gap-3 p-3.5">
                 <AlertCircle className="mt-0.5 h-5 w-5 text-rose-600 dark:text-rose-400" />
                 <div>
-                  <h3 className="text-sm font-semibold text-rose-900 dark:text-rose-200">Harmonization failed</h3>
+                  <h3 className="text-sm font-semibold text-rose-900 dark:text-rose-200">Couldn't start harmonization</h3>
                   <p className="mt-0.5 text-sm text-rose-700 dark:text-rose-300">{error}</p>
                 </div>
               </CardBody>
@@ -585,7 +585,7 @@ export default function UploadPage() {
               <CardBody className="flex items-start gap-3 p-4">
                 <AlertCircle className="mt-0.5 h-5 w-5 text-rose-600 dark:text-rose-400" />
                 <div>
-                  <h3 className="text-sm font-semibold text-rose-900 dark:text-rose-200">Harmonization failed</h3>
+                  <h3 className="text-sm font-semibold text-rose-900 dark:text-rose-200">Couldn't start harmonization</h3>
                   <p className="mt-0.5 text-sm text-rose-700 dark:text-rose-300">{error}</p>
                 </div>
               </CardBody>

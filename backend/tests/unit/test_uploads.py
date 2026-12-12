@@ -1,5 +1,5 @@
-"""Upload guard tests: byte size (spec §6.4), stored-row caps, parsing off the
-event loop, and the sample run's target schema."""
+"""Upload guard tests: byte size (spec §6.4), stored-row caps, file parsing
+(off the event loop), and the sample run's target schema."""
 
 from __future__ import annotations
 
@@ -89,6 +89,35 @@ def test_retry_delay_is_exponential(monkeypatch):
 
     assert tasks.retry_delay_sec(1) == 30
     assert tasks.retry_delay_sec(2) == 60
+
+
+def test_upload_with_data_rows_is_read(tmp_path):
+    upload = tmp_path / "cohort.tsv"
+    upload.write_bytes(b"sex\tage\nFemale\t61\n")
+
+    assert len(harmonize_router._read_shape(upload, ".tsv")) == 1
+
+
+@pytest.mark.parametrize(
+    ("content", "status", "message"),
+    [
+        (b"sex,age,site\n", 400, "column names but no data rows"),
+        (b"sex,age,site\nF,61,lung\nM,\"47,colon\nF,55,skin\n", 422, 'Line 3 opens a quote (")'),
+        (b"sex,age,site\nF,61,lung\n\nM,47,colon,extra\n", 422, "Line 4 has 4 fields but the header has 3"),
+        (b"", 422, "The file is empty."),
+        ("sex,site\nF,caf\xe9\n".encode("latin-1"), 422, "isn't UTF-8"),
+    ],
+)
+def test_unusable_upload_is_rejected_with_a_readable_reason(tmp_path, content, status, message):
+    upload = tmp_path / "cohort.csv"
+    upload.write_bytes(content)
+
+    with pytest.raises(HTTPException) as exc:
+        harmonize_router._read_shape(upload, ".csv")
+
+    assert exc.value.status_code == status
+    assert message in exc.value.detail
+    assert "Error tokenizing" not in exc.value.detail
 
 
 @pytest.mark.asyncio

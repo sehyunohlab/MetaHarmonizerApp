@@ -9,6 +9,7 @@ from __future__ import annotations
 from functools import lru_cache
 import hashlib
 import logging
+import re
 import shutil
 import uuid
 from pathlib import Path
@@ -150,12 +151,38 @@ async def _resolve_schema(
     return chosen, curated_path
 
 
+_UNCLOSED_QUOTE = re.compile(r"EOF inside string starting at row (\d+)")
+_FIELD_COUNT = re.compile(r"Expected (\d+) fields in line (\d+), saw (\d+)")
+_FIX_AND_RETRY = "Fix the file and upload again."
+
+
+def _unreadable_file_message(exc: Exception) -> str:
+    """A short reason, with the file's 1-based line number, for a failed parse."""
+    if match := _UNCLOSED_QUOTE.search(str(exc)):
+        # pandas numbers this row from 0 at the header line.
+        line = int(match.group(1)) + 1
+        return f'Line {line} opens a quote (") that is never closed. {_FIX_AND_RETRY}'
+    if match := _FIELD_COUNT.search(str(exc)):
+        expected, line, found = match.groups()
+        return f"Line {line} has {found} fields but the header has {expected}. {_FIX_AND_RETRY}"
+    if isinstance(exc, pd.errors.EmptyDataError):
+        return "The file is empty."
+    if isinstance(exc, UnicodeDecodeError):
+        return "The file isn't UTF-8 text. Save it as UTF-8 and upload again."
+    return "The file couldn't be read as a comma- or tab-separated table."
+
+
 def _read_shape(save_path: Path, suffix: str) -> pd.DataFrame:
     sep = "\t" if suffix in (".tsv", ".txt") else ","
     try:
-        return pd.read_csv(save_path, sep=sep, low_memory=False)
+        shape_df = pd.read_csv(save_path, sep=sep, low_memory=False)
     except Exception as exc:
-        raise HTTPException(422, f"Failed to parse file: {exc}")
+        raise HTTPException(422, _unreadable_file_message(exc)) from exc
+    if shape_df.empty:
+        raise HTTPException(
+            400, "The file has column names but no data rows. Add at least one row and upload again."
+        )
+    return shape_df
 
 
 def _effective_upload_mb(user: User) -> int:

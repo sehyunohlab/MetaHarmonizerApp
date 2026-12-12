@@ -105,7 +105,9 @@ To try the pipeline immediately without preparing a file, choose **Run sample**
 on one of the bundled de-identified public datasets (or **Download CSV** to
 inspect it first). The sample maps to the target standard selected above it.
 
-Select **Run harmonization**. The job continues on the server if you change
+Select **Run harmonization**. A file with no data rows, or one that cannot be
+read as a table, is rejected at once with the reason and, where there is one,
+the line to fix. The job continues on the server if you change
 pages or refresh the browser. Its progress remains in the jobs tray. A failed
 job shows an error and can be submitted again after correcting the input.
 
