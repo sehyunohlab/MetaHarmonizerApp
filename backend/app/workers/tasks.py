@@ -393,6 +393,8 @@ async def run_harmonize(
                 target_schema=(
                     None if study.get("schema_version_id") else target_schema
                 ),
+                mode=mode,
+                ontology_columns=ontology_columns,
             )
             await session.commit()
         if n_kb:

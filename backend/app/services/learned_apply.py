@@ -42,12 +42,18 @@ async def apply_learned_decisions(
     owner_id: int | None,
     *,
     target_schema: str | None = None,
+    mode: str = "both",
+    ontology_columns: list[str] | None = None,
 ) -> int:
     """Pre-apply remembered decisions to ``study_id``'s pending mappings.
 
     Scoped to the study's ``target_schema`` so rules learned on one standard
     never collide when harmonizing against another. Anonymous sessions do not
     participate in persistent Personal/Shared learned knowledge.
+
+    ``mode`` and ``ontology_columns`` are the run's options: a schema rule
+    re-maps its column's values only where the run's ontology pass would have
+    (never in a ``"schema"`` run, nor for columns outside the chosen scope).
 
     Returns the number of rows the KB touched. The caller commits.
     """
@@ -114,7 +120,10 @@ async def apply_learned_decisions(
         )
         applied += 1
 
+    scope = {c.strip() for c in (ontology_columns or []) if c and c.strip()}
     for mapping, new_field in schema_sync:
+        if mode == "schema" or (scope and mapping.get("raw_column") not in scope):
+            continue
         await rerun_column_ontology(
             db,
             study_id=study_id,
