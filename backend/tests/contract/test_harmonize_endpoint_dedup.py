@@ -329,3 +329,41 @@ async def test_missing_ontology_bundle_is_rejected_before_upload(env, monkeypatc
 
     assert response.status_code == 503
     assert "knowledge-base bundle is not ready" in response.json()["error"]["message"]
+
+
+async def test_schema_only_upload_runs_while_the_ontology_kb_is_missing(env, monkeypatch):
+    _make_client, domain = env
+    from app.engine_adapter import _ontology
+    from app.main import app
+
+    schema_model_missing = False
+
+    def kb_error(*, ontology=True):
+        if ontology or schema_model_missing:
+            return "The ontology knowledge-base bundle is not ready."
+        return None
+
+    monkeypatch.setattr(_ontology, "runtime_asset_error", kb_error)
+    upload = {"files": {"file": ("study.csv", b"SEX\nFemale\n", "text/csv")}}
+
+    # The full app, so every middleware in front of the router is exercised.
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        user = await register_and_login(client, f"kb-schema-only@{domain}")
+        headers = {"Authorization": "Bearer " + user["access_token"]}
+        schema_only = await client.post(
+            "/api/v1/harmonize", headers=headers, data={"mode": "schema"}, **upload
+        )
+        with_ontology = await client.post(
+            "/api/v1/harmonize", headers=headers, data={"mode": "both"}, **upload
+        )
+        # Every mode needs the schema model.
+        schema_model_missing = True
+        without_schema_model = await client.post(
+            "/api/v1/harmonize", headers=headers, data={"mode": "schema"}, **upload
+        )
+
+    assert schema_only.status_code == 202, schema_only.text
+    assert with_ontology.status_code == 503
+    assert without_schema_model.status_code == 503

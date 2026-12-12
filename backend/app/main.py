@@ -132,8 +132,10 @@ app.add_middleware(
 )
 
 # Added last so it is outermost: reject before any inner middleware or FastAPI
-# can parse/spool a harmonization multipart body.
-app.add_middleware(EngineReadinessMiddleware, readiness_error=engine_status.runtime_asset_error)
+# can parse/spool a harmonization multipart body. The mode is in that body, so
+# only the schema model every mode needs is checked here; the route gates the
+# ontology assets for `both`/`ontology` runs.
+app.add_middleware(EngineReadinessMiddleware, readiness_error=engine_status.schema_runtime_error)
 
 # Register routers
 app.include_router(health.router)

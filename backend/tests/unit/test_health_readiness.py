@@ -29,7 +29,7 @@ def test_ontology_readiness_reports_missing_assets(monkeypatch) -> None:
 def test_kb_inspection_is_reused_for_a_minute(monkeypatch) -> None:
     monkeypatch.setenv("ENGINE_IMPL", "metaharmonizer")
     monkeypatch.setenv("ONTOLOGY_ENGINE", "1")
-    monkeypatch.setattr(_ontology, "_asset_check", None)
+    monkeypatch.setattr(_ontology, "_asset_checks", {})
     clock = [100.0]
     inspected_at: list[float] = []
 
@@ -42,12 +42,13 @@ def test_kb_inspection_is_reused_for_a_minute(monkeypatch) -> None:
 
     assert health._check_ontology_kb() == (False, "error: incomplete (1 required asset(s) missing)")
     clock[0] += 59
+    assert engine_status.schema_runtime_error() is not None  # an upload's pre-body check
     assert engine_status.runtime_asset_error() is not None  # an upload's check
-    assert inspected_at == [100.0]
+    assert inspected_at == [100.0, 159.0]
 
     clock[0] += 1
     assert _ontology.runtime_asset_issues() == ["missing FAISS index"]
-    assert inspected_at == [100.0, 160.0]
+    assert inspected_at == [100.0, 159.0, 160.0]
 
 
 class _Connection:
