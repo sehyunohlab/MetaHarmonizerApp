@@ -28,7 +28,9 @@ de-identified public samples in one click or upload your own de-identified
 CSV/TSV (with conservative guest size/row limits), review schema and ontology
 mappings, preview changes, and download all harmonized outputs including SSSOM
 TSV. Create a free account when you want persistent studies and Personal/Shared
-learned curation rules.
+learned curation rules. Leaving guest mode (**Sign in** or **Create account**)
+deletes the guest studies and uploaded files at once, and nothing carries over
+to the account, so download the exports you need first.
 
 If you forget your password, use **Forgot password?** and follow the emailed
 link. Sessions expire after a period of inactivity; signing in again restores

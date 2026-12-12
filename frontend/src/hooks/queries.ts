@@ -14,6 +14,12 @@ export function useServerConfig() {
   });
 }
 
+/** When guest studies are deleted, from the server's guest TTL: "after 24 hours". */
+export function useGuestLifetime(): string {
+  const ttl = useServerConfig().data?.anonymous_session_ttl_hours;
+  return ttl ? `after ${ttl} ${ttl === 1 ? 'hour' : 'hours'}` : 'when the guest session expires';
+}
+
 /** Shared, cached studies list — used by every review/quality/export page. */
 export function useStudies() {
   return useQuery<Study[]>({

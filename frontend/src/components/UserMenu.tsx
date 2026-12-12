@@ -16,7 +16,12 @@ export default function UserMenu() {
   if (!user) return null;
 
   const handleLogout = async () => {
-    await logout();
+    try {
+      await logout();
+    } catch {
+      toast.error("Couldn't sign out. Try again.");
+      return;
+    }
     navigate('/login');
   };
 
