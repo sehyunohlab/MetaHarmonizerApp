@@ -48,13 +48,14 @@
 ## 3. Cross-Study Decision-Reuse Ablation (Study 1 -> N)
 
 - Studies: **10** (oracle: `frozen_corpus_consensus_oracle`)
+- Conflicts, Micro F1 and Error Rate: not measured. Without external ground truth the oracle is the engine's own highest-confidence target per column, so scoring against it would only measure self-agreement. Real accuracy requires re-running with external ground truth (`--ground-truth`).
 
 | Regime | Total Cols | Pending (Raw) | KB Reused (Schema) | Manual Needed | Pending Reduction | Studies 6-10 Reduction | KB Reused (Onto) | Conflicts | Micro F1 | Error Rate |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `off` | 569 | 524 | 0 | 524 | 0.0% | 0.0% | 0/5185 | 0 | 1.0000 | 0.0000 |
-| `personal` | 569 | 524 | 67 | 457 | 12.79% | 17.87% | 344/5185 | 0 | 1.0000 | 0.0000 |
-| `personal_two_curators` | 569 | 524 | 38 | 486 | 7.25% | 3.86% | 264/5185 | 0 | 1.0000 | 0.0000 |
-| `shared` | 569 | 524 | 67 | 457 | 12.79% | 17.87% | 344/5185 | 0 | 1.0000 | 0.0000 |
+| `off` | 569 | 524 | 0 | 524 | 0.0% | 0.0% | 0/5185 | n/a | n/a | n/a |
+| `personal` | 569 | 524 | 67 | 457 | 12.79% | 17.87% | 344/5185 | n/a | n/a | n/a |
+| `personal_two_curators` | 569 | 524 | 38 | 486 | 7.25% | 3.86% | 264/5185 | n/a | n/a | n/a |
+| `shared` | 569 | 524 | 67 | 457 | 12.79% | 17.87% | 344/5185 | n/a | n/a | n/a |
 
 - Cross-schema collision audit (`omicsmlprepo_cbio` vs `cmd`): **2** overlapping normalized keys would collide without `target_schema` scoping → **0** collisions with scoped KB.
 
