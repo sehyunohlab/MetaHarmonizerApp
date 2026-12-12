@@ -9,7 +9,8 @@ name: Knowledge Base Refresh
 # optional `UMLS_API_KEY` repo secret to add synonym enrichment.
 #
 # Republishing changes the bundle's sha256, so the job opens a PR bumping
-# KB_BUNDLE_SHA256 in .env.example — merge it to keep integrity checks valid.
+# KB_BUNDLE_SHA256 in .env.example. Production installs the bundle only once
+# that PR is merged (scripts/deploy_kb_bundle.sh reads the pin from main).
 # When GitHub won't let Actions open PRs, it opens an issue whose link opens
 # that PR in one click instead (scripts/open_automation_pr.sh).
 #
@@ -595,7 +596,7 @@ jobs:
           git add .env.example
           git commit -m "chore(kb): bump KB_BUNDLE_SHA256 after KB refresh"
           git push --force -u origin "$BR"
-          echo "[This KB refresh]($RUN_URL) republished \`kb-latest\`. New sha256: \`${SHA}\`. Merge to keep the download integrity check in sync." > "$RUNNER_TEMP/pr_body.md"
+          echo "[This KB refresh]($RUN_URL) republished \`kb-latest\`. New sha256: \`${SHA}\`. Merging this PR rolls the bundle out: production installs only the bundle pinned on main, within the hour." > "$RUNNER_TEMP/pr_body.md"
           PR_URL=$(bash scripts/open_automation_pr.sh --base main --head "$BR" \
             --title "Refresh KB bundle (bump sha256)" \
             --body-file "$RUNNER_TEMP/pr_body.md" --supersede kb-refresh/sha-)

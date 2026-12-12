@@ -19,9 +19,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The real engine (heavy: torch + sentence-transformers). Omit for the mock
-# engine used in tests and demos (ENGINE_IMPL=mock).
-engine = ["metaharmonizer"]
+# No engine extra: the real engine is the wheel vendored in backend/vendor/,
+# installed with the backend's requirements (see README). It is not on PyPI.
 dev = ["pytest>=8.0"]
 
 [project.scripts]

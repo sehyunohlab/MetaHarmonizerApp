@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import logging
+import sys
 from types import SimpleNamespace
 
 import pytest
 
 from app.core import email as email_service
 from app.core import hibp
+from app.core.settings import settings
 from app.routers import admin
 from scripts import seed_account
 
@@ -67,6 +69,32 @@ async def test_seed_account_never_prints_password(monkeypatch, capsys):
     output = capsys.readouterr().out
     assert "Account created" in output
     assert password not in output
+
+
+@pytest.mark.parametrize(
+    ("base_url", "refused"), [("https://harmonizer.example.org", True), ("http://localhost:5173", False)]
+)
+def test_seed_account_refuses_a_published_password_on_an_internet_facing_deployment(
+    monkeypatch, base_url, refused
+):
+    seeded: list[tuple] = []
+
+    async def fake_seed(*args):
+        seeded.append(args)
+
+    monkeypatch.setattr(settings, "app_base_url", base_url)
+    monkeypatch.setattr(settings, "cookie_secure", False)
+    monkeypatch.setattr(seed_account, "seed", fake_seed)
+    monkeypatch.setattr(
+        sys, "argv", ["seed_account", "--email", "admin@example.org", "--password", "ChangeMe!2026"]
+    )
+
+    if refused:
+        with pytest.raises(SystemExit):
+            seed_account.main()
+    else:
+        seed_account.main()
+    assert bool(seeded) is not refused
 
 
 def test_schema_upload_path_is_generated_inside_store(monkeypatch, tmp_path):

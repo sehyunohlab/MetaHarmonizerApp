@@ -13,6 +13,8 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -22,6 +24,8 @@ GIB = 1024**3
 COMPOSE_FILES = ("docker-compose.yml", "docker-compose.prod.yml")
 CORE_SERVICES = ("api", "worker", "postgres", "redis")
 KB_KEYS = ("ENGINE_CACHE_VOLUME", "CORPUS_DATA_VOLUME", "HF_CACHE_VOLUME")
+# What Compose names the KB volumes when .env names none (docker-compose.yml).
+KB_DEFAULT_VOLUMES = ("metaharmonizer_engine_cache", "metaharmonizer_corpus_data", "metaharmonizer_hf_cache")
 
 
 def run(command: list[str], *, timeout: int = 60) -> str:
@@ -200,6 +204,20 @@ def deployment_minutes(state_dir: Path, *, now: float | None = None) -> float | 
 
 def deployment_pause_limit_minutes() -> float:
     return float(os.getenv("OPS_DEPLOY_PAUSE_MAX_MINUTES", "60"))
+
+
+@contextmanager
+def deploy_lock(lock_file: Path) -> Iterator[bool]:
+    """Hold the deploy tools' flock for the block; ``False`` if one of them has it."""
+    import fcntl  # Linux only, like the deploy tools that share this lock
+
+    with lock_file.open("a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held = True
+        except BlockingIOError:
+            held = False
+        yield held
 
 
 def database_metrics(repo: Path) -> dict[str, int]:
@@ -432,19 +450,37 @@ def docker_storage() -> dict[str, dict[str, int]]:
 CACHE_VOLUME_MARKERS = ("engine_cache", "hf_cache", "corpus_data")
 
 
+def retained_kb_volumes() -> set[str]:
+    """The KB volume sets to keep: the current one and those deploy_kb_bundle.sh retains."""
+    env = parse_env(Path(".env"))  # main() runs from the repository root
+    keep = {env.get(key) or default for key, default in zip(KB_KEYS, KB_DEFAULT_VOLUMES)}
+    state = Path(os.getenv("KB_DEPLOY_STATE_DIR", Path.home() / ".local/state/metaharmonizer/kb-deploy"))
+    previous = state / "previous-volumes"
+    if previous.exists():
+        keep.update(previous.read_text(encoding="utf-8").split())
+    releases = state / "releases"
+    if releases.exists():
+        for sha in releases.read_text(encoding="utf-8").split():
+            keep.update(f"metaharmonizer_{marker}_{sha}" for marker in CACHE_VOLUME_MARKERS)
+    return keep
+
+
 def reclaim_orphaned_cache_volumes() -> list[str]:
     """Remove regenerable cache volumes no container references any more.
 
     Compose renames these volumes when the bundle hash changes, leaving the old
-    copy behind; nothing else reclaims them.
+    copy behind; nothing else reclaims them. The KB sets the updater keeps stay
+    even when unused: the previous release (its rollback) and the current one,
+    which nothing references while a deployment has stopped the stack.
     """
     try:
+        keep = retained_kb_volumes()
         listed = run(["docker", "volume", "ls", "--format", "{{.Name}}"], timeout=120)
     except Exception:  # noqa: BLE001 — housekeeping must never fail the check
         return []
     removed: list[str] = []
     for name in (n.strip() for n in listed.splitlines()):
-        if not name or not any(marker in name for marker in CACHE_VOLUME_MARKERS):
+        if not name or name in keep or not any(marker in name for marker in CACHE_VOLUME_MARKERS):
             continue
         try:
             if run(["docker", "ps", "-a", "--filter", f"volume={name}", "-q"], timeout=120).strip():
@@ -466,19 +502,23 @@ def reclaim_storage(
     Tagged images are deliberately kept so the previously deployed release stays
     available for rollback. ``cap_build_cache`` additionally trims the cache to a
     fixed budget, which is what actually reclaims space when the cache is recent
-    but the filesystem is already under pressure.
+    but the filesystem is already under pressure. The deploy lock is held
+    throughout, so no rollout can stage KB volumes mid-prune; while a deployment
+    holds it, volumes are left alone.
     """
     age = build_cache_max_age_hours or int(os.getenv("OPS_BUILD_CACHE_MAX_AGE_HOURS", "168"))
     container_age = int(os.getenv("OPS_CONTAINER_PRUNE_MAX_AGE_HOURS", "24"))
-    before = docker_storage()
-    run(["docker", "container", "prune", "-f", "--filter", f"until={container_age}h"], timeout=300)
-    run(["docker", "image", "prune", "-f"], timeout=600)
-    run(["docker", "builder", "prune", "-f", "--filter", f"until={age}h"], timeout=900)
-    if cap_build_cache:
-        keep = os.getenv("OPS_BUILD_CACHE_KEEP_GB", "2")
-        run(["docker", "builder", "prune", "-f", f"--keep-storage={keep}GB"], timeout=900)
-    removed_volumes = reclaim_orphaned_cache_volumes()
-    after = docker_storage()
+    lock_file = Path(os.getenv("OPS_DEPLOY_LOCK_FILE", str(DEPLOY_LOCK_FILE)))
+    with deploy_lock(lock_file) as held:
+        before = docker_storage()
+        run(["docker", "container", "prune", "-f", "--filter", f"until={container_age}h"], timeout=300)
+        run(["docker", "image", "prune", "-f"], timeout=600)
+        run(["docker", "builder", "prune", "-f", "--filter", f"until={age}h"], timeout=900)
+        if cap_build_cache:
+            keep = os.getenv("OPS_BUILD_CACHE_KEEP_GB", "2")
+            run(["docker", "builder", "prune", "-f", f"--keep-storage={keep}GB"], timeout=900)
+        removed_volumes = reclaim_orphaned_cache_volumes() if held else []
+        after = docker_storage()
     freed = {
         kind: max(values["size_bytes"] - after.get(kind, values)["size_bytes"], 0)
         for kind, values in before.items()
@@ -545,14 +585,9 @@ def release_storage(repo: Path, state_dir: Path) -> dict[str, Any]:
     previous_path = state_dir.parent / "kb-deploy" / "previous-volumes"
     previous_names = previous_path.read_text(encoding="utf-8").splitlines() if previous_path.exists() else []
     if not previous_names and any(re.search(r"_[0-9a-f]{12}$", name) for name in current_names):
-        defaults = (
-            "metaharmonizer_engine_cache",
-            "metaharmonizer_corpus_data",
-            "metaharmonizer_hf_cache",
-        )
         available = set(run(["docker", "volume", "ls", "--format", "{{.Name}}"] ).splitlines())
-        if all(name in available for name in defaults):
-            previous_names = list(defaults)
+        if all(name in available for name in KB_DEFAULT_VOLUMES):
+            previous_names = list(KB_DEFAULT_VOLUMES)
 
     def measure(names: list[str]) -> dict[str, Any]:
         volumes = {name: volume_size(name) for name in names if name}

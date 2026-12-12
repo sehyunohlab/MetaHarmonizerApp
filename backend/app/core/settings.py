@@ -21,6 +21,19 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # The value shipped in .env.example — rejected at boot so a real deployment can
 # never run with a publicly-known signing key.
 _PLACEHOLDER_JWT_SECRET = "change-me-in-prod-min-32-bytes-long-string"
+# Every other JWT secret published in this repository (.env.public.example, the
+# dev compose override and run_dashboard.ps1, CI). Anyone could sign tokens with
+# them, so an internet-facing deployment refuses them too.
+_PUBLISHED_JWT_SECRETS = frozenset(
+    {
+        "CHANGE_ME_AT_LEAST_32_BYTES_LONG_RANDOM",
+        "dev-secret-key-at-least-32-bytes-long-please",
+        "test-secret-key-at-least-32-bytes-long!!",
+        "ci-smoke-secret-key-at-least-32-bytes-long!!",
+        "ci-external-db-secret-key-at-least-32-bytes!!",
+        "ci-production-config-secret-at-least-32-bytes",
+    }
+)
 
 # A harmonize job fails itself this many seconds before arq's hard timeout
 # (JOB_HARD_TIMEOUT_SEC) cancels it, leaving time to record the failure.
@@ -225,6 +238,17 @@ class Settings(BaseSettings):
                 "AUTH_MODE=none is not allowed for an internet-facing deployment "
                 "(https APP_BASE_URL / COOKIE_SECURE set). Use AUTH_MODE=jwt in "
                 "production; AUTH_MODE=none is only for local/self-host use."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _reject_published_jwt_secret(self):
+        if self.is_production_like and self.jwt_secret in _PUBLISHED_JWT_SECRETS:
+            raise ValueError(
+                "JWT_SECRET is a value published in the repository, so anyone could sign "
+                "tokens with it. An internet-facing deployment (https APP_BASE_URL / "
+                "COOKIE_SECURE set) needs a strong random value "
+                "(e.g. `python -c \"import secrets;print(secrets.token_urlsafe(48))\"`)."
             )
         return self
 

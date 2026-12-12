@@ -123,7 +123,7 @@ jobs:
               print(f'- \`{k}\`: {ver} ({v[\"fields\"]} fields)')
           ")
 
-          BODY=$(cat <<EOF
+          cat > "$RUNNER_TEMP/pr_body.md" <<EOF
           Automated sync of target schemas from [\`shbrief/MetaHarmonizerSchemaRegistry@${SHORT}\`](https://github.com/shbrief/MetaHarmonizerSchemaRegistry/commit/${NEW_SHA}).
 
           ### Synced schemas
@@ -132,9 +132,7 @@ jobs:
           ### Next step after merge
           If any \`*_schema.csv\` dictionary changed, merging this PR automatically triggers **Knowledge Base Refresh** (\`schema_only=true\`) to rebuild the updated per-field ontology corpora into \`kb-latest\`.
           EOF
-          )
 
-          bash scripts/open_automation_pr.sh \
-            "$BRANCH" \
-            "chore(schemas): sync target schemas to MetaHarmonizerSchemaRegistry@${SHORT}" \
-            "$BODY"
+          bash scripts/open_automation_pr.sh --base main --head "$BRANCH" \
+            --title "chore(schemas): sync target schemas to MetaHarmonizerSchemaRegistry@${SHORT}" \
+            --body-file "$RUNNER_TEMP/pr_body.md"
