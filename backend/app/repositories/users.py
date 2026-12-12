@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User
@@ -66,10 +66,15 @@ async def create_user(
     return user
 
 
-async def set_email_verified(db: AsyncSession, user: User) -> None:
-    """Mark a user's email as confirmed (idempotent)."""
-    user.email_verified = True
-    await db.flush()
+async def set_email_verified(db: AsyncSession, user: User) -> bool:
+    """Mark a user's email as confirmed. True only for the call that changed it,
+    so concurrent verifications act on the transition once."""
+    result = await db.execute(
+        update(User)
+        .where(User.id == user.id, User.email_verified.is_(False))
+        .values(email_verified=True)
+    )
+    return result.rowcount == 1
 
 
 async def set_password(db: AsyncSession, user: User, password_hash: str) -> None:

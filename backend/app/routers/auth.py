@@ -211,6 +211,36 @@ async def _clear_failures(email: str) -> None:
         pass
 
 
+# ── Account email: per-recipient cooldown + approval notices ─────────────────
+async def _within_email_cap(user: User) -> bool:
+    """Claim this address's email cooldown (one email per 3600/N seconds); False
+    while it runs. Refused requests don't extend it, so nobody can keep a
+    victim's inbox blocked. Fail-open if Redis is unavailable."""
+    limit = settings.emails_per_recipient_per_hour
+    if limit <= 0:
+        return True
+    key = f"email:recipient:{user.email.lower()}"
+    try:
+        claimed = await get_redis().set(key, 1, nx=True, ex=max(1, 3600 // limit))
+    except Exception as exc:  # noqa: BLE001 — fail open on Redis hiccup
+        logger.warning("Email cooldown check skipped (redis unavailable): %s", exc)
+        return True
+    if not claimed:
+        logger.warning("Email cooldown active for user %s; not sending", user.id)
+    return bool(claimed)
+
+
+async def _notify_admins_if_pending(db: AsyncSession, user: User) -> None:
+    """Tell admins an account awaits approval. Called once its address is
+    verified, so unverified signups can't spam them."""
+    if user.approved or not user.is_active:
+        return
+    for admin_email in await users_repo.list_admin_emails(db):
+        await send_admin_new_signup_email(
+            to=admin_email, applicant_email=user.email, applicant_name=user.name
+        )
+
+
 # ── Routes ───────────────────────────────────────────────────────────────────
 @router.post("/register", response_model=MessageResponse, status_code=201)
 async def register(
@@ -259,10 +289,6 @@ async def register(
     if approved:
         message = "Account created. Check your email to verify your address before signing in."
     else:
-        for admin_email in await users_repo.list_admin_emails(db):
-            await send_admin_new_signup_email(
-                to=admin_email, applicant_email=user.email, applicant_name=user.name
-            )
         message = (
             "Account created. Verify your email — then an administrator will approve "
             "your account before you can sign in."
@@ -323,9 +349,9 @@ async def verify_email(
     user = await users_repo.get_by_id(db, int(payload.get("sub", 0)))
     if not user:
         raise InvalidTokenError("This verification link is invalid.")
-    if not user.email_verified:
-        await users_repo.set_email_verified(db, user)
+    if await users_repo.set_email_verified(db, user):
         await db.commit()
+        await _notify_admins_if_pending(db, user)
     return MessageResponse(message="Email verified. You can now sign in.")
 
 
@@ -337,7 +363,7 @@ async def resend_verification(
     """Resend the verification email. Always returns the same message so it
     can't be used to probe which addresses are registered."""
     user = await users_repo.get_by_email(db, body.email)
-    if user and not user.email_verified:
+    if user and not user.email_verified and await _within_email_cap(user):
         token = create_email_verify_token(user_id=user.id, email=user.email)
         await send_verification_email(to=user.email, name=user.name, token=token)
     return MessageResponse(
@@ -353,7 +379,7 @@ async def forgot_password(
     """Send a password-reset link. Always returns the same message regardless of
     whether the address exists (no account enumeration)."""
     user = await users_repo.get_by_email(db, body.email)
-    if user and user.password_hash:
+    if user and user.password_hash and await _within_email_cap(user):
         token = create_password_reset_token(
             user_id=user.id, password_hash=user.password_hash
         )
@@ -387,11 +413,12 @@ async def reset_password(
         raise InvalidTokenError("This reset link is invalid or has already been used.")
     await users_repo.set_password(db, user, hash_password(body.password))
     # Verifying via a reset also confirms control of the inbox.
-    if not user.email_verified:
-        await users_repo.set_email_verified(db, user)
+    newly_verified = await users_repo.set_email_verified(db, user)
     await sessions_repo.revoke_all_for_user(db, user.id)
     await api_tokens_repo.revoke_all_for_user(db, user.id)
     await db.commit()
+    if newly_verified:
+        await _notify_admins_if_pending(db, user)
     return MessageResponse(message="Password updated. You can now sign in.")
 
 

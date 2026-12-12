@@ -8,6 +8,7 @@ Skips if Postgres is unreachable.
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 
 import httpx
@@ -18,6 +19,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 import app.core.settings as settings_mod
 import app.db.session as db_session
 from app.db.models import User
+from app.repositories import users as users_repo
 
 pytestmark = pytest.mark.asyncio
 
@@ -430,3 +432,134 @@ async def test_forgot_password_unknown_email_is_silent(client):
         )
     # No account enumeration: same 200 + message whether or not the user exists.
     assert r.status_code == 200
+
+
+async def test_reset_and_verification_mail_is_capped_per_recipient(client, monkeypatch):
+    make_client, domain, _ = client
+    sent: list[str] = []
+
+    async def _capture(*, to, name, token):
+        sent.append(to)
+
+    monkeypatch.setattr("app.routers.auth.send_verification_email", _capture)
+    monkeypatch.setattr("app.routers.auth.send_password_reset_email", _capture)
+    monkeypatch.setattr(settings_mod.settings, "emails_per_recipient_per_hour", 1)
+    email, ghost = f"flood@{domain}", f"ghost@{domain}"
+    async with await make_client() as c:
+        await _register(c, f"admin@{domain}")
+        await _register(c, email)  # curator, not verified yet
+        sent.clear()
+        forgot = [
+            await c.post("/api/v1/auth/forgot-password", json={"email": email})
+            for _ in range(2)
+        ]
+        resend = await c.post("/api/v1/auth/resend-verification", json={"email": email})
+        ghost_forgot = await c.post("/api/v1/auth/forgot-password", json={"email": ghost})
+        ghost_resend = await c.post(
+            "/api/v1/auth/resend-verification", json={"email": ghost}
+        )
+        # Both endpoints share one cooldown per address.
+        assert sent == [email]
+        # Sent, refused and unknown-address requests look the same.
+        assert {r.status_code for r in [*forgot, resend, ghost_forgot, ghost_resend]} == {200}
+        assert forgot[0].json() == forgot[1].json() == ghost_forgot.json()
+        assert resend.json() == ghost_resend.json()
+
+        def redis_down():
+            raise RuntimeError("redis unavailable")
+
+        monkeypatch.setattr("app.routers.auth.get_redis", redis_down)
+        await c.post("/api/v1/auth/forgot-password", json={"email": email})
+    assert sent == [email, email]  # fails open, like the rate limiter
+
+
+async def test_refused_requests_do_not_extend_the_email_cooldown(client, monkeypatch):
+    make_client, domain, _ = client
+    sent: list[str] = []
+
+    async def _capture(*, to, name, token):
+        sent.append(to)
+
+    monkeypatch.setattr("app.routers.auth.send_password_reset_email", _capture)
+    # 1800 an hour = one email every 2 seconds.
+    monkeypatch.setattr(settings_mod.settings, "emails_per_recipient_per_hour", 1800)
+    email = f"victim@{domain}"
+    async with await make_client() as c:
+        await _register(c, email)
+
+        async def forgot():
+            r = await c.post("/api/v1/auth/forgot-password", json={"email": email})
+            assert r.status_code == 200
+
+        await forgot()
+        start = time.monotonic()
+        while time.monotonic() - start < 1.2:  # someone keeps asking meanwhile
+            await forgot()
+            await asyncio.sleep(0.2)
+        assert sent == [email]
+        await asyncio.sleep(max(0.0, 2.5 - (time.monotonic() - start)))
+        await forgot()
+    assert sent == [email, email]
+
+
+async def test_admins_hear_of_a_pending_signup_only_once_it_is_verified(
+    client, monkeypatch
+):
+    make_client, domain, SessionLocal = client
+    links: dict[str, str] = {}
+    notified: list[str] = []
+
+    async def _capture_link(*, to, name, token):
+        links[to] = token  # latest verification or reset link per address
+
+    async def _capture_notice(*, to, applicant_email, applicant_name):
+        notified.append(applicant_email)
+
+    monkeypatch.setattr("app.routers.auth.send_verification_email", _capture_link)
+    monkeypatch.setattr("app.routers.auth.send_password_reset_email", _capture_link)
+    monkeypatch.setattr("app.routers.auth.send_admin_new_signup_email", _capture_notice)
+    trusted = f"trusted@{domain}"
+    by_link, by_reset, rejected = (
+        f"{name}@untrusted-{domain}" for name in ("link", "reset", "rejected")
+    )
+    async with await make_client() as c:
+        await _register(c, f"admin@{domain}")
+        for email in (trusted, by_link, by_reset, rejected):
+            assert (await _register(c, email)).status_code == 201
+        assert notified == []
+        async with SessionLocal() as s:
+            await s.execute(
+                sa.update(User).where(User.email == rejected).values(is_active=False)
+            )
+            await s.commit()
+
+        # Approved and deactivated accounts aren't announced.
+        for email in (trusted, rejected):
+            r = await c.post("/api/v1/auth/verify-email", json={"token": links[email]})
+            assert r.status_code == 200, r.text
+        # Parallel clicks on one link announce the account once, even when every
+        # click reads the account before any of them commits.
+        real_get_by_id = users_repo.get_by_id
+
+        async def slow_get_by_id(db, user_id):
+            user = await real_get_by_id(db, user_id)
+            await asyncio.sleep(0.5)
+            return user
+
+        with monkeypatch.context() as m:
+            m.setattr(users_repo, "get_by_id", slow_get_by_id)
+            clicks = await asyncio.gather(
+                *(
+                    c.post("/api/v1/auth/verify-email", json={"token": links[by_link]})
+                    for _ in range(5)
+                )
+            )
+        assert {r.status_code for r in clicks} == {200}
+        # Confirming the inbox through a password reset counts as verifying.
+        await c.post("/api/v1/auth/forgot-password", json={"email": by_reset})
+        r = await c.post(
+            "/api/v1/auth/reset-password",
+            json={"token": links[by_reset], "password": "new-pass-456"},
+        )
+        assert r.status_code == 200, r.text
+    assert notified == [by_link, by_reset]
