@@ -15,6 +15,7 @@ import math
 import os
 from functools import lru_cache
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 import pandas as pd
@@ -94,18 +95,34 @@ def engine_enabled() -> bool:
     return os.getenv("ONTOLOGY_ENGINE", "0").strip().lower() in {"1", "true", "yes", "on"}
 
 
+# The public /readyz probe and every upload ask for this, and one inspection
+# runs a COUNT(*) per KB table, so its result is reused for a minute. KB
+# rollouts recreate the api and worker containers anyway.
+_ASSET_CHECK_TTL_SEC = 60.0
+_asset_check: tuple[float, bool, list[str]] | None = None
+
+
 def runtime_asset_issues() -> list[str]:
     """Return missing production KB assets without constructing the engine."""
+    global _asset_check
     if not runtime_engine_required():
         return []
     try:
         ontology_required = runtime_ontology_required()
-        return installed_kb_issues(
-            require_engine_db=ontology_required,
-            require_ontology_model=ontology_required,
-            require_schema_model=True,
-            tuples=REQUIRED_ONTOLOGY_TUPLES if ontology_required else (),
-        )
+        checked = _asset_check
+        if (
+            checked is None
+            or checked[1] != ontology_required
+            or monotonic() - checked[0] >= _ASSET_CHECK_TTL_SEC
+        ):
+            issues = installed_kb_issues(
+                require_engine_db=ontology_required,
+                require_ontology_model=ontology_required,
+                require_schema_model=True,
+                tuples=REQUIRED_ONTOLOGY_TUPLES if ontology_required else (),
+            )
+            checked = _asset_check = (monotonic(), ontology_required, issues)
+        return list(checked[2])
     except Exception as exc:  # noqa: BLE001 - readiness must return a diagnosis
         return [f"could not inspect ontology assets: {type(exc).__name__}: {exc}"]
 
