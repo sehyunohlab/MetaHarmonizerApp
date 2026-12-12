@@ -418,7 +418,7 @@ async def test_worker_runs_learned_schema_rules_only_within_the_runs_ontology_sc
     from app.workers import tasks
 
     _make_client, domain = env
-    # A column no other test uploads, so the stub's proposals stay out of their cache.
+    # A column no other test uploads, so their cached proposals can't change this run.
     column = f"col_{uuid.uuid4().hex[:8]}"
     upload = tmp_path / "study.csv"
     upload.write_text(f"{column}\nMale\n")
