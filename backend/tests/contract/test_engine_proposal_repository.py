@@ -62,3 +62,39 @@ async def test_engine_proposals_upsert_and_version_scope(database_url):
             assert count == 2
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_engine_proposals_exceed_one_statement_parameter_limit(database_url):
+    # asyncpg allows 32,767 bind parameters per statement: one INSERT fits about
+    # 5,400 proposals and one IN list about 32,700 keys.
+    engine = create_async_engine(database_url, poolclass=sa.pool.NullPool)
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    stored = {f"value-{i}": {"term": i} for i in range(6_000)}
+    keys = [*stored, *(f"missing-{i}" for i in range(27_000))]
+    try:
+        async with maker() as db:
+            await proposals.upsert_many(
+                db,
+                scope_key="ontology:large",
+                kind="ontology",
+                proposals=stored,
+                engine_version="0.4.1",
+            )
+            await db.commit()
+
+            found = await proposals.lookup(
+                db, scope_key="ontology:large", kind="ontology", keys=keys
+            )
+            await db.commit()
+
+            assert found == stored
+            used_once = await db.scalar(
+                sa.select(sa.func.count()).select_from(EngineProposal).where(
+                    EngineProposal.scope_key == "ontology:large",
+                    EngineProposal.use_count == 1,
+                )
+            )
+            assert used_once == 6_000
+    finally:
+        await engine.dispose()
