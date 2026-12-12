@@ -30,7 +30,6 @@ export default function LoginPage() {
     setStartingGuest(true);
     try {
       await startGuestSession();
-      toast.success('Guest workspace ready — run a sample or upload a de-identified file.');
       navigate('/upload', { replace: true });
     } catch (err) {
       const msg =
@@ -49,8 +48,7 @@ export default function LoginPage() {
     setNeedsVerify(false);
     setSubmitting(true);
     try {
-      const user = await login(email, password, remember);
-      toast.success(`Welcome back, ${user.name || user.email}`);
+      await login(email, password, remember);
       navigate(from, { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.code === 'EMAIL_NOT_VERIFIED') {
@@ -74,7 +72,6 @@ export default function LoginPage() {
     setResending(true);
     try {
       await resendVerification(email);
-      toast.success('Verification email sent. Check your inbox.');
       setNeedsVerify(false);
     } catch {
       toast.error('Could not send the email. Please try again.');

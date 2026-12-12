@@ -43,9 +43,8 @@ export function SchemaVersionsCard() {
 
   const uploadM = useMutation({
     mutationFn: () => adminUploadSchemaVersion(activeTarget, label.trim(), file!, true),
-    onSuccess: (v) => {
+    onSuccess: () => {
       invalidate();
-      toast.success(`Schema ${v.label} uploaded and promoted`);
       setLabel('');
       setFile(null);
       if (fileRef.current) fileRef.current.value = '';
@@ -55,9 +54,8 @@ export function SchemaVersionsCard() {
 
   const promoteM = useMutation({
     mutationFn: adminPromoteSchemaVersion,
-    onSuccess: (v) => {
+    onSuccess: () => {
       invalidate();
-      toast.success(`Schema ${v.label} is now current`);
     },
     onError: (e: any) => toast.error(e?.message ?? 'Could not promote version'),
   });

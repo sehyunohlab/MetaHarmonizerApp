@@ -55,7 +55,6 @@ export default function ProfilePage() {
     mutationFn: revokeSession,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['sessions'] });
-      toast.success('Session revoked');
     },
     onError: () => toast.error('Could not revoke session'),
   });
@@ -66,7 +65,6 @@ export default function ProfilePage() {
       setNewToken(t);
       setCopied(false);
       qc.invalidateQueries({ queryKey: ['tokens'] });
-      toast.success('API token created');
     },
     onError: () => toast.error('Could not create token'),
   });
@@ -75,16 +73,18 @@ export default function ProfilePage() {
     mutationFn: revokeApiToken,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['tokens'] });
-      toast.success('Token revoked');
     },
     onError: () => toast.error('Could not revoke token'),
   });
 
   const copyToken = async () => {
     if (!newToken) return;
-    await navigator.clipboard.writeText(newToken.token);
-    setCopied(true);
-    toast.success('Copied to clipboard');
+    try {
+      await navigator.clipboard.writeText(newToken.token);
+      setCopied(true);
+    } catch {
+      toast.error('Could not copy the token. Select it and copy it manually.');
+    }
   };
 
   if (!user) return null;

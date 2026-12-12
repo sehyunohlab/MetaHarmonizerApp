@@ -169,7 +169,6 @@ export default function UploadPage() {
         rowCount: res.row_count,
         columnCount: res.column_count,
       });
-      toast.success(`Harmonizing ${res.study_name} — progress shows below.`);
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : 'Upload failed';
       setError(msg);
@@ -196,7 +195,6 @@ export default function UploadPage() {
         rowCount: res.row_count,
         columnCount: res.column_count,
       });
-      toast.success(`Harmonizing sample "${sample.name}" — progress shows below.`);
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : 'Could not run sample dataset';
       setError(msg);

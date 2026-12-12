@@ -116,7 +116,6 @@ export function useOntologyReviewState() {
         ids.forEach((id) => delete rest[id]);
         return rest;
       });
-      toast.success(`Applied ${term}${ids.length > 1 ? ` to ${ids.length} values` : ''}`);
       setEditState(null);
       setSearchResults([]);
       setSearchQuery('');
@@ -224,11 +223,9 @@ export function useOntologyReviewState() {
       }
       setSuggestions(next);
       const n = Object.keys(next).length;
-      if (n === 0) toast(suggestionSummary(n, unchecked));
-      else {
-        setShowUnmatched(true);
-        toast.success(suggestionSummary(n, unchecked));
-      }
+      if (n > 0) setShowUnmatched(true);
+      // Only the most frequent values are checked: say when some were skipped.
+      if (unchecked > 0) toast.warning(suggestionSummary(n, unchecked));
     } catch (error) {
       // 429: this user's previous search is still running on the server.
       toast.error(
@@ -263,9 +260,6 @@ export function useOntologyReviewState() {
         ids.forEach((t) => delete rest[t.id]);
         return rest;
       });
-      toast.success(
-        `Applied ${s.term}${ids.length > 1 ? ` to ${ids.length} values` : ''}`,
-      );
     } catch {
       toast.error('Could not apply the term.');
     } finally {

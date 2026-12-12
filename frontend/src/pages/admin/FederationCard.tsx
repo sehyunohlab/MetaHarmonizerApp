@@ -26,9 +26,8 @@ export function FederationCard() {
 
   const importM = useMutation({
     mutationFn: importFederationBundle,
-    onSuccess: (result) => {
+    onSuccess: () => {
       refresh();
-      toast.success(`Staged ${result.mapping_count} shared decisions for review`);
     },
     onError: (error: any) => toast.error(error?.message ?? 'Could not import bundle'),
   });
@@ -36,7 +35,6 @@ export function FederationCard() {
     mutationFn: approveFederationImport,
     onSuccess: () => {
       refresh();
-      toast.success('Imported decisions promoted to the shared knowledge base');
     },
     onError: (error: any) => toast.error(error?.message ?? 'Could not approve import'),
   });
@@ -44,7 +42,6 @@ export function FederationCard() {
     mutationFn: rejectFederationImport,
     onSuccess: () => {
       refresh();
-      toast('Federation import rejected');
     },
     onError: (error: any) => toast.error(error?.message ?? 'Could not reject import'),
   });
@@ -59,7 +56,6 @@ export function FederationCard() {
       anchor.download = `${bundle.source_instance}-shared-kb.json`;
       anchor.click();
       URL.revokeObjectURL(url);
-      toast.success(`Downloaded ${bundle.payload.mappings.length} shared decisions`);
     } catch (error: any) {
       toast.error(error?.message ?? 'Could not export shared knowledge');
     }

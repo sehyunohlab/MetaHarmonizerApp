@@ -42,7 +42,6 @@ export default function CompleteStudyButton({
       onSuccess: () => {
         dismiss(studyId);
         setOpen(false);
-        toast.success('Study completed');
         if (redirectTo) navigate(safeInternalPath(redirectTo));
       },
       onError: (err) =>

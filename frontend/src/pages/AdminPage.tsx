@@ -44,60 +44,53 @@ export default function AdminPage() {
 
   const roleM = useMutation({
     mutationFn: ({ id, role }: { id: number; role: Role }) => adminSetRole(id, role),
-    onSuccess: (u) => {
+    onSuccess: () => {
       invalidate();
-      toast.success(`${u.email} is now ${u.role}`);
     },
     onError: (e: any) => toast.error(e?.message ?? 'Could not change role'),
   });
 
   const activeM = useMutation({
     mutationFn: ({ id, isActive }: { id: number; isActive: boolean }) => adminSetActive(id, isActive),
-    onSuccess: (u) => {
+    onSuccess: () => {
       invalidate();
-      toast.success(`${u.email} ${u.is_active ? 'enabled' : 'disabled'}`);
     },
     onError: (e: any) => toast.error(e?.message ?? 'Could not update account'),
   });
 
   const logoutM = useMutation({
     mutationFn: adminForceLogout,
-    onSuccess: () => toast.success('All sessions revoked'),
     onError: () => toast.error('Could not force sign-out'),
   });
 
   const approveM = useMutation({
     mutationFn: adminApproveAdmin,
-    onSuccess: (u) => {
+    onSuccess: () => {
       invalidate();
-      toast.success(`${u.email} is now an admin`);
     },
     onError: (e: any) => toast.error(e?.message ?? 'Could not approve request'),
   });
 
   const rejectM = useMutation({
     mutationFn: adminRejectAdmin,
-    onSuccess: (u) => {
+    onSuccess: () => {
       invalidate();
-      toast(`Admin request for ${u.email} declined`);
     },
     onError: (e: any) => toast.error(e?.message ?? 'Could not decline request'),
   });
 
   const approveAccountM = useMutation({
     mutationFn: adminApproveAccount,
-    onSuccess: (u) => {
+    onSuccess: () => {
       invalidate();
-      toast.success(`${u.email} approved — they can now sign in`);
     },
     onError: (e: any) => toast.error(e?.message ?? 'Could not approve account'),
   });
 
   const rejectAccountM = useMutation({
     mutationFn: adminRejectAccount,
-    onSuccess: (u) => {
+    onSuccess: () => {
       invalidate();
-      toast(`${u.email} rejected`);
     },
     onError: (e: any) => toast.error(e?.message ?? 'Could not reject account'),
   });

@@ -17,14 +17,12 @@ export default function UserMenu() {
 
   const handleLogout = async () => {
     await logout();
-    toast.success('Signed out');
     navigate('/login');
   };
 
   const handleRequestAdmin = async () => {
     try {
       await requestAdmin();
-      toast.success('Admin access requested — an admin will review it.');
     } catch {
       toast.error('Could not send the request. Please try again.');
     }

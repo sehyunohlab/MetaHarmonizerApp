@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Lock, KeyRound, CheckCircle2 } from 'lucide-react';
-import { toast } from 'sonner';
 import AuthLayout from '../components/AuthLayout';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
@@ -33,7 +32,6 @@ export default function ResetPasswordPage() {
     try {
       await resetPassword(token, password);
       setDone(true);
-      toast.success('Password updated.');
     } catch (err) {
       setError(
         err instanceof ApiError
