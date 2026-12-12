@@ -198,12 +198,14 @@ async def test_apply_learned_decisions_prefills_pending(kb_db):
         )).scalar_one()
         assert m.status == "accepted"
         assert m.curator_field == "SEX"
+        assert m.reviewed_by is None  # a rule, not a person, decided it
 
         o = (await s.execute(
             sa.select(OntologyMapping).where(OntologyMapping.study_id == study_id)
         )).scalar_one()
         assert o.status == "accepted"
         assert o.curator_id == "UBERON:0001988"
+        assert o.reviewed_by is None
 
 
 async def test_concurrent_promote_is_idempotent(kb_db):

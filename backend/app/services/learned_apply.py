@@ -4,7 +4,8 @@ After the engine produces a study's mappings, pre-apply any remembered curator
 decisions (personal → shared precedence) so curators stop re-deciding the same
 obvious mappings. Every KB-driven application writes a ``kb_apply`` audit row,
 so it is fully traceable (ADR: "never silent"). Only fresh ``pending`` rows are
-touched — a decision already made on this study is never overwritten.
+touched — a decision already made on this study is never overwritten. A rule,
+not a person, decides these rows, so they record no reviewer (``reviewed_by``).
 """
 
 from __future__ import annotations
@@ -93,7 +94,6 @@ async def apply_learned_decisions(
                 db,
                 m["id"],
                 "rejected",
-                reviewed_by=owner_id,
                 decision_source=source_tag,
             )
             schema_sync.append((m, None))
@@ -104,7 +104,6 @@ async def apply_learned_decisions(
                 m["id"],
                 "accepted",
                 curator_field=target_field or None,
-                reviewed_by=owner_id,
                 decision_source=source_tag,
             )
             schema_sync.append((m, target_field))
@@ -150,7 +149,6 @@ async def apply_learned_decisions(
                 db,
                 o["id"],
                 status="rejected",
-                reviewed_by=owner_id,
                 decision_source=source_tag,
             )
         else:
@@ -160,7 +158,6 @@ async def apply_learned_decisions(
                 status="accepted",
                 curator_term=hit.get("target_term"),
                 curator_id=hit.get("target_id"),
-                reviewed_by=owner_id,
                 decision_source=source_tag,
             )
         await audit_repo.add_audit_entry(

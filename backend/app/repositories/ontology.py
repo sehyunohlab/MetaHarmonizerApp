@@ -29,6 +29,7 @@ def _to_dict(o: OntologyMapping) -> dict:
         "curator_id": o.curator_id,
         "reviewed_at": _iso(o.reviewed_at),
         "reviewed_by": "curator" if o.reviewed_at else None,
+        "reviewed_by_id": o.reviewed_by,
     }
 
 

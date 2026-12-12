@@ -346,6 +346,9 @@ completing the study:
   SEMAPV mapping justifications (`semapv:ManualMappingCuration` for human and
   learned-rule decisions vs `semapv:LexicalMatching` /
   `semapv:SemanticSimilarityThresholdMatching` for automated matches).
+  `author_id` names who decided each mapping (the curator as
+  `mh_actor:user_<id>`, a remembered rule, or the engine); `reviewer_id` is set
+  only for human-confirmed decisions.
 - **Mapping Report (JSON)** records mapping proposals and curator decisions.
 - **Labeled Dataset (CSV or JSONL)** exports accepted mappings with explicit
   `decision_source` provenance (`human`, `personal_rule`, `shared_rule`, or
