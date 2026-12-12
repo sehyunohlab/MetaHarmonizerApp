@@ -1,6 +1,6 @@
-import { Routes, Route, NavLink, Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Routes, Route, NavLink, Link, Navigate, useLocation } from 'react-router-dom';
 import { Upload, Table2, BarChart3, Download, Shield, Activity, BookOpen } from 'lucide-react';
-import { lazy, Suspense, type ComponentType, type ReactNode } from 'react';
+import { lazy, Suspense, useState, type ComponentType, type ReactNode } from 'react';
 import Brand from './components/Brand';
 import UserMenu from './components/UserMenu';
 import NotificationBell from './components/NotificationBell';
@@ -8,8 +8,10 @@ import ThemeToggle from './components/ThemeToggle';
 import ProtectedRoute from './components/ProtectedRoute';
 import OntologyIcon from './components/icons/OntologyIcon';
 import SquaresBackdrop from './components/SquaresBackdrop';
+import type { GuestExitTarget } from './components/GuestExitDialog';
 import { LoadingBlock } from './components/ui/Feedback';
 import { useAuth } from './context/AuthContext';
+import { useGuestLifetime } from './hooks/queries';
 import type { Role } from './api/types';
 
 // Eager: login entry page. Lazy: secondary auth & feature routes (code-split).
@@ -43,6 +45,7 @@ const AdminPage = lazy(loadAdminPage);
 const ActivityPage = lazy(loadActivityPage);
 const AboutPage = lazy(loadAboutPage);
 const GuidePage = lazy(loadGuidePage);
+const GuestExitDialog = lazy(() => import('./components/GuestExitDialog'));
 
 const ROUTE_PREFETCH: Record<string, () => Promise<unknown>> = {
   '/upload': loadUploadPage,
@@ -74,9 +77,8 @@ const NAV_ITEMS: {
   { to: '/export', icon: Download, label: 'Export', end: false },
 ];
 
-function TopNav() {
-  const { hasRole, isGuest, exitGuest } = useAuth();
-  const navigate = useNavigate();
+function TopNav({ onLeaveGuest }: { onLeaveGuest: (target: GuestExitTarget) => void }) {
+  const { hasRole, isGuest } = useAuth();
   const visibleNav = NAV_ITEMS.filter((i) => hasRole(i.minRole ?? 'curator'));
   const isAdmin = hasRole('admin');
   return (
@@ -173,20 +175,14 @@ function TopNav() {
             <>
               <button
                 type="button"
-                onClick={async () => {
-                  await exitGuest();
-                  navigate('/login');
-                }}
+                onClick={() => onLeaveGuest('/login')}
                 className="whitespace-nowrap rounded-xl px-2 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 sm:px-3 sm:py-2 sm:text-sm dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
               >
                 Sign in
               </button>
               <button
                 type="button"
-                onClick={async () => {
-                  await exitGuest();
-                  navigate('/register');
-                }}
+                onClick={() => onLeaveGuest('/register')}
                 className="hidden whitespace-nowrap rounded-xl bg-primary-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-primary-700 sm:inline-block sm:px-3.5 sm:py-2 sm:text-sm"
               >
                 Create account
@@ -253,8 +249,9 @@ function TopNav() {
 }
 
 function AppLayout({ children }: { children: ReactNode }) {
-  const { isGuest, exitGuest } = useAuth();
-  const navigate = useNavigate();
+  const { isGuest } = useAuth();
+  const guestLifetime = useGuestLifetime();
+  const [guestExit, setGuestExit] = useState<GuestExitTarget | null>(null);
   return (
     <div className="relative flex min-h-screen flex-col overflow-x-clip">
       {/* Layered ambient background */}
@@ -262,33 +259,32 @@ function AppLayout({ children }: { children: ReactNode }) {
       <div className="pointer-events-none fixed inset-0 -z-10 bg-mesh-primary" />
       <SquaresBackdrop className="fixed inset-0 -z-10" />
 
-      <TopNav />
+      <TopNav onLeaveGuest={setGuestExit} />
       {isGuest && (
         <div className="border-b border-slate-200/80 bg-slate-100/80 px-4 py-1 text-center text-xs text-slate-600 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-300">
-          <span>Guest workspace (isolated · auto-purged after 24h) — </span>
+          {`Guest workspace: your studies are deleted ${guestLifetime} or when you leave guest mode. Download your exports first. To save future work, `}
           <button
             type="button"
-            onClick={async () => {
-              await exitGuest();
-              navigate('/register');
-            }}
+            onClick={() => setGuestExit('/register')}
             className="font-semibold text-primary-600 hover:underline dark:text-primary-400"
           >
             create an account
           </button>
-          <span> or </span>
+          {' or '}
           <button
             type="button"
-            onClick={async () => {
-              await exitGuest();
-              navigate('/login');
-            }}
+            onClick={() => setGuestExit('/login')}
             className="font-semibold text-primary-600 hover:underline dark:text-primary-400"
           >
             sign in
           </button>
-          <span> to keep studies and personal curation rules.</span>
+          .
         </div>
+      )}
+      {guestExit && (
+        <Suspense fallback={null}>
+          <GuestExitDialog target={guestExit} onStay={() => setGuestExit(null)} />
+        </Suspense>
       )}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-4 sm:px-6 sm:py-5 lg:px-8">
         <Suspense fallback={<LoadingBlock />}>

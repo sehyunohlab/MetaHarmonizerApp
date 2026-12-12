@@ -4,6 +4,7 @@ import OntologyIcon from '../components/icons/OntologyIcon';
 import StudyPicker from '../components/StudyPicker';
 import StudyGate, { isStudyReady } from '../components/StudyGate';
 import { Card, CardBody } from '../components/ui/Card';
+import { ErrorState } from '../components/ui/Feedback';
 import { EditOntologyDialog } from './ontology-review/EditOntologyDialog';
 import { MatchedMappingsList } from './ontology-review/MatchedMappingsList';
 import { ResolvedValuesPreview } from './ontology-review/ResolvedValuesPreview';
@@ -15,10 +16,10 @@ import { useOntologyReviewState } from './ontology-review/useOntologyReviewState
 export default function OntologyReview() {
   const {
     selectedId,
-    studies,
-    studiesLoading,
     selectedStudy,
     loading,
+    loadError,
+    reload,
     busy,
     editState,
     setEditState,
@@ -63,8 +64,6 @@ export default function OntologyReview() {
         title="Ontology review"
         description="Pick a study to review and curate ontology value mappings."
         icon={<OntologyIcon className="h-6 w-6" />}
-        studies={studies}
-        loading={studiesLoading}
         basePath="/ontology"
       />
     );
@@ -72,6 +71,10 @@ export default function OntologyReview() {
 
   if (selectedStudy && !isStudyReady(selectedStudy.status)) {
     return <StudyGate study={selectedStudy} title="Ontology review" icon={<OntologyIcon className="h-6 w-6" />} />;
+  }
+
+  if (loadError) {
+    return <ErrorState title="Couldn't load the ontology mappings" error={loadError} onRetry={reload} />;
   }
 
   return (

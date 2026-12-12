@@ -18,8 +18,9 @@ import PageHeader from '../components/ui/PageHeader';
 import { Card, CardHeader, CardBody } from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
-import { LoadingBlock, EmptyState } from '../components/ui/Feedback';
+import { LoadingBlock, EmptyState, ErrorState } from '../components/ui/Feedback';
 import { useAuth } from '../context/AuthContext';
+import { useGuestLifetime } from '../hooks/queries';
 import {
   createApiToken,
   listApiTokens,
@@ -42,6 +43,7 @@ function timeAgo(iso: string | null): string {
 
 export default function ProfilePage() {
   const { user, isGuest } = useAuth();
+  const guestLifetime = useGuestLifetime();
   const qc = useQueryClient();
 
   const sessions = useQuery({ queryKey: ['sessions'], queryFn: listSessions, enabled: !isGuest });
@@ -55,7 +57,6 @@ export default function ProfilePage() {
     mutationFn: revokeSession,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['sessions'] });
-      toast.success('Session revoked');
     },
     onError: () => toast.error('Could not revoke session'),
   });
@@ -66,7 +67,6 @@ export default function ProfilePage() {
       setNewToken(t);
       setCopied(false);
       qc.invalidateQueries({ queryKey: ['tokens'] });
-      toast.success('API token created');
     },
     onError: () => toast.error('Could not create token'),
   });
@@ -75,16 +75,18 @@ export default function ProfilePage() {
     mutationFn: revokeApiToken,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['tokens'] });
-      toast.success('Token revoked');
     },
     onError: () => toast.error('Could not revoke token'),
   });
 
   const copyToken = async () => {
     if (!newToken) return;
-    await navigator.clipboard.writeText(newToken.token);
-    setCopied(true);
-    toast.success('Copied to clipboard');
+    try {
+      await navigator.clipboard.writeText(newToken.token);
+      setCopied(true);
+    } catch {
+      toast.error('Could not copy the token. Select it and copy it manually.');
+    }
   };
 
   if (!user) return null;
@@ -131,6 +133,8 @@ export default function ProfilePage() {
         <CardBody className="space-y-2">
           {sessions.isLoading ? (
             <LoadingBlock label="Loading sessions…" />
+          ) : sessions.isError && !sessions.data ? (
+            <ErrorState title="Couldn't load sessions" error={sessions.error} onRetry={() => sessions.refetch()} />
           ) : !sessions.data?.length ? (
             <EmptyState title="No active sessions" />
           ) : (
@@ -173,7 +177,7 @@ export default function ProfilePage() {
         <Card>
           <CardBody>
             <p className="text-sm text-slate-600 dark:text-slate-300">
-              You are in an ephemeral guest session (auto-purged after 24 hours). Create a free account to manage sessions, API tokens, and persistent Personal/Shared curation rules.
+              You are in an ephemeral guest session (auto-purged {guestLifetime}). Create a free account to manage sessions, API tokens, and persistent Personal/Shared curation rules.
             </p>
           </CardBody>
         </Card>
@@ -256,6 +260,8 @@ export default function ProfilePage() {
 
           {tokens.isLoading ? (
             <LoadingBlock label="Loading tokens…" />
+          ) : tokens.isError && !tokens.data ? (
+            <ErrorState title="Couldn't load API tokens" error={tokens.error} onRetry={() => tokens.refetch()} />
           ) : !tokens.data?.length ? (
             <EmptyState
               icon={<KeyRound className="h-6 w-6" />}

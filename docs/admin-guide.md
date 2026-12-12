@@ -155,9 +155,9 @@ anonymous sessions (`ANONYMOUS_ACCESS_ENABLED=true`) run isolated ephemeral
 workspaces with conservative caps (`ANONYMOUS_MAX_UPLOAD_MB=5`,
 `ANONYMOUS_MAX_UPLOAD_ROWS=500`, `ANONYMOUS_MAX_ACTIVE_JOBS=1`,
 `ANONYMOUS_MAX_STUDIES=3`, `RATE_LIMIT_GUEST=120`) and automatic 24-hour purge
-(`ANONYMOUS_SESSION_TTL_HOURS=24`) via the retention job. Set
-`ANONYMOUS_ACCESS_ENABLED=false` to disable no-login access on private
-deployments.
+(`ANONYMOUS_SESSION_TTL_HOURS=24`, the lifetime the UI tells guests) via the
+retention job. Set `ANONYMOUS_ACCESS_ENABLED=false` to disable no-login access
+on private deployments; the sign-in page then hides **Try without an account**.
 
 ### Which fields receive ontology terms
 

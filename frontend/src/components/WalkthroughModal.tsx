@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import OntologyIcon from './icons/OntologyIcon';
+import { useGuestLifetime } from '../hooks/queries';
 import type { Role } from '../api/types';
 
 function Frame({ label, children }: { label: string; children: ReactNode }) {
@@ -372,6 +373,7 @@ export default function WalkthroughModal({
   userRole?: Role;
   finish: () => void;
 }) {
+  const guestLifetime = useGuestLifetime();
   const closingSlide = useMemo<Slide>(() => {
     if (isGuest) {
       return {
@@ -384,7 +386,7 @@ export default function WalkthroughModal({
             <div className="flex flex-col items-center gap-2 py-2 text-center">
               <ShieldCheck className="h-8 w-8 text-primary-600" />
               <p className="text-xs text-slate-500">
-                Your session is isolated and automatically purged after 24 hours. Sign in anytime to save persistent curation rules.
+                Your session is isolated and automatically purged {guestLifetime}. Sign in anytime to save persistent curation rules.
               </p>
             </div>
           </Frame>
@@ -423,7 +425,7 @@ export default function WalkthroughModal({
         </Frame>
       ),
     };
-  }, [isGuest, userRole]);
+  }, [isGuest, userRole, guestLifetime]);
 
   const slides = useMemo(() => [...FEATURE_SLIDES, closingSlide], [closingSlide]);
 

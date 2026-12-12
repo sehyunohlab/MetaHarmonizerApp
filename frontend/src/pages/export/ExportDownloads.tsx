@@ -4,6 +4,7 @@ import { downloadExport, downloadLabeledExport } from '../../api/client';
 import { Card, CardBody } from '../../components/ui/Card';
 import CompleteStudyButton from '../../components/CompleteStudyButton';
 import { useAuth } from '../../context/AuthContext';
+import { useGuestLifetime } from '../../hooks/queries';
 import { useExportDownload } from './useExportDownload';
 
 const DATA_EXPORTS = [
@@ -50,6 +51,7 @@ const PROVENANCE_EXPORTS = [
 export function ExportDownloads({ studyId, studyName }: { studyId: string; studyName?: string }) {
   const { downloading, run } = useExportDownload();
   const { isGuest } = useAuth();
+  const guestLifetime = useGuestLifetime();
   const [humanOnly, setHumanOnly] = useState(false);
 
   return (
@@ -176,7 +178,7 @@ export function ExportDownloads({ studyId, studyName }: { studyId: string; study
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-800/40">
         <p className="text-xs text-slate-500 dark:text-slate-400">
           {isGuest
-            ? 'Guest sessions and their studies are automatically purged after 24 hours. Download any outputs you want to keep.'
+            ? `Guest sessions and their studies are automatically purged ${guestLifetime}. Download any outputs you want to keep.`
             : 'Completing files this study away and clears it from your work list. Studies left incomplete are auto-removed after a week.'}
         </p>
         <CompleteStudyButton studyId={studyId} studyName={studyName} redirectTo="/export" />

@@ -42,9 +42,8 @@ export function AliasDictCard() {
 
   const uploadM = useMutation({
     mutationFn: () => adminUploadAliases(file!),
-    onSuccess: (s) => {
+    onSuccess: () => {
       refresh();
-      toast.success(`Loaded ${s.alias_count} aliases across ${s.field_count} fields`);
       setFile(null);
       if (fileRef.current) fileRef.current.value = '';
     },
@@ -55,7 +54,6 @@ export function AliasDictCard() {
     mutationFn: () => adminAddAlias(addSource.trim(), addField.trim()),
     onSuccess: () => {
       refresh();
-      toast.success('Alias added');
       setAddSource('');
       setAddField('');
     },
@@ -66,7 +64,6 @@ export function AliasDictCard() {
     mutationFn: (e: AliasEntry) => adminDeleteAlias(e.source, e.field_name),
     onSuccess: () => {
       refresh();
-      toast.success('Alias removed');
     },
     onError: (e: any) => toast.error(e?.message ?? 'Could not remove alias'),
   });

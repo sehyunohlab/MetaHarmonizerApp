@@ -88,7 +88,7 @@ const isTerminal = (p: JobPhase) => p === 'done' || p === 'failed' || p === 'can
 /**
  * Fire an OS-level notification for a finished job, but only when the tab is
  * backgrounded — the spec's "navigate away and be alerted when it's done" case.
- * When the tab is focused the in-app toast + bell already cover it. Fully
+ * When the tab is focused the in-app bell already covers it. Fully
  * feature-detected and permission-gated; a no-op if unsupported or not granted.
  */
 function maybeBrowserNotify(title: string, body: string, href?: string): void {
@@ -241,7 +241,6 @@ export function JobsProvider({ children }: { children: ReactNode }) {
     const cancel = useCallback<JobsContextValue['cancel']>(async (studyId) => {
         try {
             await apiCancelJob(studyId);
-            toast('Cancelling…');
         } catch {
             toast.error('Could not request cancellation.');
         }
@@ -309,7 +308,6 @@ export function JobsProvider({ children }: { children: ReactNode }) {
             // Side effects for newly-finished jobs (toast + bell + cache refresh).
             for (const job of justFinished) {
                 if (job.phase === 'done') {
-                    toast.success(`Harmonization complete — ${job.studyName}`);
                     notify({
                         kind: 'job_done',
                         title: 'Harmonization complete',
@@ -334,7 +332,6 @@ export function JobsProvider({ children }: { children: ReactNode }) {
                         `${job.studyName} could not be harmonized.`,
                     );
                 } else if (job.phase === 'cancelled') {
-                    toast(`Harmonization cancelled — ${job.studyName}`);
                     notify({
                         kind: 'job_cancelled',
                         title: 'Harmonization cancelled',

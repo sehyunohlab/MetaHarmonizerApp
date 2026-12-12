@@ -196,12 +196,11 @@ export async function getMe(): Promise<User> {
 }
 
 export async function logout(): Promise<void> {
-    try {
-        await apiFetch('/auth/logout', { method: 'POST', json: false });
-    } finally {
-        setAccessToken(null);
-        markSessionHint(false);
-    }
+    await apiFetch('/auth/logout', { method: 'POST', json: false });
+    // Only after the server signed out: until then its refresh cookie (and a
+    // guest's studies) still exist, so the local session must stay usable.
+    setAccessToken(null);
+    markSessionHint(false);
 }
 
 /* ---------- Sessions ---------- */

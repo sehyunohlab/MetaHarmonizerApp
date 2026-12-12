@@ -25,11 +25,13 @@ import { hasTerm } from './utils';
 
 export function useOntologyReviewState() {
   const { studyId } = useParams<{ studyId: string }>();
-  const { data: studies, isLoading: studiesLoading } = useStudies();
+  const { data: studies } = useStudies();
 
   const [selectedId, setSelectedId] = useState<string | null>(studyId ?? null);
   const [ontoMappings, setOntoMappings] = useState<OntologyMapping[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [busy, setBusy] = useState<Record<number, boolean>>({});
   const [editState, setEditState] = useState<EditState | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -57,14 +59,15 @@ export function useOntologyReviewState() {
   useEffect(() => {
     if (!selectedId) return;
     setLoading(true);
+    setLoadError(null);
     getOntologyMappings(selectedId)
       .then(setOntoMappings)
       .catch((error) => {
         setOntoMappings([]);
-        toast.error(error instanceof ApiError ? error.message : 'Failed to load ontology mappings.');
+        setLoadError(error);
       })
       .finally(() => setLoading(false));
-  }, [selectedId]);
+  }, [selectedId, reloadKey]);
 
   const patch = (updated: OntologyMapping) =>
     setOntoMappings((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
@@ -116,7 +119,6 @@ export function useOntologyReviewState() {
         ids.forEach((id) => delete rest[id]);
         return rest;
       });
-      toast.success(`Applied ${term}${ids.length > 1 ? ` to ${ids.length} values` : ''}`);
       setEditState(null);
       setSearchResults([]);
       setSearchQuery('');
@@ -224,11 +226,9 @@ export function useOntologyReviewState() {
       }
       setSuggestions(next);
       const n = Object.keys(next).length;
-      if (n === 0) toast(suggestionSummary(n, unchecked));
-      else {
-        setShowUnmatched(true);
-        toast.success(suggestionSummary(n, unchecked));
-      }
+      if (n > 0) setShowUnmatched(true);
+      // Only the most frequent values are checked: say when some were skipped.
+      if (unchecked > 0) toast.warning(suggestionSummary(n, unchecked));
     } catch (error) {
       // 429: this user's previous search is still running on the server.
       toast.error(
@@ -263,9 +263,6 @@ export function useOntologyReviewState() {
         ids.forEach((t) => delete rest[t.id]);
         return rest;
       });
-      toast.success(
-        `Applied ${s.term}${ids.length > 1 ? ` to ${ids.length} values` : ''}`,
-      );
     } catch {
       toast.error('Could not apply the term.');
     } finally {
@@ -347,10 +344,10 @@ export function useOntologyReviewState() {
 
   return {
     selectedId,
-    studies,
-    studiesLoading,
     selectedStudy,
     loading,
+    loadError,
+    reload: () => setReloadKey((k) => k + 1),
     busy,
     editState,
     setEditState,

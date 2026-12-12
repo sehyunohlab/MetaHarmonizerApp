@@ -24,7 +24,7 @@ import { adminListUsers } from '../api/auth';
 import type { AuditEvent, User } from '../api/types';
 import PageHeader from '../components/ui/PageHeader';
 import { Card, CardBody } from '../components/ui/Card';
-import { EmptyState, LoadingBlock } from '../components/ui/Feedback';
+import { EmptyState, ErrorState, LoadingBlock } from '../components/ui/Feedback';
 
 /** Human-readable verb + icon + colour per audit action. */
 const ACTION_META: Record<string, { verb: string; icon: ReactNode; tone: string; dot: string }> = {
@@ -233,6 +233,8 @@ export default function ActivityPage() {
       {/* Feed */}
       {query.isLoading ? (
         <LoadingBlock label="Loading activity…" />
+      ) : query.isError && !query.data ? (
+        <ErrorState title="Couldn't load activity" error={query.error} onRetry={() => query.refetch()} />
       ) : events.length === 0 ? (
         <EmptyState
           icon={<Activity className="h-6 w-6" />}
