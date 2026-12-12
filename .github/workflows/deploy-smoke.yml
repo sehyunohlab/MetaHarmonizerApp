@@ -25,6 +25,9 @@ on:
       - "scripts/test_deploy_revision.sh"
       - "scripts/open_automation_pr.sh"
       - "scripts/test_open_automation_pr.sh"
+      - "scripts/automation_maintainers.sh"
+      - "scripts/confirm_automation_pr.sh"
+      - "scripts/test_confirm_automation_pr.sh"
       - "deploy/systemd/metaharmonizer-kb-update.service"
       - ".github/workflows/deploy-smoke.yml"
   pull_request:
@@ -53,6 +56,10 @@ jobs:
           bash -n scripts/open_automation_pr.sh
           bash -n scripts/test_open_automation_pr.sh
           bash scripts/test_open_automation_pr.sh
+          bash -n scripts/automation_maintainers.sh
+          bash -n scripts/confirm_automation_pr.sh
+          bash -n scripts/test_confirm_automation_pr.sh
+          bash scripts/test_confirm_automation_pr.sh
 
       # Minimal env the api/worker/seed services read via `env_file: .env`.
       - name: Write .env

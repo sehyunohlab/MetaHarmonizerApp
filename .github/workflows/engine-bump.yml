@@ -13,9 +13,11 @@ name: Engine Upgrade
 # The PR is opened with the automation GitHub App's token when the
 # AUTOMATION_APP_ID and AUTOMATION_APP_PRIVATE_KEY secrets exist, so the required
 # checks run on it. Otherwise the workflow token opens it; PRs opened that way
-# don't start other workflows, so close and reopen the PR to run its checks.
+# don't start other workflows, so a maintainer closes and reopens the PR.
 # When GitHub won't let Actions open PRs, an issue links to the pushed branch so
-# a maintainer opens the PR in one click (scripts/open_automation_pr.sh).
+# a maintainer opens the PR in one click (scripts/open_automation_pr.sh). Either
+# way, the maintainer's opening confirms the upgrade: Confirm Automation PR
+# merges it once the real-engine regression and the required checks pass on it.
 
 run-name: Engine Upgrade to ${{ inputs.ref }}
 
@@ -224,8 +226,8 @@ jobs:
               echo "Upstream changed code the KB build depends on:"
               while IFS= read -r file; do echo "- $file"; done <<< "$KB_FILES"
               echo
-              echo "Merging this PR starts the Knowledge Base Refresh workflow, which rebuilds,"
-              echo "benchmarks and republishes the KB with the new engine."
+              echo "Once this PR merges, Knowledge Base Refresh rebuilds, benchmarks and"
+              echo "republishes the KB with the new engine."
             else
               echo "No KB or corpus code changed upstream, so the published KB is unaffected."
             fi
@@ -315,7 +317,7 @@ jobs:
             --title "Bump engine to upstream ${NEW:0:12}" \
             --body-file "$RUNNER_TEMP/pr_body.md" --supersede engine-bump/)
           if [ -n "$PR_URL" ] && [ "$HAS_AUTOMATION_APP" != "true" ]; then
-            gh pr comment "$PR_URL" --body "Opened with the workflow token, which doesn't start other workflows. **Close and reopen this PR to run the required checks.**"
+            gh pr comment "$PR_URL" --body "Opened with the workflow token, which doesn't start other workflows. **Close and reopen this PR to confirm it**: the real-engine regression and the required checks then run, and it merges itself when they pass."
           fi
           if [ "$AUTO_MERGE" = "true" ]; then
             if [ -n "$PR_URL" ] && [ "$HAS_AUTOMATION_APP" = "true" ]; then

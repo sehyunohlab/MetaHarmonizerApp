@@ -210,8 +210,11 @@ The updater installs only the bundle whose checksum is merged on `main`: it
 fetches `origin/main` and reads `KB_BUNDLE_SHA256` from its `.env.example`, never
 the checksum published next to the bundle. A newer `kb-latest`, such as a
 refresh whose checksum PR is still open, is ignored until that PR is merged; the
-refresh then reaches production within the hour, so review that PR as a
-production KB release. If the merged checksum is not installed yet and
+refresh then reaches production within the hour. A maintainer opening that PR
+confirms it and it merges itself once the checks pass
+([release process](docs/release-process.md#automation-pull-requests)), so
+review it as a production KB release before opening it. If the merged checksum
+is not installed yet and
 `kb-latest` holds a different one, the run fails without downloading or
 changing anything. Otherwise the updater verifies the bundle against that
 value, seeds SHA-specific staging volumes, runs an offline KB probe, switches

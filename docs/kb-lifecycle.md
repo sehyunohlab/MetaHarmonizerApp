@@ -67,7 +67,8 @@ flowchart LR
   back to the previous volumes. A bundle that failed validation is not downloaded
   again: each later run fails with that reason until `main` pins another bundle
   (`KB_DEPLOY_FORCE=1` retries it). When GitHub won't let Actions open the PR,
-  an issue links to it instead (see
+  an issue links to it instead. A maintainer opening the PR confirms it, and it
+  merges itself once the required checks pass (see
   [Automation pull requests](release-process.md#automation-pull-requests)).
 - **Report** in the GitHub Actions summary: per-corpus rows, added/removed IDs,
   relabeled IDs, and before/after mapping-quality metrics. The same evidence,
@@ -88,6 +89,13 @@ corpora, on the published bundle's engine corpora, skipping the 3-hour
 `build` (for a change to a schema's data dictionary). `dry_run` builds and
 benchmarks but publishes nothing: the candidate bundle is kept as the
 `kb-candidate-<run>` artifact for 7 days.
+
+The push trigger runs the workflow after an engine upgrade or a schema
+dictionary change merges, and it refreshes only if the upgrade changed upstream
+code the KB build depends on (a full refresh) or a `*_schema.csv` dictionary
+changed (the per-field corpora only). An auto-merge by Confirm Automation PR
+starts no push workflows, so that workflow starts the run with `compare_to`,
+the commit before the merge, which decides the same way.
 
 ## Consume (every instance, local or prod)
 
