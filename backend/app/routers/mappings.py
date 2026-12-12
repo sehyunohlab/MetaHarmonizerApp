@@ -16,6 +16,7 @@ from app.db.session import get_db
 from app.repositories import audit as audit_repo
 from app.repositories import learned_decisions as ld_repo
 from app.repositories import mappings as mappings_repo
+from app.repositories import schema_versions as schema_versions_repo
 from app.repositories import studies as studies_repo
 from app.routers.deps import (
     actor_label as _actor_label,
@@ -384,9 +385,11 @@ async def llm_rematch(
     if not study or not study.get("file_path"):
         raise HTTPException(status_code=404, detail="Study CSV not found")
 
-    # Suggest fields of the schema the study was mapped against; run off the
-    # event loop because constructing SchemaMapEngine + calling Gemini blocks.
+    # Suggest fields of the schema version the study was mapped against; run off
+    # the event loop because constructing SchemaMapEngine + calling Gemini blocks.
     target_schema = await resolve_study_target_schema(db, study) or None
+    version_id = study.get("schema_version_id")
+    version = await schema_versions_repo.get_by_id(db, version_id) if version_id else None
     try:
         suggestions = await anyio.to_thread.run_sync(
             functools.partial(
@@ -394,6 +397,7 @@ async def llm_rematch(
                 study["file_path"],
                 mapping["raw_column"],
                 target_schema=target_schema,
+                schema_version_path=version.source_path if version else None,
             )
         )
     except LLMMatchUnavailable as exc:

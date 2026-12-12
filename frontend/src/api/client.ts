@@ -31,6 +31,8 @@ export interface ServerConfig {
     auth_mode?: 'jwt' | 'none';
     /** True only when the server has an LLM (Gemini) API key configured. */
     llm_enabled: boolean;
+    /** Confidence at/above which the server auto-accepts a mapping (AUTO_ACCEPT_THRESHOLD). */
+    auto_accept_threshold?: number;
     /** True when outbound NCI EVS REST lookups are disabled server-wide. */
     nci_offline_only?: boolean;
     /** True only when external Stage-2 NCI EVS web lookups are actively enabled on the server. */
@@ -94,7 +96,7 @@ export type HarmonizeMode = 'both' | 'schema' | 'ontology';
 export interface HarmonizeOptions {
     /** Which mappers to run. Default 'both'. */
     mode?: HarmonizeMode;
-    /** Registered target-schema version to map against. Omit for current. */
+    /** Registered target-schema version to map against; must belong to `targetSchema` when both are set. Omit for current. */
     schemaVersionId?: number;
     /** Engine target schema to map into (GDC / cBioPortal / cMD / …). */
     targetSchema?: string;

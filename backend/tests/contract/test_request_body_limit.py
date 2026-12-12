@@ -66,7 +66,7 @@ async def _post_upload(declared_length: int) -> tuple[int, bool]:
 
 
 async def test_an_oversized_upload_is_refused_before_it_is_read_or_authenticated(monkeypatch):
-    monkeypatch.setattr(_ontology, "runtime_asset_error", lambda: None)
+    monkeypatch.setattr(_ontology, "runtime_asset_error", lambda **_: None)
 
     status, body_read = await _post_upload(10 * 1024**3)
 
@@ -75,7 +75,7 @@ async def test_an_oversized_upload_is_refused_before_it_is_read_or_authenticated
 
 
 async def test_an_upload_at_the_size_cap_still_reaches_auth(monkeypatch):
-    monkeypatch.setattr(_ontology, "runtime_asset_error", lambda: None)
+    monkeypatch.setattr(_ontology, "runtime_asset_error", lambda **_: None)
 
     status, body_read = await _post_upload(settings.max_upload_mb * 1024 * 1024 + 64 * 1024)
 

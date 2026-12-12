@@ -20,6 +20,8 @@ from typing import Any
 
 import pandas as pd
 
+from app.core.auto_accept import auto_accept_status
+
 from .kb_assets import (
     REQUIRED_ONTOLOGY_TUPLES,
     installed_kb_issues,
@@ -28,18 +30,6 @@ from .kb_assets import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-@lru_cache(maxsize=1)
-def _auto_accept_threshold() -> float:
-    """Confidence at/above which a mapping is auto-accepted (env-tunable per the
-    spec's auto-accept / flag-for-review bands; ``AUTO_ACCEPT_THRESHOLD``)."""
-    try:
-        from app.core.settings import settings
-
-        return float(settings.auto_accept_threshold)
-    except Exception:  # noqa: BLE001 — never fail mapping over a config read
-        return 0.9
 
 # Dashboard field name (lower) → engine ontology (category, source) for a field
 # its target schema's data dictionary names no corpus for (see
@@ -97,38 +87,36 @@ def engine_enabled() -> bool:
 
 # The public /readyz probe and every upload ask for this, and one inspection
 # runs a COUNT(*) per KB table, so its result is reused for a minute. KB
-# rollouts recreate the api and worker containers anyway.
+# rollouts recreate the api and worker containers anyway. Kept per check, so
+# the schema-only check every upload runs first doesn't evict the full one.
 _ASSET_CHECK_TTL_SEC = 60.0
-_asset_check: tuple[float, bool, list[str]] | None = None
+_asset_checks: dict[bool, tuple[float, list[str]]] = {}
 
 
-def runtime_asset_issues() -> list[str]:
-    """Return missing production KB assets without constructing the engine."""
-    global _asset_check
+def runtime_asset_issues(*, ontology: bool = True) -> list[str]:
+    """Return missing production KB assets without constructing the engine: the
+    schema model every run needs and, with ``ontology`` and ``ONTOLOGY_ENGINE``
+    on, the ontology engine's database, model and corpora."""
     if not runtime_engine_required():
         return []
     try:
-        ontology_required = runtime_ontology_required()
-        checked = _asset_check
-        if (
-            checked is None
-            or checked[1] != ontology_required
-            or monotonic() - checked[0] >= _ASSET_CHECK_TTL_SEC
-        ):
+        ontology_required = ontology and runtime_ontology_required()
+        checked = _asset_checks.get(ontology_required)
+        if checked is None or monotonic() - checked[0] >= _ASSET_CHECK_TTL_SEC:
             issues = installed_kb_issues(
                 require_engine_db=ontology_required,
                 require_ontology_model=ontology_required,
                 require_schema_model=True,
                 tuples=REQUIRED_ONTOLOGY_TUPLES if ontology_required else (),
             )
-            checked = _asset_check = (monotonic(), ontology_required, issues)
-        return list(checked[2])
+            checked = _asset_checks[ontology_required] = (monotonic(), issues)
+        return list(checked[1])
     except Exception as exc:  # noqa: BLE001 - readiness must return a diagnosis
         return [f"could not inspect ontology assets: {type(exc).__name__}: {exc}"]
 
 
-def runtime_asset_error() -> str | None:
-    issues = runtime_asset_issues()
+def runtime_asset_error(*, ontology: bool = True) -> str | None:
+    issues = runtime_asset_issues(ontology=ontology)
     if not issues:
         return None
     logger.error("ontology KB readiness failed: %s", issues)
@@ -232,7 +220,7 @@ def _normalize_engine_rows(
             "ontology_term": None if term_missing else str(term),
             "ontology_id": None if ont_id is None else str(ont_id),
             "confidence_score": round(score, 4),
-            "status": "accepted" if score >= _auto_accept_threshold() else "pending",
+            "status": auto_accept_status(score),
         }
     return list(rows.values())
 
@@ -395,7 +383,7 @@ def _map_with_units(
                 "ontology_term": term,
                 "ontology_id": best.get((str(raw.get("query")), term), (0.0, None))[1] if term else None,
                 "confidence_score": round(score, 4),
-                "status": "accepted" if score >= _auto_accept_threshold() else "pending",
+                "status": auto_accept_status(score),
             }
         )
     return rows

@@ -26,6 +26,7 @@ import numpy as np
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auto_accept import auto_accept_threshold
 from app.repositories import audit as audit_repo
 from app.repositories import mappings as mappings_repo
 from app.repositories import ontology as ontology_repo
@@ -1667,6 +1668,7 @@ def build_sssom_tsv(
     generate and validate SSSOM exports identically.
     """
     allowed_statuses = {"accepted", "pending"} if include_pending else {"accepted"}
+    exact_match_from = auto_accept_threshold()
     safe_study = _sssom_slug(study_id)
     schema_key = (target_schema or "default").strip().lower()
     schema_ver_clean = _sssom_clean(schema_version) or f"{schema_key}:default"
@@ -1690,7 +1692,7 @@ def build_sssom_tsv(
         conf_str = "" if conf is None else f"{float(conf):.4f}"
         predicate = (
             "skos:exactMatch"
-            if status == "accepted" or (conf is not None and float(conf) >= 0.9)
+            if status == "accepted" or (conf is not None and float(conf) >= exact_match_from)
             else "skos:closeMatch"
         )
         justification = _sssom_schema_justification(
@@ -1750,7 +1752,7 @@ def build_sssom_tsv(
         conf_str = "" if conf is None else f"{float(conf):.4f}"
         predicate = (
             "skos:exactMatch"
-            if status == "accepted" or (conf is not None and float(conf) >= 0.9)
+            if status == "accepted" or (conf is not None and float(conf) >= exact_match_from)
             else "skos:closeMatch"
         )
         justification = _sssom_ontology_justification(source, conf)

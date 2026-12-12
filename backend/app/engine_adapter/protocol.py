@@ -82,11 +82,17 @@ class EngineProtocol(Protocol):
     # On-demand LLM (Stage 4) — single column
     # ------------------------------------------------------------------
     def llm_match(
-        self, csv_path: str, raw_column: str, target_schema: str | None = None
+        self,
+        csv_path: str,
+        raw_column: str,
+        target_schema: str | None = None,
+        schema_version_path: str | None = None,
     ) -> list[dict[str, Any]]:
         """
         Ask the engine's LLM matcher for suggestions on one column, among the
-        fields of ``target_schema`` (the study's; the default when ``None``).
+        fields of ``target_schema`` (the study's; the default when ``None``),
+        or of the study's uploaded schema version at ``schema_version_path``
+        (as in ``harmonize_schema``).
 
         Returns dicts with keys ``field``, ``confidence``, ``reasoning``.
         May raise ``RuntimeError`` if the LLM is not configured

@@ -28,3 +28,11 @@ def runtime_asset_error() -> str | None:
     from app.engine_adapter._ontology import runtime_asset_error as _error
 
     return _error()
+
+
+def schema_runtime_error() -> str | None:
+    """User-facing reason no harmonization can run now, in any mode (the schema
+    model is missing), else ``None``."""
+    from app.engine_adapter._ontology import runtime_asset_error as _error
+
+    return _error(ontology=False)

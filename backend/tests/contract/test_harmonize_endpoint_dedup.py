@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.core.settings as settings_mod
 import app.db.session as db_session
-from app.db.models import JobRun, Study, User
+from app.db.models import JobRun, SchemaVersion, Study, User
 
 from _authflow import register_and_login
 
@@ -329,3 +329,86 @@ async def test_missing_ontology_bundle_is_rejected_before_upload(env, monkeypatc
 
     assert response.status_code == 503
     assert "knowledge-base bundle is not ready" in response.json()["error"]["message"]
+
+
+async def test_schema_only_upload_runs_while_the_ontology_kb_is_missing(env, monkeypatch):
+    _make_client, domain = env
+    from app.engine_adapter import _ontology
+    from app.main import app
+
+    schema_model_missing = False
+
+    def kb_error(*, ontology=True):
+        if ontology or schema_model_missing:
+            return "The ontology knowledge-base bundle is not ready."
+        return None
+
+    monkeypatch.setattr(_ontology, "runtime_asset_error", kb_error)
+    upload = {"files": {"file": ("study.csv", b"SEX\nFemale\n", "text/csv")}}
+
+    # The full app, so every middleware in front of the router is exercised.
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        user = await register_and_login(client, f"kb-schema-only@{domain}")
+        headers = {"Authorization": "Bearer " + user["access_token"]}
+        schema_only = await client.post(
+            "/api/v1/harmonize", headers=headers, data={"mode": "schema"}, **upload
+        )
+        with_ontology = await client.post(
+            "/api/v1/harmonize", headers=headers, data={"mode": "both"}, **upload
+        )
+        # Every mode needs the schema model.
+        schema_model_missing = True
+        without_schema_model = await client.post(
+            "/api/v1/harmonize", headers=headers, data={"mode": "schema"}, **upload
+        )
+
+    assert schema_only.status_code == 202, schema_only.text
+    assert with_ontology.status_code == 503
+    assert without_schema_model.status_code == 503
+
+
+async def test_schema_version_and_target_schema_must_agree(env, monkeypatch):
+    make_client, domain = env
+    enqueued: list[dict] = []
+
+    async def capture_enqueue(**kwargs):
+        enqueued.append(kwargs)
+
+    import app.routers.harmonize as harmonize_mod
+
+    monkeypatch.setattr(harmonize_mod, "enqueue_harmonize", capture_enqueue)
+    async with db_session.SessionLocal() as s:
+        version = SchemaVersion(
+            target_schema="gdc",
+            label=f"pin-{uuid.uuid4().hex[:8]}",
+            source_path=str(harmonize_mod.CURATED_PATH),
+        )
+        s.add(version)
+        await s.commit()
+        version_id = version.id
+
+    async with make_client() as c:
+        user = await register_and_login(c, f"target-pin@{domain}")
+        headers = {"Authorization": f"Bearer {user['access_token']}"}
+
+        async def submit(csv: bytes, **form):
+            return await c.post(
+                "/api/v1/harmonize",
+                headers=headers,
+                files={"file": ("study.csv", csv, "text/csv")},
+                data={"mode": "schema", "schema_version_id": str(version_id), **form},
+            )
+
+        mismatched = await submit(b"SEX\nMale\n", target_schema="cmd")
+        matching = await submit(b"SEX\nMale\n", target_schema="gdc")
+        version_only = await submit(b"SEX\nFemale\n")
+
+    assert mismatched.status_code == 400, mismatched.text
+    assert "belongs to target schema 'gdc'" in mismatched.json()["error"]["message"]
+    assert matching.status_code == 202, matching.text
+    assert version_only.status_code == 202, version_only.text
+    # The worker gets the version's target, never a raw value it would pair
+    # with another schema's alias and value dictionaries.
+    assert [job["target_schema"] for job in enqueued] == ["gdc", "gdc"]

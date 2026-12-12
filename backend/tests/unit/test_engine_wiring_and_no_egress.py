@@ -131,6 +131,47 @@ def test_uploaded_long_schema_version_passes_directly(tmp_path):
     assert val_path is None
 
 
+def test_llm_match_suggests_fields_of_the_study_schema_version(tmp_path, monkeypatch):
+    """LLM re-match builds its engine from the study's uploaded schema version,
+    as harmonization did, not from the built-in registry schema alone."""
+    import app.engine_adapter.metaharmonizer_impl as impl_mod
+
+    fake_file = tmp_path / "app" / "engine_adapter" / "metaharmonizer_impl.py"
+    monkeypatch.setattr(impl_mod, "__file__", str(fake_file))
+    monkeypatch.setattr(_perf, "install_patches", lambda: None)
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    version_csv = tmp_path / "custom_v2.csv"
+    version_csv.write_text("field_name,is_numeric_field\ncustom_sex,no\n", encoding="utf-8")
+    built: list[dict] = []
+
+    class FakeEngine:
+        def __init__(self, _csv_path, **kwargs):
+            built.append(kwargs)
+
+    class FakeMatcher:
+        def __init__(self, engine):
+            self.engine = engine
+
+        def match(self, raw_column):
+            return [("custom_sex", 0.9, "llm")]
+
+    monkeypatch.setattr(
+        impl_mod,
+        "_require_pkg",
+        lambda: types.SimpleNamespace(SchemaMapEngine=FakeEngine, LLMMatcher=FakeMatcher),
+    )
+
+    suggestions = MetaHarmonizerAdapter(mode="manual").llm_match(
+        str(tmp_path / "study.csv"),
+        "gender",
+        "omicsmlprepo_cbio",
+        schema_version_path=str(version_csv),
+    )
+
+    assert built[0]["target_schema_path"] == str(version_csv)
+    assert suggestions == [{"field": "custom_sex", "confidence": 0.9, "reasoning": "llm"}]
+
+
 def test_nci_offline_mode_serves_cache_without_egress_or_negative_poisoning(monkeypatch):
     """In strict no-egress mode, cached NCI EVS hits resolve locally, misses
     make zero outbound HTTP calls, and misses are NOT written as None entries."""

@@ -12,6 +12,8 @@ from typing import Any
 
 import pandas as pd
 
+from app.core.auto_accept import auto_accept_status
+
 from .types import EngineHealth
 
 
@@ -50,7 +52,7 @@ class MockEngineAdapter:
                         {"field": f"alt_{i}", "score": round(0.9 - 0.1 * i, 3), "method": "mock"}
                         for i in range(1, 4)
                     ],
-                    "status": "accepted",
+                    "status": auto_accept_status(0.95),
                 }
             )
         return rows
@@ -75,13 +77,17 @@ class MockEngineAdapter:
                         "ontology_term": str(val).title(),
                         "ontology_id": f"MOCK:{abs(hash(str(val))) % 10000:04d}",
                         "confidence_score": 0.99,
-                        "status": "accepted",
+                        "status": auto_accept_status(0.99),
                     }
                 )
         return results
 
     def llm_match(
-        self, csv_path: str, raw_column: str, target_schema: str | None = None
+        self,
+        csv_path: str,
+        raw_column: str,
+        target_schema: str | None = None,
+        schema_version_path: str | None = None,
     ) -> list[dict[str, Any]]:
         return [
             {

@@ -3,9 +3,107 @@ from __future__ import annotations
 from contextlib import contextmanager
 
 import pandas as pd
+import pytest
 
+from app.core import auto_accept
+from app.engine_adapter import _ontology, _schema_registry
+from app.engine_adapter.metaharmonizer_impl import MetaHarmonizerAdapter
 from app.services import engine_proposal_cache as cache
+from app.services import harmonizer
 from app.workers import tasks
+
+
+def _scopes() -> tuple[str, str]:
+    return cache.scopes(
+        schema_version_id=1,
+        ontology_snapshot_id=2,
+        target_schema="cbioportal",
+        engine_version="0.4.1",
+        engine_ref="aaa111111111",
+        alias_hash="none",
+        nci_offline=False,
+    )
+
+
+def test_cache_scopes_follow_engine_inputs_that_ids_do_not_name(monkeypatch):
+    monkeypatch.setattr(cache, "content_fingerprint", lambda: "registry-v1")
+    before = _scopes()
+    monkeypatch.setattr(cache, "content_fingerprint", lambda: "registry-v2")
+    after = _scopes()
+
+    assert before[0] != after[0] and before[1] != after[1]
+
+
+def test_registry_rewritten_in_place_changes_the_fingerprint(tmp_path, monkeypatch):
+    attrs = tmp_path / "demo_target_attrs.csv"
+    attrs.write_text("field_name\nsex\n", encoding="utf-8")
+    schema = {"target_schema_path": str(attrs), "alias_dict_path": None,
+              "value_dict_path": None, "dictionary_path": None}
+    monkeypatch.setattr(_schema_registry, "_discover", lambda: {"demo": schema})
+
+    before = _schema_registry.content_fingerprint()
+    attrs.write_text("field_name\nsex\nage\n", encoding="utf-8")
+
+    assert _schema_registry.content_fingerprint() != before
+
+
+def test_content_fingerprint_follows_dictionaries_and_ontology_engine(monkeypatch):
+    def fingerprint() -> str:
+        cache.content_fingerprint.cache_clear()
+        return cache.content_fingerprint()
+
+    try:
+        monkeypatch.setenv("ONTOLOGY_ENGINE", "0")
+        base = fingerprint()
+        monkeypatch.setenv("ONTOLOGY_ENGINE", "1")
+        engine_on = fingerprint()
+        monkeypatch.setattr(harmonizer, "_cached_field_value_dict", {"sex": ["Male"]})
+        new_dictionary = fingerprint()
+    finally:
+        cache.content_fingerprint.cache_clear()
+
+    assert len({base, engine_on, new_dictionary}) == 3
+
+
+def test_hydration_rebands_cached_statuses_with_the_current_threshold(monkeypatch):
+    monkeypatch.setattr(auto_accept, "auto_accept_threshold", lambda: 0.97)
+
+    schema = cache.hydrate_schema(
+        ["Sex", "Notes"],
+        {
+            "sex": {"matched_field": "sex", "confidence_score": 0.95, "status": "accepted"},
+            "notes": {"matched_field": None, "confidence_score": 0.99, "status": "rejected"},
+        },
+    )
+    ontology = cache.hydrate_ontology(
+        {"k": [("sex", "Male")]},
+        {"k": {"ontology_term": "Male", "confidence_score": 0.98, "status": "pending"}},
+    )
+
+    assert [row["status"] for row in schema] == ["pending", "rejected"]
+    assert ontology[0]["status"] == "accepted"
+
+
+@pytest.mark.parametrize("score", [0.89996, 0.90004])
+def test_fresh_and_cached_statuses_agree_around_the_threshold(monkeypatch, score):
+    # Adapters store scores rounded to 4 decimals (0.89996 -> 0.9); the copy
+    # re-banded from the cache must keep the status the fresh result got.
+    monkeypatch.setattr(auto_accept, "auto_accept_threshold", lambda: 0.9)
+    fresh_schema = MetaHarmonizerAdapter._to_dashboard_row(
+        {"query": "gender", "match1": "sex", "match1_score": score, "stage": "stage3"}
+    )
+    fresh_ontology = _ontology._normalize_engine_rows(
+        "sex", pd.DataFrame([{"query": "M", "match1": "Male", "match1_score": score}])
+    )
+    cached_ontology = cache.ontology_proposals(fresh_ontology)
+
+    schema = cache.hydrate_schema(["gender"], cache.schema_proposals([fresh_schema]))
+    ontology = cache.hydrate_ontology(
+        {key: [("sex", "M")] for key in cached_ontology}, cached_ontology
+    )
+
+    assert schema[0]["status"] == fresh_schema["status"]
+    assert ontology[0]["status"] == fresh_ontology[0]["status"]
 
 
 def test_cache_scopes_are_version_isolated():

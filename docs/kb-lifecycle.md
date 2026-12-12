@@ -98,8 +98,10 @@ docker compose up --build                        # api/worker load the KB + mode
 
 The import command runs `scripts.kb_probe` for disease/NCIt, bodysite/UBERON,
 and treatment/NCIt. `/readyz` reports `ontology_kb=ok` only after the same
-contract passes, and ontology submissions receive HTTP 503 before upload if it
-does not. The worker repeats the check for jobs inserted outside the API.
+contract passes. While the schema model is missing, every submission receives
+HTTP 503 before upload; while only the ontology assets are missing, `both` and
+`ontology` submissions receive HTTP 503 and schema-only submissions still run.
+The worker repeats the check for jobs inserted outside the API.
 
 The bundle is a **point-in-time snapshot**; studies are stamped with the
 schema/ontology version they were harmonized against (`SchemaVersion` /
