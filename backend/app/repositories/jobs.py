@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import JobFailure, JobRun
@@ -35,6 +35,24 @@ async def latest_for_study(db: AsyncSession, study_id: str) -> JobRun | None:
         .limit(1)
     )
     return await db.scalar(stmt)
+
+
+async def list_stale(
+    db: AsyncSession, *, started_before: datetime, queued_before: datetime
+) -> list[JobRun]:
+    """Jobs still ``running`` that started before ``started_before`` or still
+    ``queued`` that were created before ``queued_before``, locked for update."""
+    stmt = (
+        select(JobRun)
+        .where(
+            or_(
+                and_(JobRun.state == "running", JobRun.started_at < started_before),
+                and_(JobRun.state == "queued", JobRun.created_at < queued_before),
+            )
+        )
+        .with_for_update(skip_locked=True)
+    )
+    return list(await db.scalars(stmt))
 
 
 async def mark_running(db: AsyncSession, job: JobRun) -> None:

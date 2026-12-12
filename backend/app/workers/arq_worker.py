@@ -8,8 +8,11 @@ Run with::
 
 Each worker process pre-warms the engine once on startup and then processes one
 job at a time; scale concurrency by running more worker processes/containers.
-Retries (3 attempts, backoff) and the hard timeout are enforced by arq here, so
-a stuck job is killed and a transient failure is retried.
+Retries (3 attempts, backoff) and the hard timeout are enforced by arq here. At
+the hard timeout arq cancels the job task, but its engine thread cannot be
+killed and runs on in the background; the job fails itself cleanly a minute
+before that, and a reaper cron fails jobs that a lost worker left running or
+that arq dropped before they started.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from app.workers.retention import purge_expired_anonymous_sessions, run_retentio
 from app.workers.tasks import (
     RetryableJobError,
     nightly_labeled_export,
+    reap_stale_jobs,
     retry_delay_sec,
     run_harmonize,
 )
@@ -57,6 +61,13 @@ async def anonymous_purge_job(ctx) -> None:
         logger.info("anonymous guest purge: %s", counts)
 
 
+async def stale_job_reaper_job(ctx) -> None:
+    """Cron entry point — fail harmonize jobs that arq will never finish."""
+    reaped = await reap_stale_jobs()
+    if reaped:
+        logger.warning("failed %d lost harmonize job(s)", reaped)
+
+
 async def _startup(ctx) -> None:
     # Load the engine + dictionaries once so the first job isn't cold.
     try:
@@ -77,6 +88,8 @@ class WorkerSettings:
         cron(retention_job, hour=3, minute=30, run_at_startup=False),
         # Hourly ephemeral guest cleanup so expired workspaces purge near TTL.
         cron(anonymous_purge_job, minute=15, run_at_startup=False),
+        # Every 10 minutes: fail jobs a lost worker left running or arq dropped.
+        cron(stale_job_reaper_job, minute=set(range(0, 60, 10)), run_at_startup=False),
     ]
     on_startup = _startup
     max_jobs = settings.worker_max_jobs

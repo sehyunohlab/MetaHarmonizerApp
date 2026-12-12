@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from app.core.settings import Settings
+from app.core.settings import JOB_FAILURE_MARGIN_SEC, Settings
 
 
 def test_short_jwt_secret_rejected_in_jwt_mode():
@@ -46,6 +46,15 @@ def test_cookie_secure_stays_off_on_http():
 def test_llm_threshold_out_of_range_rejected():
     with pytest.raises(ValidationError):
         Settings(_env_file=None, jwt_secret="x" * 32, llm_threshold=1.5)
+
+
+def test_hard_job_timeout_must_leave_room_for_a_clean_failure():
+    with pytest.raises(ValidationError, match="JOB_HARD_TIMEOUT_SEC"):
+        Settings(
+            _env_file=None,
+            jwt_secret="x" * 32,
+            job_hard_timeout_sec=JOB_FAILURE_MARGIN_SEC,
+        )
 
 
 def test_cors_and_domain_helpers_parse_csv():

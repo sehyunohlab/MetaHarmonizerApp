@@ -264,8 +264,11 @@ sequenceDiagram
 - The ontology pass is wrapped so **any** engine error falls back to the curated dictionary — a KB
   problem degrades quality, it never fails the job.
 - CPU-heavy engine work runs in a **worker thread** (`anyio`) so the API event loop stays responsive.
-- In queue mode, arq enforces **3 retries with backoff** and a **hard timeout** (job killed) —
-  [arq_worker.py](../../backend/app/workers/arq_worker.py).
+- In queue mode, arq enforces **3 retries with backoff** and a **hard timeout** —
+  [arq_worker.py](../../backend/app/workers/arq_worker.py). The timeout cancels the job task, but
+  Python threads cannot be killed, so the engine thread runs on in the background. The job stops
+  waiting for the engine and fails cleanly a minute before that, and a reaper cron fails jobs that a
+  killed or timed-out worker left running, or that arq dropped before they started.
 - Stage-by-stage progress is published on a Redis bus for live UI updates; a cancel flag is checked at
   each stage boundary.
 

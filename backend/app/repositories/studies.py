@@ -217,6 +217,16 @@ async def update_status(db: AsyncSession, study_id: str, status: str) -> None:
     await db.execute(update(Study).where(Study.id == study_id).values(status=status))
 
 
+async def fail_active(db: AsyncSession, study_ids: list[str]) -> None:
+    """Mark the studies that still count as active jobs ``failed``."""
+    if study_ids:
+        await db.execute(
+            update(Study)
+            .where(Study.id.in_(study_ids), Study.status.in_(_ACTIVE_STATUSES))
+            .values(status="failed")
+        )
+
+
 async def mark_completed(db: AsyncSession, study_id: str) -> dict | None:
     """Mark a study ``completed`` — a "filed away, I'm done" signal. The study
     is kept (so its work still counts toward the dashboard) but drops out of the

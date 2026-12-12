@@ -22,6 +22,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # never run with a publicly-known signing key.
 _PLACEHOLDER_JWT_SECRET = "change-me-in-prod-min-32-bytes-long-string"
 
+# A harmonize job fails itself this many seconds before arq's hard timeout
+# (JOB_HARD_TIMEOUT_SEC) cancels it, leaving time to record the failure.
+JOB_FAILURE_MARGIN_SEC = 60
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -63,8 +67,10 @@ class Settings(BaseSettings):
     # inline: run harmonize in a thread off the request path (dev — just uvicorn).
     # queue : enqueue to arq workers for horizontal scale (production).
     job_mode: Literal["inline", "queue"] = "inline"
-    job_soft_timeout_sec: int = 300   # 5 min — graceful
-    job_hard_timeout_sec: int = 900   # 15 min — worker killed
+    # Whole-job limit: arq cancels the job task here, and the job fails itself
+    # cleanly JOB_FAILURE_MARGIN_SEC earlier. Neither stops the engine thread
+    # (Python threads cannot be killed); it finishes in the background.
+    job_hard_timeout_sec: int = 900   # 15 min — arq cancels the job
     job_max_attempts: int = 3
     job_retry_delay_sec: int = 30
     # Measured safe real-ML concurrency per worker process. Scale worker
@@ -227,6 +233,15 @@ class Settings(BaseSettings):
         # consistent everywhere; absent -> every LLM feature stays disabled.
         if self.gemini_api_key and not os.getenv("GEMINI_API_KEY"):
             os.environ["GEMINI_API_KEY"] = self.gemini_api_key
+        return self
+
+    @model_validator(mode="after")
+    def _hard_timeout_above_failure_margin(self):
+        # Jobs fail themselves JOB_FAILURE_MARGIN_SEC before the hard timeout.
+        if self.job_hard_timeout_sec <= JOB_FAILURE_MARGIN_SEC:
+            raise ValueError(
+                f"JOB_HARD_TIMEOUT_SEC must be greater than {JOB_FAILURE_MARGIN_SEC}"
+            )
         return self
 
     @property
