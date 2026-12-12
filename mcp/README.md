@@ -18,9 +18,15 @@ This is the G3 deliverable of the MetaHarmonizerApp grant.
 
 ## Install
 
+Install from a checkout of this repository. Neither the server nor the engine
+is published on PyPI, so a `metaharmonizer-mcp` or `metaharmonizer` package
+there is not this project; don't install it.
+
 ```bash
-pip install metaharmonizer-mcp          # mock engine (fast, no torch)
-pip install "metaharmonizer-mcp[engine]" # + the real metaharmonizer engine
+git clone https://github.com/sehyunohlab/MetaHarmonizerApp.git
+cd MetaHarmonizerApp
+pip install -e ./mcp                             # mock engine (fast, no torch)
+(cd backend && pip install -r requirements.txt)  # + the real engine, from the wheel in backend/vendor/
 ```
 
 The server reaches the engine adapter that ships with the dashboard backend. In
