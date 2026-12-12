@@ -173,29 +173,34 @@ async def _issue_tokens(
     return TokenResponse(access_token=access, user=UserOut.model_validate(user)), jti
 
 
-# ── Lockout (Redis sliding counter, fail-open) ───────────────────────────────
+# ── Lockout (Redis attempt counter, fail-closed) ─────────────────────────────
+# Count and expiry run as one atomic script, so a dropped connection can't leave
+# a counter without a TTL (a permanent lockout); it also repairs one that has none.
+_COUNT_ATTEMPT = """
+local n = redis.call('INCR', KEYS[1])
+if redis.call('TTL', KEYS[1]) == -1 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+return n
+"""
+
+
 def _lock_key(email: str) -> str:
     return f"login:fail:{email.lower()}"
 
 
-async def _is_locked(email: str) -> bool:
+async def _count_attempt(email: str) -> bool:
+    """Count this attempt before the password is checked, so concurrent guesses
+    can't all pass the limit. False once the account is locked."""
     try:
-        n = await get_redis().get(_lock_key(email))
-        return bool(n) and int(n) >= settings.login_max_failures
+        n = await get_redis().eval(
+            _COUNT_ATTEMPT, 1, _lock_key(email), settings.login_lockout_min * 60
+        )
     except Exception as exc:
         logger.error("Login lockout check failed; denying login: %s", exc)
-        return True
-
-
-async def _record_failure(email: str) -> None:
-    try:
-        r = get_redis()
-        key = _lock_key(email)
-        n = await r.incr(key)
-        if n == 1:
-            await r.expire(key, settings.login_lockout_min * 60)
-    except Exception:
-        pass
+        return False
+    # At least one attempt per window is evaluated, so a 0 limit can't block all logins.
+    return int(n) <= max(settings.login_max_failures, 1)
 
 
 async def _clear_failures(email: str) -> None:
@@ -271,7 +276,7 @@ async def login(
     response: Response,
     db: AsyncSession = Depends(get_db),
 ) -> TokenResponse:
-    if await _is_locked(body.email):
+    if not await _count_attempt(body.email):
         raise AccountLockedError("Too many failed attempts. Try again later.")
     user = await users_repo.get_by_email(db, body.email)
     if (
@@ -279,9 +284,10 @@ async def login(
         or not user.password_hash
         or not verify_password(body.password, user.password_hash)
     ):
-        await _record_failure(body.email)
         AUTH_FAILURES.inc()
         raise AuthError("Incorrect email or password.")
+    # A correct password ends the run of failures even if sign-in is refused below.
+    await _clear_failures(body.email)
     if not user.is_active:
         raise AuthError("This account is disabled.")
     if not user.email_verified:
@@ -295,7 +301,6 @@ async def login(
         raise AccountPendingError(
             "Your account is awaiting administrator approval."
         )
-    await _clear_failures(body.email)
     tokens, _ = await _issue_tokens(db, response, request, user, remember=body.remember)
     await db.commit()
     return tokens

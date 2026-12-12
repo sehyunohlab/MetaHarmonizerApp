@@ -7,6 +7,7 @@ Skips if Postgres is unreachable.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 import httpx
@@ -195,6 +196,60 @@ async def test_login_fails_closed_when_lockout_store_is_unavailable(client, monk
 
     assert response.status_code == 429
     assert response.json()["error"]["code"] == "ACCOUNT_LOCKED"
+
+
+async def test_concurrent_wrong_passwords_stop_at_lockout_limit(client):
+    make_client, domain, _ = client
+    email = f"race@{domain}"
+    limit = settings_mod.settings.login_max_failures
+    async with await make_client() as c:
+        await _register(c, email, "right-pass")
+        responses = await asyncio.gather(
+            *(_login(c, email, "wrong-pass") for _ in range(limit * 3))
+        )
+        statuses = [r.status_code for r in responses]
+        assert statuses.count(401) == limit
+        assert statuses.count(429) == limit * 2
+        assert (await _login(c, email, "right-pass")).status_code == 429
+
+
+async def test_correct_password_resets_lockout_count_even_if_unverified(client):
+    make_client, domain, _ = client
+    email = f"pending@{domain}"
+    limit = settings_mod.settings.login_max_failures
+    async with await make_client() as c:
+        await _register(c, f"admin@{domain}")
+        await _register(c, email, "right-pass")  # curator, not verified yet
+        for _ in range(2):
+            for _ in range(limit - 1):
+                assert (await _login(c, email, "wrong-pass")).status_code == 401
+            r = await _login(c, email, "right-pass")
+            assert r.json()["error"]["code"] == "EMAIL_NOT_VERIFIED"
+
+
+async def test_zero_lockout_limit_still_evaluates_one_attempt(client, monkeypatch):
+    make_client, domain, _ = client
+    monkeypatch.setattr(settings_mod.settings, "login_max_failures", 0)
+    email = f"zero@{domain}"
+    async with await make_client() as c:
+        await _register(c, email, "right-pass")
+        assert (await _login(c, email, "right-pass")).status_code == 200
+        assert (await _login(c, email, "wrong-pass")).status_code == 401
+        assert (await _login(c, email, "right-pass")).status_code == 429
+
+
+async def test_lockout_counter_without_expiry_gets_one(client):
+    import app.core.redis as redis_mod
+
+    make_client, domain, _ = client
+    email = f"stuck@{domain}"
+    key = f"login:fail:{email}"
+    async with await make_client() as c:
+        await _register(c, email, "right-pass")
+        r = redis_mod.get_redis()
+        await r.set(key, 1)  # a counter whose EXPIRE never landed
+        await _login(c, email, "wrong-pass")
+        assert await r.ttl(key) > 0
 
 
 async def test_me_requires_token(client):
