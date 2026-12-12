@@ -142,7 +142,7 @@ export async function uploadAndHarmonize(
         form.append('schema_version_id', String(opts.schemaVersionId));
     if (opts.targetSchema) form.append('target_schema', opts.targetSchema);
     if (opts.ontologyColumns?.length)
-        form.append('ontology_columns', opts.ontologyColumns.join(','));
+        form.append('ontology_columns', JSON.stringify(opts.ontologyColumns));
     if (opts.noEgress) form.append('no_egress', 'true');
     return request<HarmonizeAccepted>(`${BASE}/harmonize`, {
         method: 'POST',

@@ -412,3 +412,39 @@ async def test_schema_version_and_target_schema_must_agree(env, monkeypatch):
     # The worker gets the version's target, never a raw value it would pair
     # with another schema's alias and value dictionaries.
     assert [job["target_schema"] for job in enqueued] == ["gdc", "gdc"]
+
+
+async def test_harmonize_reads_ontology_columns_as_a_json_array(env, monkeypatch):
+    make_client, domain = env
+    enqueued: list[list[str] | None] = []
+
+    async def _capture_enqueue(**kwargs):
+        enqueued.append(kwargs["ontology_columns"])
+
+    import app.routers.harmonize as harmonize_mod
+
+    monkeypatch.setattr(harmonize_mod, "enqueue_harmonize", _capture_enqueue)
+
+    async with make_client() as c:
+        user = await register_and_login(c, f"admin@{domain}")
+        headers = {"Authorization": f"Bearer {user['access_token']}"}
+
+        async def submit(columns: str, age: int) -> httpx.Response:
+            csv = f'"Diagnosis, primary",Age\nLung,{age}\n'.encode()
+            return await c.post(
+                "/api/v1/harmonize",
+                headers=headers,
+                files={"file": ("study.csv", csv, "text/csv")},
+                data={"mode": "both", "ontology_columns": columns},
+            )
+
+        assert (await submit('["Diagnosis, primary", " Age "]', 61)).status_code == 202
+        # API clients may still send the legacy comma-separated list.
+        assert (await submit("Diagnosis, Age", 47)).status_code == 202
+        # Nesting too deep for the JSON parser falls back to the legacy list too.
+        assert (await submit("[" * 10_000, 39)).status_code == 202
+        rejected = await submit('["Age", 3]', 52)
+        assert rejected.status_code == 400
+        assert "JSON array" in rejected.json()["error"]["message"]
+
+    assert enqueued == [["Diagnosis, primary", "Age"], ["Diagnosis", "Age"], ["[" * 10_000]]
