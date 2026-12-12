@@ -398,3 +398,58 @@ async def test_admin_learned_decisions_candidates_promote_review_and_unpromote(a
         assert unprom.status_code == 200
         shared_after = (await c.get("/api/v1/admin/learned-decisions/shared", headers=hdr)).json()
         assert not any(row["id"] == shared_id for row in shared_after["shared"])
+
+
+async def test_admin_review_rejects_a_promotion_batch_with_conflicting_candidates(admin_env):
+    make_client, domain, _, created_keys = admin_env
+    async with make_client() as c:
+        admin = await register_and_login(c, f"root@{domain}")
+        hdr = {"Authorization": f"Bearer {admin['access_token']}"}
+        key = f"col_conflict_{uuid.uuid4().hex[:8]}"
+        other = f"col_single_{uuid.uuid4().hex[:8]}"
+        created_keys.extend([key, other])
+
+        def candidate(source_key: str, field: str, target_schema: str = "omicsmlprepo_cbio") -> dict:
+            return {
+                "kind": "schema",
+                "target_schema": target_schema,
+                "source_key": source_key,
+                "decision": "accept",
+                "target_field": field,
+            }
+
+        async def review(action: str, candidates: list[dict]) -> httpx.Response:
+            return await c.post(
+                "/api/v1/admin/learned-decisions/review",
+                json={"action": action, "candidates": candidates},
+                headers=hdr,
+            )
+
+        async def shared_targets() -> set[tuple[str, str]]:
+            shared = (await c.get("/api/v1/admin/learned-decisions/shared", headers=hdr)).json()
+            return {
+                (row["source_key"], row["target_field"])
+                for row in shared["shared"]
+                if row["source_key"] in (key, other)
+            }
+
+        conflicting = [
+            candidate(key, "sex"),
+            candidate(key, "gender_identity", " OMICSMLPREPO_CBIO"),
+            candidate(other, "age"),
+        ]
+        r = await review("promote", conflicting)
+        assert r.status_code == 422
+        error = r.json()["error"]
+        assert key in error["message"]
+        assert error["details"]["conflicts"] == [
+            {"kind": "schema", "target_schema": "omicsmlprepo_cbio", "source_key": key}
+        ]
+        assert await shared_targets() == set()
+
+        # Dismissing both candidates of one source is fine, and so is a promotion
+        # batch that repeats one candidate.
+        assert (await review("dismiss", conflicting[:2])).status_code == 200
+        r = await review("promote", [candidate(key, "sex"), candidate(key, "sex"), candidate(other, "age")])
+        assert r.status_code == 200
+        assert await shared_targets() == {(key, "sex"), (other, "age")}

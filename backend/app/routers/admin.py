@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.email import send_account_approved_email, send_account_rejected_email
-from app.core.errors import ForbiddenError, NotFoundError
+from app.core.errors import ForbiddenError, NotFoundError, ValidationError
 from app.db.models import SchemaVersion, User
 from app.db.session import get_db
 from app.repositories import api_tokens as api_tokens_repo
@@ -584,6 +584,22 @@ async def promote_learned_decision(
     return {"promoted": row}
 
 
+def _promotion_conflicts(candidates: list[PromoteRequest]) -> list[dict[str, str]]:
+    """Sources a batch would promote to more than one rule; each promotion
+    overwrites the previous one, so the last candidate would silently win."""
+    outcomes: dict[tuple[str, str, str], set[tuple]] = {}
+    for c in candidates:
+        source = (c.kind, ld_repo.normalize_target_schema(c.target_schema), c.source_key)
+        outcomes.setdefault(source, set()).add(
+            (c.decision, c.target_field, c.target_term, c.target_id)
+        )
+    return [
+        {"kind": kind, "target_schema": target_schema, "source_key": source_key}
+        for (kind, target_schema, source_key), seen in outcomes.items()
+        if len(seen) > 1
+    ]
+
+
 @router.post("/learned-decisions/review")
 async def review_learned_decisions(
     body: ReviewLearnedRequest,
@@ -592,6 +608,16 @@ async def review_learned_decisions(
 ) -> dict:
     if not body.candidates or len(body.candidates) > 100:
         raise HTTPException(status_code=422, detail="Select between 1 and 100 candidates.")
+    if body.action == "promote" and (conflicts := _promotion_conflicts(body.candidates)):
+        sources = "; ".join(
+            f"{c['kind']} '{c['source_key']}' ({c['target_schema'] or 'default'})"
+            for c in conflicts
+        )
+        raise ValidationError(
+            f"Selected candidates disagree on the same source: {sources}. "
+            "Promote one candidate per source.",
+            details={"conflicts": conflicts},
+        )
 
     reviewed = []
     for candidate in body.candidates:
