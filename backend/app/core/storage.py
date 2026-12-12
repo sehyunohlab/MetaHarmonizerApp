@@ -17,14 +17,17 @@ absolute path — with a fallback so any legacy absolute path still resolves.
 
 from __future__ import annotations
 
+import logging
 import shutil
 import tempfile
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterator, Protocol
+from typing import Iterable, Iterator, Protocol
 
 from app.core.settings import settings
+
+logger = logging.getLogger("app.storage")
 
 # Repo-relative uploads dir: backend/data/uploads (→ /app/data/uploads in the
 # container, backed by the shared `uploads` volume).
@@ -138,3 +141,18 @@ def get_storage() -> Storage:
             secret=settings.r2_secret,
         )
     return LocalStorage()
+
+
+def delete_keys(keys: Iterable[str]) -> list[str]:
+    """Delete every key, logging each failure instead of stopping; returns the
+    keys that could not be deleted. Callers delete only after the rows that
+    referenced the keys are committed as deleted."""
+    storage = get_storage()
+    failed: list[str] = []
+    for key in keys:
+        try:
+            storage.delete(key)
+        except Exception:  # noqa: BLE001 — try the rest; the caller reports the failures
+            logger.exception("Failed to delete stored object %s", key)
+            failed.append(key)
+    return failed

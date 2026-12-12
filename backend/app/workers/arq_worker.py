@@ -26,7 +26,6 @@ from app.core.settings import settings
 from app.workers.retention import purge_expired_anonymous_sessions, run_retention
 from app.workers.tasks import (
     RetryableJobError,
-    nightly_labeled_export,
     reap_stale_jobs,
     retry_delay_sec,
     run_harmonize,
@@ -41,11 +40,6 @@ async def harmonize_job(ctx, **kwargs) -> None:
         await run_harmonize(**kwargs)
     except RetryableJobError as exc:
         raise Retry(defer=retry_delay_sec(exc.attempt)) from exc
-
-
-async def nightly_labeled_export_job(ctx) -> None:
-    """Cron entry point — persist the global labeled dataset (G9/U16)."""
-    await nightly_labeled_export()
 
 
 async def retention_job(ctx) -> None:
@@ -82,8 +76,6 @@ class WorkerSettings:
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     functions = [harmonize_job]
     cron_jobs = [
-        # Nightly labeled-dataset dump (G9/U16), 02:30 server time.
-        cron(nightly_labeled_export_job, hour=2, minute=30, run_at_startup=False),
         # Nightly data-retention purge (§6.8), 03:30 server time.
         cron(retention_job, hour=3, minute=30, run_at_startup=False),
         # Hourly ephemeral guest cleanup so expired workspaces purge near TTL.

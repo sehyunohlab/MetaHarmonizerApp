@@ -359,7 +359,7 @@ async def test_anonymous_session_isolation_caps_samples_and_ttl_purge(app_env, m
             await s.commit()
 
         async with db_session.SessionLocal() as s:
-            purged = await studies_repo.purge_expired_anonymous_users(s, ttl_hours=24)
+            purged, _ = await studies_repo.purge_expired_anonymous_users(s, ttl_hours=24)
             await s.commit()
             assert purged["users"] >= 1
             assert purged["studies"] >= 1

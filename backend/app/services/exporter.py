@@ -1455,7 +1455,7 @@ async def export_labeled_dataset(
     return buf.getvalue()
 
 
-# Global labeled dataset (G9/U16 — nightly corpus of every confirmed mapping)
+# Global labeled dataset (G9/U16 — corpus of every confirmed mapping)
 
 GLOBAL_LABELED_FIELDNAMES = ["study_id", *LABELED_FIELDNAMES]
 
@@ -1477,7 +1477,7 @@ async def _load_study_raw_df(study: dict[str, Any]) -> pd.DataFrame:
 
     try:
         return await anyio.to_thread.run_sync(read)
-    except Exception:  # noqa: BLE001 — a broken file must not abort the nightly dump
+    except Exception:  # noqa: BLE001 — a broken file must not abort the corpus
         return pd.DataFrame()
 
 

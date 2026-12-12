@@ -95,11 +95,11 @@ async def env(database_url, monkeypatch, tmp_path):
     redis_mod._client = None
 
 
-async def _seed_study(owner_id: int, seeded: list[str]) -> str:
+async def _seed_study(owner_id: int, seeded: list[str], file_path: str = "upload.csv") -> str:
     sid = f"prev_{uuid.uuid4().hex[:8]}"
     seeded.append(sid)
     async with db_session.SessionLocal() as s:
-        s.add(Study(id=sid, name="preview", status="review", file_path="upload.csv", owner_id=owner_id))
+        s.add(Study(id=sid, name="preview", status="review", file_path=file_path, owner_id=owner_id))
         await s.flush()
         s.add_all([
             Mapping(study_id=sid, raw_column="sample", matched_field="sample_id",
@@ -215,6 +215,20 @@ async def test_preview_is_owner_scoped(env):
         other = {"Authorization": f"Bearer {intruder['access_token']}"}
         assert (await c.get(f"/api/v1/export/{sid}/preview", headers=other)).status_code == 404
         assert (await c.get(f"/api/v1/export/{sid}/preview")).status_code == 401
+
+
+async def test_export_explains_a_purged_upload(env):
+    make_client, domain, seeded = env
+    async with make_client() as c:
+        await register_and_login(c, f"admin@{domain}")
+        owner = await register_and_login(c, f"owner@{domain}")
+        headers = {"Authorization": f"Bearer {owner['access_token']}"}
+        sid = await _seed_study(owner["user"]["id"], seeded, file_path="purged.csv")
+
+        r = await c.get(f"/api/v1/export/{sid}/harmonized", headers=headers)
+        assert r.status_code == 410
+        assert "no longer stored" in r.json()["error"]["message"]
+        assert await _exported(sid) is False
 
 
 async def test_preview_validates_paging_and_column(env):

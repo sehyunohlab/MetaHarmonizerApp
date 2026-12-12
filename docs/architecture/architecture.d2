@@ -46,7 +46,7 @@ app: "Application (one image · two commands)" {
     services -> adapter
   }
 
-  worker: "Job Worker — arq\nrun_harmonize · cron (retention, nightly export)" {
+  worker: "Job Worker — arq\nrun_harmonize · cron (retention, guest purge)" {
     style.fill: "#dbeafe"; style.stroke: "#1d4ed8"
     wadapter: "Engine Adapter (same boundary)" { style.fill: "#ede9fe"; style.stroke: "#6d28d9" }
   }

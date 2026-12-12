@@ -173,8 +173,8 @@ the host and allow inbound TCP 80/443.
 
 - **Backups:** use the encrypted R2 backup tooling in Section 9. A volume
   snapshot alone is not an off-host backup.
-- **Labeled-data export:** the worker writes a nightly confirmed-mapping corpus
-  to `backend/data/exports/labeled/`; pull it live from `GET /api/v1/export/labeled`.
+- **Labeled-data export:** admins pull the confirmed-mapping corpus live from
+  `GET /api/v1/export/labeled`.
 - **Logs:** `docker compose logs -f api worker`. Set `SENTRY_DSN` for error tracking.
 - **Application upgrades:** deploy an exact merged revision with the
   backup-first, preflighted command below; merging a pull request does not

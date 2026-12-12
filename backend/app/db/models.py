@@ -357,7 +357,8 @@ class EngineProposal(Base, TimestampMixin):
 # Append-only audit log (G4)
 class AuditEvent(Base):
     """Append-only decision log. No UPDATE/DELETE — enforced by a DB trigger
-    in the migration (see spec §4.3 / §6.2)."""
+    in the migration (see spec §4.3 / §6.2); only the retention job may delete
+    rows older than RETENTION_AUDIT_DAYS."""
 
     __tablename__ = "audit_events"
 
