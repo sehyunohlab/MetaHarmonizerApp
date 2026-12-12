@@ -17,10 +17,9 @@ import {
 import type { TooltipProps } from 'recharts';
 import { ArrowRight, BarChart3, Columns3, Gauge, ListChecks, Layers, Wrench, CheckCircle2, AlertTriangle, XCircle, Circle } from 'lucide-react';
 import { getQualityMetrics, getStudyMappings } from '../api/client';
-import { useStudies } from '../hooks/queries';
 import PageHeader from '../components/ui/PageHeader';
 import { Card, CardBody } from '../components/ui/Card';
-import { LoadingBlock } from '../components/ui/Feedback';
+import { ErrorState, LoadingBlock } from '../components/ui/Feedback';
 import AnimatedNumber from '../components/ui/AnimatedNumber';
 import ConfidenceBadge from '../components/ConfidenceBadge';
 import { useTheme } from '../context/ThemeContext';
@@ -50,14 +49,18 @@ export default function QualityDashboard() {
   const { studyId } = useParams<{ studyId: string }>();
   const navigate = useNavigate();
   const { theme } = useTheme();
-  const { data: studies, isLoading: studiesLoading } = useStudies();
 
-  const { data: metrics, isLoading } = useQuery({
+  const { data: metrics, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['quality', studyId],
     queryFn: () => getQualityMetrics(studyId!),
     enabled: !!studyId,
   });
-  const { data: mappings } = useQuery({
+  const {
+    data: mappings,
+    isError: mappingsFailed,
+    error: mappingsError,
+    refetch: refetchMappings,
+  } = useQuery({
     queryKey: ['mappings', studyId],
     queryFn: () => getStudyMappings(studyId!),
     enabled: !!studyId,
@@ -74,9 +77,20 @@ export default function QualityDashboard() {
         title="Quality dashboard"
         description="Pick a study to view harmonization quality metrics."
         icon={<BarChart3 className="h-6 w-6" />}
-        studies={studies}
-        loading={studiesLoading}
         basePath="/quality"
+      />
+    );
+  }
+
+  if ((isError && !metrics) || (mappingsFailed && !mappings)) {
+    return (
+      <ErrorState
+        title="Couldn't load quality metrics"
+        error={error ?? mappingsError}
+        onRetry={() => {
+          refetch();
+          refetchMappings();
+        }}
       />
     );
   }

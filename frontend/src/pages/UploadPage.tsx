@@ -28,6 +28,7 @@ import StatusBadge from '../components/StatusBadge';
 import PageHeader from '../components/ui/PageHeader';
 import { Card, CardBody } from '../components/ui/Card';
 import Button from '../components/ui/Button';
+import { ErrorState } from '../components/ui/Feedback';
 
 const SchemaCompareModal = lazy(() => import('../components/SchemaCompareModal'));
 import {
@@ -76,7 +77,7 @@ export default function UploadPage() {
   const [schemaGuideOpen, setSchemaGuideOpen] = useState(false);
   const [studySearch, setStudySearch] = useState('');
 
-  const { data: studies } = useStudies();
+  const { data: studies, isError: studiesFailed, error: studiesError, refetch: refetchStudies } = useStudies();
   const { data: engineSchemas } = useQuery({
     queryKey: ['engine-target-schemas'],
     queryFn: listEngineTargetSchemas,
@@ -594,7 +595,9 @@ export default function UploadPage() {
           {/* Full-width Your Studies Worklist */}
           <Card>
             <CardBody className="p-4">
-              {(studies?.length ?? 0) === 0 ? (
+              {studiesFailed && !studies ? (
+                <ErrorState title="Couldn't load your studies" error={studiesError} onRetry={() => refetchStudies()} />
+              ) : (studies?.length ?? 0) === 0 ? (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
                     <FolderOpen className="h-4 w-4 text-slate-400" />

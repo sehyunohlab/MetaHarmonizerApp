@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import { Card, CardBody, CardHeader } from '../../components/ui/Card';
-import { EmptyState, LoadingBlock } from '../../components/ui/Feedback';
+import { EmptyState, ErrorState, LoadingBlock } from '../../components/ui/Feedback';
 import { listEngineTargetSchemas } from '../../api/client';
 import {
   adminDiffSchemaVersions,
@@ -136,6 +136,8 @@ export function SchemaVersionsCard() {
         {/* Versions list */}
         {versions.isLoading ? (
           <LoadingBlock label="Loading schema versions…" />
+        ) : versions.isError && !versions.data ? (
+          <ErrorState title="Couldn't load schema versions" error={versions.error} onRetry={() => versions.refetch()} />
         ) : !versions.data?.length ? (
           <EmptyState title="No schema versions yet" />
         ) : (

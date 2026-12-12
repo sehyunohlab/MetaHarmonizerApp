@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import { Card, CardBody, CardHeader } from '../../components/ui/Card';
-import { EmptyState, LoadingBlock } from '../../components/ui/Feedback';
+import { EmptyState, ErrorState, LoadingBlock } from '../../components/ui/Feedback';
 import {
   approveFederationImport,
   exportFederationBundle,
@@ -108,6 +108,8 @@ export function FederationCard() {
       <CardBody>
         {imports.isLoading ? (
           <LoadingBlock />
+        ) : imports.isError && !imports.data ? (
+          <ErrorState title="Couldn't load federation imports" error={imports.error} onRetry={() => imports.refetch()} />
         ) : rows.length === 0 ? (
           <EmptyState
             icon={<Network className="h-6 w-6" />}

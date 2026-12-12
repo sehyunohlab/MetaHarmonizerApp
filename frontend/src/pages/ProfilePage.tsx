@@ -18,7 +18,7 @@ import PageHeader from '../components/ui/PageHeader';
 import { Card, CardHeader, CardBody } from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
-import { LoadingBlock, EmptyState } from '../components/ui/Feedback';
+import { LoadingBlock, EmptyState, ErrorState } from '../components/ui/Feedback';
 import { useAuth } from '../context/AuthContext';
 import { useGuestLifetime } from '../hooks/queries';
 import {
@@ -133,6 +133,8 @@ export default function ProfilePage() {
         <CardBody className="space-y-2">
           {sessions.isLoading ? (
             <LoadingBlock label="Loading sessions…" />
+          ) : sessions.isError && !sessions.data ? (
+            <ErrorState title="Couldn't load sessions" error={sessions.error} onRetry={() => sessions.refetch()} />
           ) : !sessions.data?.length ? (
             <EmptyState title="No active sessions" />
           ) : (
@@ -258,6 +260,8 @@ export default function ProfilePage() {
 
           {tokens.isLoading ? (
             <LoadingBlock label="Loading tokens…" />
+          ) : tokens.isError && !tokens.data ? (
+            <ErrorState title="Couldn't load API tokens" error={tokens.error} onRetry={() => tokens.refetch()} />
           ) : !tokens.data?.length ? (
             <EmptyState
               icon={<KeyRound className="h-6 w-6" />}

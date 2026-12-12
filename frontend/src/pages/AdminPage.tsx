@@ -144,6 +144,8 @@ export default function AdminPage() {
           pendingApprovals={pendingApprovals}
           users={userRows}
           isLoading={users.isLoading}
+          loadError={users.data ? null : users.error}
+          onRetry={() => users.refetch()}
           currentUserId={me?.id}
           rolePending={roleM.isPending}
           activePendingId={activeM.isPending ? activeM.variables?.id : undefined}

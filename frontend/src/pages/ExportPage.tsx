@@ -12,7 +12,7 @@ type ExportView = 'downloads' | 'preview';
 export default function ExportPage() {
   const { studyId } = useParams<{ studyId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { data: studies, isLoading } = useStudies();
+  const { data: studies } = useStudies();
 
   if (!studyId) {
     return (
@@ -20,8 +20,6 @@ export default function ExportPage() {
         title="Export harmonized data"
         description="Pick a study to download its harmonized outputs."
         icon={<Download className="h-6 w-6" />}
-        studies={studies}
-        loading={isLoading}
         basePath="/export"
       />
     );

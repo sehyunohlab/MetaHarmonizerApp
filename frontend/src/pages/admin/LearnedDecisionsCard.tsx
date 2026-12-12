@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import { Card, CardBody, CardHeader } from '../../components/ui/Card';
-import { EmptyState, LoadingBlock } from '../../components/ui/Feedback';
+import { EmptyState, ErrorState, LoadingBlock } from '../../components/ui/Feedback';
 import SegmentedControl from '../../components/ui/SegmentedControl';
 import {
   adminListLearnedCandidates,
@@ -108,6 +108,12 @@ export function LearnedDecisionsCard() {
       <CardBody>
         {candidates.isLoading || shared.isLoading ? (
           <LoadingBlock />
+        ) : (candidates.isError && !candidates.data) || (shared.isError && !shared.data) ? (
+          <ErrorState
+            title="Couldn't load learned decisions"
+            error={candidates.error ?? shared.error}
+            onRetry={() => { candidates.refetch(); shared.refetch(); }}
+          />
         ) : allRows.length === 0 && sharedRows.length === 0 ? (
           <EmptyState
             icon={<BrainCircuit className="h-6 w-6" />}

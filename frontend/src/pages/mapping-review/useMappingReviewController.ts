@@ -26,10 +26,12 @@ import type { FilterStage, FilterStatus, GroupInfo, LlmSuggestion, QueueStats, S
 
 export function useMappingReviewController() {
   const { studyId } = useParams<{ studyId: string }>();
-  const { data: studies, isLoading: studiesLoading } = useStudies();
+  const { data: studies } = useStudies();
 
   const [mappings, setMappings] = useState<Mapping[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(studyId ?? null);
   const [expandedRow, setExpandedRow] = useState<number | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -62,6 +64,7 @@ export function useMappingReviewController() {
   useEffect(() => {
     if (!selectedId) return;
     setLoading(true);
+    setLoadError(null);
     getStudyMappings(selectedId)
       .then((fresh) => {
         setMappings(fresh);
@@ -69,10 +72,10 @@ export function useMappingReviewController() {
       })
       .catch((error) => {
         setMappings([]);
-        toast.error(error instanceof ApiError ? error.message : 'Failed to load schema mappings.');
+        setLoadError(error);
       })
       .finally(() => setLoading(false));
-  }, [requestedStatus, selectedId]);
+  }, [requestedStatus, selectedId, reloadKey]);
 
   useEffect(() => {
     if (!selectedId || !smartOrder) {
@@ -339,10 +342,10 @@ export function useMappingReviewController() {
   const selectedStudy = studies?.find((s) => s.id === selectedId);
 
   return {
-    studies,
-    studiesLoading,
     mappings,
     loading,
+    loadError,
+    reload: () => setReloadKey((k) => k + 1),
     selectedId,
     expandedRow,
     selected,

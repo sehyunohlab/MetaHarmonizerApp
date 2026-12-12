@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Loader2 } from 'lucide-react';
+import { AlertTriangle, Loader2, RotateCcw } from 'lucide-react';
 import { cn } from '../../lib/cn';
 
 export function Spinner({ className }: { className?: string }) {
@@ -42,6 +42,25 @@ export function EmptyState({
         {description && <p className="mx-auto mt-1 max-w-sm text-sm text-slate-500 dark:text-slate-400">{description}</p>}
       </div>
       {action}
+    </div>
+  );
+}
+
+/** A failed load with a retry, so an error never reads as "nothing here". */
+export function ErrorState({ title, error, onRetry }: { title: string; error: unknown; onRetry: () => void }) {
+  return (
+    <div role="alert">
+      <EmptyState
+        icon={<AlertTriangle className="h-6 w-6" />}
+        title={title}
+        description={error instanceof Error ? error.message : 'Please try again.'}
+        action={
+          <button type="button" className="btn-secondary btn-sm" onClick={onRetry}>
+            <RotateCcw className="h-4 w-4" />
+            Try again
+          </button>
+        }
+      />
     </div>
   );
 }
