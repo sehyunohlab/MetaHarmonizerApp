@@ -32,6 +32,7 @@ import OntologyIcon from '../components/icons/OntologyIcon';
 import ThemeToggle from '../components/ThemeToggle';
 import { Card, CardBody } from '../components/ui/Card';
 import { useAuth } from '../context/AuthContext';
+import { useServerConfig } from '../hooks/queries';
 import { useTour } from '../components/Walkthrough';
 import { TARGET_SCHEMA_GUIDES } from '../components/SchemaGuideData';
 import stepUploadImg from '../assets/guide/step-upload.webp';
@@ -687,6 +688,7 @@ function AnnotatedScreenshot({
 
 export default function GuidePage() {
   const { isAuthenticated } = useAuth();
+  const { data: serverConfig } = useServerConfig();
   const tour = useTour();
   const trackRef = useRef<HTMLDivElement>(null);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -837,7 +839,11 @@ export default function GuidePage() {
                 className="inline-flex items-center gap-1.5 rounded-xl bg-primary-600 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-primary-700"
               >
                 <Play className="h-3.5 w-3.5" />
-                {isAuthenticated ? 'Open workspace' : 'Try without an account'}
+                {isAuthenticated
+                  ? 'Open workspace'
+                  : serverConfig?.anonymous_access_enabled === false
+                    ? 'Sign in'
+                    : 'Try without an account'}
               </Link>
             </div>
           </div>

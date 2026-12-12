@@ -20,6 +20,7 @@ import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
 import { LoadingBlock, EmptyState } from '../components/ui/Feedback';
 import { useAuth } from '../context/AuthContext';
+import { useGuestLifetime } from '../hooks/queries';
 import {
   createApiToken,
   listApiTokens,
@@ -42,6 +43,7 @@ function timeAgo(iso: string | null): string {
 
 export default function ProfilePage() {
   const { user, isGuest } = useAuth();
+  const guestLifetime = useGuestLifetime();
   const qc = useQueryClient();
 
   const sessions = useQuery({ queryKey: ['sessions'], queryFn: listSessions, enabled: !isGuest });
@@ -173,7 +175,7 @@ export default function ProfilePage() {
         <Card>
           <CardBody>
             <p className="text-sm text-slate-600 dark:text-slate-300">
-              You are in an ephemeral guest session (auto-purged after 24 hours). Create a free account to manage sessions, API tokens, and persistent Personal/Shared curation rules.
+              You are in an ephemeral guest session (auto-purged {guestLifetime}). Create a free account to manage sessions, API tokens, and persistent Personal/Shared curation rules.
             </p>
           </CardBody>
         </Card>
