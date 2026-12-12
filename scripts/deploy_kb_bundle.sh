@@ -145,9 +145,19 @@ done
 [[ "$api_health" == healthy && "$worker_health" == healthy ]]
 "${compose[@]}" exec -T api curl -fsS http://localhost:8000/healthz >/dev/null
 
-snapshot_source=$("${compose[@]}" exec -T postgres \
-  sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
-  "select source from ontology_snapshots where is_current is true limit 1"')
+# Through the API's own database connection: the bundled postgres service does
+# not run when EXTERNAL_DATABASE_URL points at a managed database.
+snapshot_source=$("${compose[@]}" exec -T api python -c '
+import asyncio
+from app.db.session import SessionLocal
+from app.repositories.ontology_snapshots import get_current
+
+async def current_source():
+    async with SessionLocal() as db:
+        snapshot = await get_current(db)
+    return (snapshot and snapshot.source) or ""
+
+print(asyncio.run(current_source()))')
 [[ "$snapshot_source" == "$target_sha" ]] || {
   echo "Current ontology snapshot does not match deployed bundle: $snapshot_source" >&2
   false

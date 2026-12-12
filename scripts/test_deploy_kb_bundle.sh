@@ -23,7 +23,8 @@ printf 'curl %s\n' "${url##*/}" >>"${MOCK_LOG:?}"
 [[ -f ${MOCK_RELEASE:?}/${url##*/} ]] || exit 22
 cp "$MOCK_RELEASE/${url##*/}" "$out"
 EOF
-# docker stand-in: healthy services; the snapshot is the API's KB_BUNDLE_SHA256.
+# docker stand-in: healthy services on an external database (the bundled postgres
+# service is not running); the API's current snapshot is its KB_BUNDLE_SHA256.
 cat >"$mocks/docker" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
@@ -32,7 +33,8 @@ case " $* " in
   *" ps -q api "*) echo api-container ;;
   *" ps -q worker "*) echo worker-container ;;
   *" inspect "*) echo healthy ;;
-  *" exec -T postgres "*) sed -n 's/^KB_BUNDLE_SHA256=//p' .env | tail -1 ;;
+  *" exec -T postgres "*) echo 'service "postgres" is not running' >&2; exit 1 ;;
+  *" exec -T api python "*) sed -n 's/^KB_BUNDLE_SHA256=//p' .env | tail -1 ;;
 esac
 EOF
 printf '#!/usr/bin/env bash\n' >"$mocks/flock"
@@ -112,5 +114,6 @@ deploy reviewed_bundle_rolls_out || fail "exit $?"
 has out "KB_DEPLOY_OK sha256=$v2 previous=$v1"
 grep -qx "KB_BUNDLE_SHA256=$v2" .env || fail ".env lacks the new checksum"
 has log "docker volume create metaharmonizer_engine_cache_${v2:0:12}"
+has log 'exec -T api python'
 
 printf 'KB deployment tests passed\n'
