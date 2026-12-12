@@ -154,9 +154,15 @@ Migrations run automatically on API start (`alembic upgrade head`).
 
 ## 6. Create the first admin
 
+Use a strong password of your own: on an https deployment the seed refuses the
+passwords published in this repository. Typing it at the prompt keeps it out of
+your shell history:
+
 ```bash
-SEED_EMAIL=admin@example.org SEED_PASSWORD='ChangeMe!2026' \
+read -rsp 'First admin password: ' SEED_PASSWORD && echo
+SEED_EMAIL=admin@example.org SEED_PASSWORD="$SEED_PASSWORD" \
   docker compose --profile seed run --rm seed
+unset SEED_PASSWORD
 ```
 
 Log in at your domain (or `http://<host>` if no TLS), upload a CSV, and run a
