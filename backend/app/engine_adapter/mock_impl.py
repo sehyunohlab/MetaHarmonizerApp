@@ -83,7 +83,11 @@ class MockEngineAdapter:
         return results
 
     def llm_match(
-        self, csv_path: str, raw_column: str, target_schema: str | None = None
+        self,
+        csv_path: str,
+        raw_column: str,
+        target_schema: str | None = None,
+        schema_version_path: str | None = None,
     ) -> list[dict[str, Any]]:
         return [
             {

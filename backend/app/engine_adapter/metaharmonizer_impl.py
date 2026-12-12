@@ -418,7 +418,11 @@ class MetaHarmonizerAdapter:
         return engine_rows + fallback_rows
 
     def llm_match(
-        self, csv_path: str, raw_column: str, target_schema: str | None = None
+        self,
+        csv_path: str,
+        raw_column: str,
+        target_schema: str | None = None,
+        schema_version_path: str | None = None,
     ) -> list[dict[str, Any]]:
         if not os.getenv("GEMINI_API_KEY"):
             raise RuntimeError(
@@ -434,7 +438,7 @@ class MetaHarmonizerAdapter:
             from metaharmonizer.models.schema_mapper.matchers.stage4_matchers import (
                 LLMMatcher,
             )
-        # Suggest fields of the schema the study was mapped against.
+        # Suggest fields of the schema version the study was mapped against.
         from . import _perf
 
         effective_offline = _perf.is_nci_offline()
@@ -442,6 +446,7 @@ class MetaHarmonizerAdapter:
             engine = self._engine_for(
                 engine_path,
                 self._schema_key(target_schema),
+                schema_version_path=schema_version_path,
                 nci_offline=effective_offline,
             )
             matcher = LLMMatcher(engine)
