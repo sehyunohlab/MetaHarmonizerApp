@@ -21,6 +21,7 @@ on:
       - "scripts/deploy_revision.sh"
       - "scripts/rollback_revision.sh"
       - "scripts/deploy_kb_bundle.sh"
+      - "scripts/test_deploy_kb_bundle.sh"
       - "scripts/test_deploy_revision.sh"
       - "scripts/open_automation_pr.sh"
       - "scripts/test_open_automation_pr.sh"
@@ -45,6 +46,8 @@ jobs:
           bash -n scripts/deploy_revision.sh
           bash -n scripts/rollback_revision.sh
           bash -n scripts/deploy_kb_bundle.sh
+          bash -n scripts/test_deploy_kb_bundle.sh
+          bash scripts/test_deploy_kb_bundle.sh
           bash -n scripts/test_deploy_revision.sh
           bash scripts/test_deploy_revision.sh
           bash -n scripts/open_automation_pr.sh

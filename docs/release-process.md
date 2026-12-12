@@ -95,9 +95,10 @@ merge the PR like any other change, then deploy it as application code.
 The KB has a separate automated lifecycle. A scheduled or manually triggered
 workflow builds and benchmarks a candidate bundle, publishes `kb-latest`, and
 opens its checksum update. It also runs after an engine upgrade merges if
-upstream changed code the KB build depends on. Production checks the release
-hourly, stages it in new volumes, probes all indexes, switches API/worker, and
-restores the previous volumes if validation fails.
+upstream changed code the KB build depends on. Production installs a refreshed
+bundle only after its checksum update is merged: it checks hourly, stages the
+bundle pinned on `main` in new volumes, probes all indexes, switches API/worker,
+and restores the previous volumes if validation fails.
 
 ### Automation pull requests
 

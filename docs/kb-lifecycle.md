@@ -60,9 +60,14 @@ flowchart LR
   limit (`kb_offline_bundle.tar.gz.part00`, …, listed in order by
   `kb_offline_bundle.tar.gz.parts`) with `kb_offline_bundle.sha256`, the whole
   bundle's checksum (`gh release upload --clobber`; the previous publication's
-  leftover assets are deleted). A PR then bumps `KB_BUNDLE_SHA256` so the
-  download integrity check stays valid. When GitHub won't let Actions open the
-  PR, an issue links to it instead (see
+  leftover assets are deleted). A PR then bumps `KB_BUNDLE_SHA256`. Production
+  installs the new bundle only after that PR is merged: its hourly updater takes
+  the expected checksum from `main`, not from the release. If the bundle then
+  fails validation, or the switch is interrupted, the updater switches API/worker
+  back to the previous volumes. A bundle that failed validation is not downloaded
+  again: each later run fails with that reason until `main` pins another bundle
+  (`KB_DEPLOY_FORCE=1` retries it). When GitHub won't let Actions open the PR,
+  an issue links to it instead (see
   [Automation pull requests](release-process.md#automation-pull-requests)).
 - **Report** in the GitHub Actions summary: per-corpus rows, added/removed IDs,
   relabeled IDs, and before/after mapping-quality metrics. The same evidence,

@@ -8,6 +8,7 @@ compose=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
 bundle_url=${KB_DEPLOY_BUNDLE_URL:-https://github.com/sehyunohlab/MetaHarmonizerApp/releases/download/kb-latest/kb_offline_bundle.tar.gz}
 checksum_url=${KB_DEPLOY_CHECKSUM_URL:-https://github.com/sehyunohlab/MetaHarmonizerApp/releases/download/kb-latest/kb_offline_bundle.sha256}
 state_dir=${KB_DEPLOY_STATE_DIR:-${HOME}/.local/state/metaharmonizer/kb-deploy}
+failed_marker="$state_dir/failed.sha256"
 lock_file=${KB_DEPLOY_LOCK_FILE:-/tmp/metaharmonizer-deploy.lock}
 keep_releases=${KB_DEPLOY_KEEP_RELEASES:-2}
 
@@ -19,9 +20,11 @@ tmp=$(mktemp -d)
 cleanup() { rm -rf "$tmp"; }
 trap cleanup EXIT
 
-curl -fsSL --retry 5 --retry-delay 2 "$checksum_url" -o "$tmp/bundle.sha256"
-target_sha=$(awk 'NF {print $1; exit}' "$tmp/bundle.sha256")
-[[ "$target_sha" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "Invalid published KB checksum." >&2; exit 1; }
+# Install only the checksum reviewed and merged on main: whoever can replace
+# kb-latest's assets also controls the checksum published next to them.
+git fetch --quiet origin main
+target_sha=$(git show origin/main:.env.example | sed -nE 's/^KB_BUNDLE_SHA256=([0-9a-fA-F]{64}).*/\1/p' | tail -1)
+[[ "$target_sha" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "No valid KB_BUNDLE_SHA256 in origin/main:.env.example." >&2; exit 1; }
 target_sha=${target_sha,,}
 short_sha=${target_sha:0:12}
 
@@ -29,6 +32,18 @@ current_sha=$(sed -nE 's/^KB_BUNDLE_SHA256=([0-9a-fA-F]{64}).*/\1/p' .env | tail
 if [[ "$current_sha" == "$target_sha" && "${KB_DEPLOY_FORCE:-0}" != "1" ]]; then
   echo "KB_ALREADY_CURRENT sha256=$target_sha"
   exit 0
+fi
+if [[ -f "$failed_marker" && "$(<"$failed_marker")" == "$target_sha" && "${KB_DEPLOY_FORCE:-0}" != "1" ]]; then
+  echo "KB bundle $target_sha already failed validation; it is not downloaded again until main pins another one (KB_DEPLOY_FORCE=1 retries it)." >&2
+  exit 1
+fi
+# Skip the large download while kb-latest holds another bundle, such as a
+# refresh whose checksum PR is not merged yet.
+curl -fsSL --retry 5 --retry-delay 2 "$checksum_url" -o "$tmp/bundle.sha256"
+published_sha=$(awk 'NF {print tolower($1); exit}' "$tmp/bundle.sha256")
+if [[ "$published_sha" != "$target_sha" ]]; then
+  echo "kb-latest holds ${published_sha:-no checksum}, not the KB_BUNDLE_SHA256 merged on main ($target_sha); nothing changed." >&2
+  exit 1
 fi
 if [[ "${KB_DEPLOY_DRY_RUN:-0}" == "1" ]]; then
   echo "KB_UPDATE_AVAILABLE current=${current_sha:-none} target=$target_sha"
@@ -75,9 +90,12 @@ restore_env() {
   chmod 600 "$replacement"
   mv "$replacement" "$destination"
 }
+mark_failed() { printf '%s\n' "$target_sha" > "$failed_marker"; }
 write_deploy_env "$stage_env" "$target_sha" "$new_engine" "$new_corpus" "$new_hf"
 
 stage_compose=(docker compose --env-file "$stage_env" -f docker-compose.yml -f docker-compose.prod.yml)
+# From here on a failure means the pinned bundle itself does not validate.
+trap mark_failed ERR
 "${stage_compose[@]}" --profile kb run --rm \
   -v "$bundle:/tmp/kb_offline_bundle.tar.gz:ro" \
   -e KB_BUNDLE_URL= \
@@ -97,14 +115,21 @@ old_hf=${old_hf:-metaharmonizer_hf_cache}
 cp .env "$tmp/original.env"
 
 rollback() {
-  local code=$?
+  local code=$1
   trap - ERR
+  trap '' INT TERM HUP
+  if [[ ${2:-} == failed ]]; then mark_failed; fi
   echo "KB deployment failed; restoring previous volumes." >&2
   restore_env "$tmp/original.env" .env
   "${compose[@]}" up -d --no-deps --force-recreate api worker || true
   exit "$code"
 }
-trap rollback ERR
+# Validation failures and interruptions alike switch back; only the former
+# record the bundle as failed.
+trap 'rollback "$?" failed' ERR
+trap 'rollback 130' INT
+trap 'rollback 143' TERM
+trap 'rollback 129' HUP
 
 write_deploy_env .env "$target_sha" "$new_engine" "$new_corpus" "$new_hf"
 "${compose[@]}" up -d --no-deps --force-recreate api worker
@@ -129,6 +154,8 @@ snapshot_source=$("${compose[@]}" exec -T postgres \
 }
 
 trap - ERR
+trap '' INT TERM HUP
+rm -f "$failed_marker"
 printf '%s\n' "$target_sha" > "$state_dir/current.sha256"
 printf '%s\n' "$old_engine" "$old_corpus" "$old_hf" > "$state_dir/previous-volumes"
 history="$state_dir/releases"

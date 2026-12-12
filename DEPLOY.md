@@ -187,8 +187,10 @@ After the hosted KB refresh passes its superset and accuracy gates, it publishes
 the bundle to `kb-latest` in parts under GitHub's 2 GiB asset limit
 (`kb_offline_bundle.tar.gz.part00`, `.part01`, …, listed in order by
 `kb_offline_bundle.tar.gz.parts`) with `kb_offline_bundle.sha256`, the whole
-bundle's checksum. The importer and the rollout below join the parts and verify
-that checksum; a release with a single `kb_offline_bundle.tar.gz` still works.
+bundle's checksum, and opens a PR that bumps `KB_BUNDLE_SHA256` in
+`.env.example`. The importer and the rollout below join the parts and verify the
+joined bundle against `KB_BUNDLE_SHA256`; a release with a single
+`kb_offline_bundle.tar.gz` still works.
 Production can poll that release hourly without storing an SSH key in GitHub:
 
 ```bash
@@ -198,11 +200,22 @@ sudo systemctl enable --now metaharmonizer-kb-update.timer
 systemctl list-timers metaharmonizer-kb-update.timer
 ```
 
-The updater downloads and verifies the published checksum, seeds SHA-specific
-staging volumes, runs an offline KB probe, switches API/worker to those volumes,
-waits for health, verifies the current ontology snapshot SHA, and restores the
-previous volumes automatically if validation fails. It keeps two successful KB
-volume sets by default.
+The updater installs only the bundle whose checksum is merged on `main`: it
+fetches `origin/main` and reads `KB_BUNDLE_SHA256` from its `.env.example`, never
+the checksum published next to the bundle. A newer `kb-latest`, such as a
+refresh whose checksum PR is still open, is ignored until that PR is merged; the
+refresh then reaches production within the hour, so review that PR as a
+production KB release. If the merged checksum is not installed yet and
+`kb-latest` holds a different one, the run fails without downloading or
+changing anything. Otherwise the updater verifies the bundle against that
+value, seeds SHA-specific staging volumes, runs an offline KB probe, switches
+API/worker to those volumes, waits for health, verifies the current ontology
+snapshot SHA, and restores the previous volumes automatically if validation
+fails or the run is interrupted mid-switch. It records a bundle that failed
+validation in `failed.sha256` under its state directory and does not download
+it again: later runs fail with that reason until `main` pins another bundle
+(`KB_DEPLOY_FORCE=1` retries it). It keeps two successful KB volume sets by
+default.
 
 Check without downloading/importing the bundle:
 

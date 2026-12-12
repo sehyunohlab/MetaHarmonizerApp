@@ -77,7 +77,9 @@ report `deployment_overrun`.
 | `OPS_DEPLOY_PAUSE_MAX_MINUTES` | `60` | Longest a deployment pauses checks |
 
 Application code is released separately from the KB timer. A merge to `main`
-does not deploy production automatically. The exact developer-to-operator
+does not deploy production automatically. The exception is a KB checksum PR:
+the hourly KB timer installs a refreshed bundle once its `KB_BUNDLE_SHA256`
+bump is merged to `main`, and never before. The exact developer-to-operator
 workflow, backup-first deployment command, schema-migration exception, and
 rollback record are documented in [release-process.md](release-process.md).
 
