@@ -154,6 +154,9 @@ class Settings(BaseSettings):
     max_upload_rows: int = 0
 
     # ── Data retention (spec §6.8) ──────────────────────────────────────────
+    # A study's upload is deleted only with the study. Files in the local upload
+    # folder that no study references (failed deletes, aborted uploads, s3://
+    # staging leftovers) are swept after this many days; 0 disables the sweep.
     retention_uploads_days: int = 90
     retention_exports_days: int = 30
     retention_revoked_sessions_days: int = 90

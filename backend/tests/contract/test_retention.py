@@ -17,6 +17,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.db.session as db_session
 import app.workers.retention as retention
+from app.core.settings import settings
+from app.core.storage import get_storage
 from app.db.models import Session as SessionModel, Study, User
 from app.repositories import studies as studies_repo
 from app.workers.retention import _purge_dir, _purge_revoked_sessions
@@ -187,3 +189,31 @@ async def test_guest_purges_delete_uploads_only_after_commit(retention_db, tmp_p
 
     assert await retention.purge_expired_anonymous_sessions() == {"users": 1, "studies": 1}
     assert not upload.exists()
+
+
+async def test_upload_sweep_spares_files_of_live_studies(retention_db, tmp_path, monkeypatch):
+    # With s3:// the local folder only stages uploads, so a copy a failed store
+    # left there must be swept too: the storage mode must not matter.
+    monkeypatch.setattr(retention, "UPLOADS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "object_store_url", "s3://bucket")
+    get_storage.cache_clear()
+    try:
+        async with retention_db() as s:
+            s.add(Study(id="kept", name="kept", status="completed", file_path="kept.csv"))
+            await s.commit()
+        hundred_days_ago = time.time() - 100 * 86400
+        for name in ("kept.csv", "orphan.csv", ".initialized"):
+            (tmp_path / name).write_text("x")
+            os.utime(tmp_path / name, (hundred_days_ago, hundred_days_ago))
+        (tmp_path / "fresh.csv").write_text("x")  # upload whose study isn't committed yet
+
+        assert await retention._purge_orphan_uploads(0, dry_run=False) == 0  # 0 disables
+        assert await retention._purge_orphan_uploads(90, dry_run=True) == 1
+        assert await retention._purge_orphan_uploads(90, dry_run=False) == 1
+        assert sorted(p.name for p in tmp_path.iterdir()) == [
+            ".initialized",
+            "fresh.csv",
+            "kept.csv",
+        ]
+    finally:
+        get_storage.cache_clear()

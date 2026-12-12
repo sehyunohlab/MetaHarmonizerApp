@@ -3,7 +3,9 @@ Data-retention cron job (spec §6.8).
 
 Runs nightly (arq cron in ``arq_worker.py``) and via CLI. Purges aged data so a
 long-lived instance's storage/DB stay bounded:
-  - uploaded source files older than RETENTION_UPLOADS_DAYS (default 90)
+  - files in the local upload folder that no study references (failed deletes,
+    aborted uploads, s3:// staging leftovers) older than RETENTION_UPLOADS_DAYS
+    (default 90; 0 = never)
   - generated exports older than RETENTION_EXPORTS_DAYS (default 30)
   - revoked sessions older than RETENTION_REVOKED_SESSIONS_DAYS (default 90)
   - idle (never-completed) studies older than RETENTION_IDLE_STUDY_DAYS
@@ -12,7 +14,8 @@ long-lived instance's storage/DB stay bounded:
     0 = keep forever)
 
 Idempotent and safe: no-ops on empty dirs / no matching rows. Completed studies
-and (by default) recent audit history are never touched.
+(with their uploads) and, by default, recent audit history are never touched:
+an upload is deleted only together with its study.
 
     python -m app.workers.retention            # run once
     python -m app.workers.retention --dry-run
@@ -29,14 +32,13 @@ from pathlib import Path
 from sqlalchemy import delete
 
 from app.core.settings import settings
-from app.core.storage import delete_keys
+from app.core.storage import LocalStorage, delete_keys
 from app.db.models import AuditEvent, EngineProposal
 from app.db.models import Session as SessionModel
 from app.db.session import SessionLocal
 from app.repositories import studies as studies_repo
 
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
-UPLOADS_DIR = DATA_DIR / "uploads"
 EXPORTS_DIR = DATA_DIR / "exports"
 
 
@@ -46,20 +48,44 @@ def _delete_uploads(keys: list[str]) -> None:
         raise RuntimeError(f"Could not delete {len(failed)} purged upload(s) from storage")
 
 
-def _purge_dir(directory: Path, older_than_days: int, *, dry_run: bool) -> int:
-    """Delete files in ``directory`` older than the cutoff. Returns count."""
+def _purge_dir(
+    directory: Path,
+    older_than_days: int,
+    *,
+    dry_run: bool,
+    keep: set[str] | frozenset[str] = frozenset(),
+) -> int:
+    """Delete files in ``directory`` older than the cutoff, except names in
+    ``keep``. Returns count."""
     if not directory.exists():
         return 0
     cutoff = time.time() - older_than_days * 86400
     purged = 0
     for path in directory.iterdir():
-        if not path.is_file() or path.name.startswith("."):
+        if not path.is_file() or path.name.startswith(".") or path.name in keep:
             continue
         if path.stat().st_mtime < cutoff:
             purged += 1
             if not dry_run:
                 path.unlink(missing_ok=True)
     return purged
+
+
+# The local upload folder: the file:// store itself, and with s3:// the staging
+# area every upload passes through before it is copied to the bucket.
+UPLOADS_DIR = LocalStorage().base
+
+
+async def _purge_orphan_uploads(older_than_days: int, *, dry_run: bool) -> int:
+    """Delete files in the local upload folder that no study references once
+    they're older than the cutoff: strays from failed deletes and, with s3://,
+    copies a failed or interrupted upload left behind. A study's upload is
+    deleted only with the study, through ``Storage``."""
+    if older_than_days <= 0:
+        return 0
+    async with SessionLocal() as db:
+        live = {Path(key).name for key in await studies_repo.list_upload_keys(db)}
+    return _purge_dir(UPLOADS_DIR, older_than_days, dry_run=dry_run, keep=live)
 
 
 async def _purge_revoked_sessions(older_than_days: int, *, dry_run: bool) -> int:
@@ -134,7 +160,7 @@ async def purge_expired_anonymous_sessions(*, dry_run: bool = False) -> dict[str
 
 async def run_retention(*, dry_run: bool = False) -> dict[str, int]:
     """Run all retention purges; returns a per-category count."""
-    uploads = _purge_dir(UPLOADS_DIR, settings.retention_uploads_days, dry_run=dry_run)
+    uploads = await _purge_orphan_uploads(settings.retention_uploads_days, dry_run=dry_run)
     exports = _purge_dir(EXPORTS_DIR, settings.retention_exports_days, dry_run=dry_run)
     sessions = await _purge_revoked_sessions(
         settings.retention_revoked_sessions_days, dry_run=dry_run

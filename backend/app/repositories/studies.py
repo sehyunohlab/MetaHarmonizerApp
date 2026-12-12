@@ -243,6 +243,12 @@ async def delete_study(db: AsyncSession, study_id: str) -> bool:
     return (res.rowcount or 0) > 0
 
 
+async def list_upload_keys(db: AsyncSession) -> list[str]:
+    """Every upload key a study still references (the retention job's stray-file
+    sweep must never delete these)."""
+    return list(await db.scalars(select(Study.file_path).where(Study.file_path.is_not(None))))
+
+
 async def _delete_studies(
     db: AsyncSession, conditions, *, dry_run: bool = False
 ) -> tuple[int, list[str]]:
