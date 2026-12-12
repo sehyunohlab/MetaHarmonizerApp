@@ -5,6 +5,11 @@ name: Engine Upgrade
 # daily when upstream `main` moves; it can also be started by hand with any ref
 # (commit SHA preferred, or a tag or branch).
 #
+# Building and testing run unreviewed upstream code, so that job gets a
+# read-only token that is not kept in its checkout. A separate job, which runs
+# no upstream code, takes the vendored wheel from it, pushes the branch and
+# opens the PR.
+#
 # The PR is opened with the automation GitHub App's token when the
 # AUTOMATION_APP_ID and AUTOMATION_APP_PRIVATE_KEY secrets exist, so the required
 # checks run on it. Otherwise the workflow token opens it; PRs opened that way
@@ -28,9 +33,7 @@ on:
         default: false
 
 permissions:
-  contents: write # push the bump branch
-  pull-requests: write # open the PR
-  issues: write # report a failed upgrade, or link a PR Actions can't open
+  contents: read
 
 concurrency:
   group: engine-bump
@@ -50,6 +53,7 @@ jobs:
       new: ${{ steps.ref.outputs.new }}
       old: ${{ steps.ref.outputs.old }}
       skip: ${{ steps.ref.outputs.skip }}
+      base: ${{ steps.ref.outputs.base }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -72,6 +76,8 @@ jobs:
           OLD=$(grep -v '^#' backend/vendor/ENGINE_REF 2>/dev/null | head -n1 | tr -d '[:space:]' || true)
           echo "new=$NEW" >> "$GITHUB_OUTPUT"
           echo "old=$OLD" >> "$GITHUB_OUTPUT"
+          # Both later jobs check out this commit, so the PR carries what was tested.
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           if [ "$NEW" = "$OLD" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "Already pinned to \`$NEW\`; nothing to upgrade." >> "$GITHUB_STEP_SUMMARY"
@@ -86,6 +92,8 @@ jobs:
     if: needs.resolve.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      wheel: ${{ steps.vendor.outputs.wheel }}
     services:
       postgres:
         image: postgres:16-alpine
@@ -109,11 +117,11 @@ jobs:
       JWT_SECRET: test-secret-key-at-least-32-bytes-long!!
       NEW: ${{ needs.resolve.outputs.new }}
       OLD: ${{ needs.resolve.outputs.old }}
-      HAS_AUTOMATION_APP: ${{ secrets.AUTOMATION_APP_ID != '' }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ needs.resolve.outputs.base }}
+          persist-credentials: false
 
       - uses: actions/setup-python@v7
         with:
@@ -224,6 +232,45 @@ jobs:
           } >> "$NOTES"
           cat "$NOTES" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Collect the upgrade for the PR job
+        env:
+          WHEEL: ${{ steps.vendor.outputs.wheel }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/upgrade"
+          cp "backend/vendor/$WHEEL" backend/vendor/ENGINE_REF backend/requirements.txt \
+            "$RUNNER_TEMP/upstream_changes.md" "$RUNNER_TEMP/upgrade/"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: engine-upgrade
+          path: ${{ runner.temp }}/upgrade/
+          if-no-files-found: error
+          retention-days: 7
+
+  open-pr:
+    name: Open the Engine Upgrade PR
+    needs: [resolve, bump]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # push the bump branch
+      pull-requests: write # open the PR
+      issues: write # link a PR Actions can't open
+    env:
+      NEW: ${{ needs.resolve.outputs.new }}
+      OLD: ${{ needs.resolve.outputs.old }}
+      HAS_AUTOMATION_APP: ${{ secrets.AUTOMATION_APP_ID != '' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.resolve.outputs.base }}
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: engine-upgrade
+          path: ${{ runner.temp }}/upgrade
+
       - name: Mint the automation App token
         id: app
         if: env.HAS_AUTOMATION_APP == 'true'
@@ -236,12 +283,18 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
           ISSUE_GH_TOKEN: ${{ github.token }}
-          WHEEL: ${{ steps.vendor.outputs.wheel }}
+          WHEEL: ${{ needs.bump.outputs.wheel }}
           AUTO_MERGE: ${{ inputs.auto_merge }}
           BASE: ${{ github.event.repository.default_branch }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
+          # The wheel name comes from the job that ran upstream code; keep it a plain file name.
+          [[ "$WHEEL" =~ ^metaharmonizer-[A-Za-z0-9_.+-]+-py3-none-any\.whl$ ]] ||
+            { echo "::error::Unexpected engine wheel name"; exit 1; }
+          rm -f backend/vendor/metaharmonizer-*-py3-none-any.whl
+          cp "$RUNNER_TEMP/upgrade/$WHEEL" "$RUNNER_TEMP/upgrade/ENGINE_REF" backend/vendor/
+          cp "$RUNNER_TEMP/upgrade/requirements.txt" backend/requirements.txt
           BR="engine-bump/${NEW:0:12}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -254,7 +307,7 @@ jobs:
             echo
             echo "Green in [the upgrade run]($RUN_URL): engine import boundary, mock contract suite, and the real-engine schema-mapping smoke."
             echo
-            cat "$RUNNER_TEMP/upstream_changes.md"
+            cat "$RUNNER_TEMP/upgrade/upstream_changes.md"
             echo
             echo "Production changes only when an operator deploys the merged commit (docs/release-process.md)."
           } > "$RUNNER_TEMP/pr_body.md"
@@ -273,10 +326,20 @@ jobs:
             fi
           fi
 
+  report:
+    name: Report a Failed Upgrade
+    needs: [resolve, bump, open-pr]
+    if: failure() && needs.resolve.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write # report a failed upgrade
+    steps:
       - name: Report a failed upgrade
-        if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NEW: ${{ needs.resolve.outputs.new }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
