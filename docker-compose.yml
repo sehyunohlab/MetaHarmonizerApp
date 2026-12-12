@@ -152,6 +152,9 @@ services:
     image: caddy:2-alpine
     user: "1000:1000"
     restart: unless-stopped
+    environment:
+      # Request-body cap for /api/* (see the Caddyfiles); keep it above MAX_UPLOAD_MB.
+      MAX_REQUEST_BODY: ${MAX_REQUEST_BODY:-60MB}
     cap_drop:
       - ALL
     cap_add:

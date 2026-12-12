@@ -54,7 +54,7 @@ All three are single environment values — no code change, no rebuild.
 |---|---|---|---|
 | `ALLOWED_EMAIL_DOMAINS` | `*` — any verified email auto-approved | your domains, comma-separated | everyone else needs administrator approval |
 | `MAX_UPLOAD_ROWS` | `0` — no row ceiling | e.g. `2000` | bounds the cost of one job |
-| `MAX_UPLOAD_MB` | `50` | lower if your tables are small | rejected while still streaming |
+| `MAX_UPLOAD_MB` | `50` | lower if your tables are small | larger request bodies are refused before they are read; if you raise it, keep Caddy's `MAX_REQUEST_BODY` (default `60MB`) above it plus 1 MiB |
 
 Two further limits are compiled defaults, not environment values: three active
 studies per account, and a global queue cap of 200. They bound accidental load.
