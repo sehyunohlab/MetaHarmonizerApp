@@ -158,7 +158,6 @@ class Settings(BaseSettings):
     # folder that no study references (failed deletes, aborted uploads, s3://
     # staging leftovers) are swept after this many days; 0 disables the sweep.
     retention_uploads_days: int = 90
-    retention_exports_days: int = 30
     retention_revoked_sessions_days: int = 90
     # Never-completed ("idle") studies are deleted this many days after upload —
     # DB rows + cascade children + the uploaded source file. 0 disables the sweep.

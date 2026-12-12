@@ -6,7 +6,6 @@ long-lived instance's storage/DB stay bounded:
   - files in the local upload folder that no study references (failed deletes,
     aborted uploads, s3:// staging leftovers) older than RETENTION_UPLOADS_DAYS
     (default 90; 0 = never)
-  - generated exports older than RETENTION_EXPORTS_DAYS (default 30)
   - revoked sessions older than RETENTION_REVOKED_SESSIONS_DAYS (default 90)
   - idle (never-completed) studies older than RETENTION_IDLE_STUDY_DAYS
     (default 7) — rows, cascade children, AND their uploaded files
@@ -37,9 +36,6 @@ from app.db.models import AuditEvent, EngineProposal
 from app.db.models import Session as SessionModel
 from app.db.session import SessionLocal
 from app.repositories import studies as studies_repo
-
-DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
-EXPORTS_DIR = DATA_DIR / "exports"
 
 
 def _delete_uploads(keys: list[str]) -> None:
@@ -161,7 +157,6 @@ async def purge_expired_anonymous_sessions(*, dry_run: bool = False) -> dict[str
 async def run_retention(*, dry_run: bool = False) -> dict[str, int]:
     """Run all retention purges; returns a per-category count."""
     uploads = await _purge_orphan_uploads(settings.retention_uploads_days, dry_run=dry_run)
-    exports = _purge_dir(EXPORTS_DIR, settings.retention_exports_days, dry_run=dry_run)
     sessions = await _purge_revoked_sessions(
         settings.retention_revoked_sessions_days, dry_run=dry_run
     )
@@ -173,7 +168,6 @@ async def run_retention(*, dry_run: bool = False) -> dict[str, int]:
     )
     return {
         "uploads": uploads,
-        "exports": exports,
         "revoked_sessions": sessions,
         "idle_studies": idle_studies,
         "anonymous_users": anon["users"],
