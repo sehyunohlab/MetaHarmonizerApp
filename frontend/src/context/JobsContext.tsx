@@ -13,8 +13,10 @@
  * jobs. It is mounted once at the app root (above the router) so it survives
  * navigation between tabs, and it persists tracked jobs to localStorage so they
  * survive a full page reload. State is reconciled by POLLING the backend
- * (GET /jobs/{id}) every couple of seconds — a reliable convergence mechanism
- * that always reflects real backend state, even if a WebSocket never connects.
+ * (GET /jobs/{id}): every 2 s while a job changes, backing off to 15 s while
+ * it doesn't, paused in hidden tabs unless OS notifications are allowed — a
+ * reliable convergence mechanism that always reflects real backend state, even
+ * if a WebSocket never connects.
  */
 
 import {
@@ -32,6 +34,7 @@ import { toast } from 'sonner';
 import { useAuth } from './AuthContext';
 import { useNotifications } from './NotificationsContext';
 import { cancelJob as apiCancelJob, getJobStatus } from '../api/jobs';
+import { deletedStudyIds, nextPollDelay } from '../lib/jobPolling';
 
 export type JobPhase = 'queued' | 'processing' | 'done' | 'failed' | 'cancelled';
 
@@ -77,7 +80,6 @@ const JobsContext = createContext<JobsContextValue | null>(null);
 const STORAGE_PREFIX = 'mh.jobs.v1';
 const storageKey = (userId: number | null | undefined): string | null =>
     userId == null ? null : `${STORAGE_PREFIX}.${userId}`;
-const POLL_INTERVAL_MS = 2000;
 /** Drop finished jobs from storage after this long so the tray self-cleans. */
 const FINISHED_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -120,6 +122,15 @@ function requestNotifyPermission(): void {
     }
 }
 
+/** A hidden tab keeps polling only when it can raise that OS notification. */
+function pollWhileHidden(): boolean {
+    try {
+        return typeof Notification !== 'undefined' && Notification.permission === 'granted';
+    } catch {
+        return false;
+    }
+}
+
 function loadPersisted(key: string | null): TrackedJob[] {
     if (!key) return [];
     try {
@@ -154,6 +165,10 @@ function reconcile(prev: TrackedJob, status: Awaited<ReturnType<typeof getJobSta
     const pct = phase === 'done' ? 100 : snap?.pct ?? prev.pct;
     const stage = snap?.stage ?? prev.stage;
     const message = snap?.message ?? prev.message;
+    // Same object when nothing changed, so the poll loop can back off.
+    if (phase === prev.phase && pct === prev.pct && stage === prev.stage && message === prev.message) {
+        return prev;
+    }
 
     const finishedAt =
         isTerminal(phase) && !prev.finishedAt ? Date.now() : prev.finishedAt;
@@ -237,19 +252,33 @@ export function JobsProvider({ children }: { children: ReactNode }) {
         [],
     );
 
-    // Polling loop: reconcile every non-terminal job with the backend.
+    // Studies still in flight: tracking or finishing a job restarts the loop.
+    const activeKey = jobs
+        .filter((j) => !isTerminal(j.phase))
+        .map((j) => j.studyId)
+        .join('\n');
+
+    // Polling loop: reconcile every non-terminal job with the backend, backing
+    // off while nothing changes and pausing while the tab is hidden.
     useEffect(() => {
-        if (!isAuthenticated) return;
+        if (!isAuthenticated || !activeKey) return;
 
         let stopped = false;
+        let polling = false;
+        let unchanged = 0;
+        let timer: ReturnType<typeof setTimeout> | undefined;
 
         const tick = async () => {
+            clearTimeout(timer);
+            if (stopped || polling || (document.hidden && !pollWhileHidden())) return;
             const active = jobsRef.current.filter((j) => !isTerminal(j.phase));
             if (active.length === 0) return;
 
+            polling = true;
             const results = await Promise.allSettled(
                 active.map(async (j) => ({ id: j.studyId, status: await getJobStatus(j.studyId) })),
             );
+            polling = false;
 
             if (stopped) return;
 
@@ -258,9 +287,10 @@ export function JobsProvider({ children }: { children: ReactNode }) {
             // so collecting side-effects (notifications) inside it would leave
             // this list empty when we read it below. jobsRef.current is the
             // latest committed state, so it's a safe source of truth here.
+            const gone = deletedStudyIds(active.map((j) => j.studyId), results);
             const prev = jobsRef.current;
             const justFinished: TrackedJob[] = [];
-            const next = prev.map((j) => {
+            const next = prev.filter((j) => !gone.has(j.studyId)).map((j) => {
                 const r = results.find(
                     (x) => x.status === 'fulfilled' && x.value.id === j.studyId,
                 );
@@ -271,7 +301,10 @@ export function JobsProvider({ children }: { children: ReactNode }) {
                 }
                 return updated;
             });
+            const changed = next.length !== prev.length || next.some((j, i) => j !== prev[i]);
             setJobs(next);
+            unchanged = changed ? 0 : unchanged + 1;
+            timer = setTimeout(() => void tick(), nextPollDelay(unchanged));
 
             // Side effects for newly-finished jobs (toast + bell + cache refresh).
             for (const job of justFinished) {
@@ -311,14 +344,17 @@ export function JobsProvider({ children }: { children: ReactNode }) {
             }
         };
 
-        // Run immediately on mount (so a reload reconciles at once), then poll.
+        // Hidden tabs skip ticks (unless they can notify); showing the tab polls at once.
+        const onVisibilityChange = () => void tick();
+        document.addEventListener('visibilitychange', onVisibilityChange);
+        // Run immediately (so a reload reconciles at once), then keep polling.
         void tick();
-        const id = setInterval(() => void tick(), POLL_INTERVAL_MS);
         return () => {
             stopped = true;
-            clearInterval(id);
+            clearTimeout(timer);
+            document.removeEventListener('visibilitychange', onVisibilityChange);
         };
-    }, [isAuthenticated, qc, notify]);
+    }, [isAuthenticated, activeKey, qc, notify]);
 
     const value = useMemo<JobsContextValue>(
         () => ({

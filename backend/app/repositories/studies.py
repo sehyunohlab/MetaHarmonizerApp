@@ -57,6 +57,11 @@ def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() if dt else None
 
 
+def is_active(study: dict) -> bool:
+    """True while the study counts against the active-job caps."""
+    return study.get("status") in _ACTIVE_STATUSES
+
+
 def _to_dict(s: Study) -> dict:
     return {
         "id": s.id,
@@ -215,6 +220,16 @@ async def mark_exported(db: AsyncSession, study_id: str) -> None:
 
 async def update_status(db: AsyncSession, study_id: str, status: str) -> None:
     await db.execute(update(Study).where(Study.id == study_id).values(status=status))
+
+
+async def fail_active(db: AsyncSession, study_ids: list[str]) -> None:
+    """Mark the studies that still count as active jobs ``failed``."""
+    if study_ids:
+        await db.execute(
+            update(Study)
+            .where(Study.id.in_(study_ids), Study.status.in_(_ACTIVE_STATUSES))
+            .values(status="failed")
+        )
 
 
 async def mark_completed(db: AsyncSession, study_id: str) -> dict | None:

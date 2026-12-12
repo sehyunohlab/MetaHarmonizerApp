@@ -434,6 +434,7 @@ class JobRun(Base):
             "state in ('queued','running','succeeded','failed','cancelled')",
             name="state_valid",
         ),
+        Index("ix_job_runs_study_created", "study_id", "created_at"),
     )
 
 

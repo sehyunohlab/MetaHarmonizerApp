@@ -148,6 +148,48 @@ async def test_harmonize_enforces_per_user_quota_but_allows_dedup(env, monkeypat
         assert rejected.headers["Retry-After"] == "30"
 
 
+async def test_active_study_cannot_be_filed_or_deleted_to_free_its_job_slot(env, monkeypatch):
+    make_client, domain = env
+    monkeypatch.setattr(
+        settings_mod.settings, "job_max_active_per_user", 1, raising=False
+    )
+
+    async with make_client() as c:
+        user = await register_and_login(c, f"slot@{domain}")
+        headers = {"Authorization": f"Bearer {user['access_token']}"}
+        queued = await c.post(
+            "/api/v1/harmonize",
+            headers=headers,
+            files={"file": ("first.csv", b"SEX\nMale\n", "text/csv")},
+            data={"mode": "schema"},
+        )
+        assert queued.status_code == 202, queued.text
+        study_id = queued.json()["study_id"]
+
+        completed = await c.post(f"/api/v1/studies/{study_id}/complete", headers=headers)
+        deleted = await c.delete(f"/api/v1/studies/{study_id}", headers=headers)
+        assert (completed.status_code, deleted.status_code) == (409, 409)
+        assert "still being harmonized" in completed.json()["error"]["message"]
+
+        second = await c.post(
+            "/api/v1/harmonize",
+            headers=headers,
+            files={"file": ("second.csv", b"SEX\nFemale\n", "text/csv")},
+            data={"mode": "schema"},
+        )
+        assert second.status_code == 429, second.text
+
+        async with db_session.SessionLocal() as s:
+            await s.execute(
+                sa.update(Study).where(Study.id == study_id).values(status="review")
+            )
+            await s.commit()
+        completed = await c.post(f"/api/v1/studies/{study_id}/complete", headers=headers)
+        assert completed.status_code == 200, completed.text
+        deleted = await c.delete(f"/api/v1/studies/{study_id}", headers=headers)
+        assert deleted.status_code == 204, deleted.text
+
+
 async def test_queue_failure_cleans_upload_and_releases_dedup(env, monkeypatch):
     make_client, domain = env
     stored: set[str] = set()
@@ -211,6 +253,58 @@ async def test_queue_failure_cleans_upload_and_releases_dedup(env, monkeypatch):
         assert failed_job is not None
         assert failed_job.state == "failed"
         assert failed_job.error_code == "queue_unavailable"
+
+
+async def test_storage_failure_fails_the_study_and_releases_dedup(env, monkeypatch):
+    make_client, domain = env
+    stored: set[str] = set()
+
+    class FlakyStorage:
+        scheme = "s3"
+        down = True
+
+        def store(self, key, _src):
+            if self.down:
+                raise ConnectionError("object store unreachable")
+            stored.add(key)
+
+        def delete(self, key):
+            stored.discard(key)
+
+    storage = FlakyStorage()
+    import app.routers.harmonize as harmonize_mod
+
+    monkeypatch.setattr(harmonize_mod, "get_storage", lambda: storage)
+    submit = {
+        "files": {"file": ("store-failure.csv", b"SEX,AGE\nMale,61\n", "text/csv")},
+        "data": {"mode": "schema"},
+    }
+
+    async with make_client() as c:
+        user = await register_and_login(c, f"store@{domain}")
+        headers = {"Authorization": f"Bearer {user['access_token']}"}
+
+        failed = await c.post("/api/v1/harmonize", headers=headers, **submit)
+        assert failed.status_code == 503, failed.text
+
+        storage.down = False
+        retried = await c.post("/api/v1/harmonize", headers=headers, **submit)
+        assert retried.status_code == 202, retried.text
+        assert "already being harmonized" not in retried.json()["message"]
+
+    async with db_session.SessionLocal() as s:
+        failed_study = await s.scalar(
+            sa.select(Study).where(
+                Study.owner_id == user["user"]["id"], Study.status == "failed"
+            )
+        )
+        assert failed_study is not None
+        failed_job = await s.scalar(
+            sa.select(JobRun).where(JobRun.study_id == failed_study.id)
+        )
+        assert (failed_job.state, failed_job.error_code) == ("failed", "storage_unavailable")
+    assert not (harmonize_mod.UPLOAD_DIR / failed_study.file_path).exists()
+    assert stored == {retried.json()["study_id"] + ".csv"}
 
 
 async def test_missing_ontology_bundle_is_rejected_before_upload(env, monkeypatch):

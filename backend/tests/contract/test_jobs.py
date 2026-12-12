@@ -6,7 +6,10 @@ test venv. Skips gracefully if Postgres/Redis are down.
 
 from __future__ import annotations
 
+import asyncio
+import threading
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -15,7 +18,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.core.settings as settings_mod
 import app.db.session as db_session
-from app.db.models import JobFailure, JobRun, User
+from app.db.models import JobFailure, JobRun, Study, User
 
 from _authflow import register_and_login
 
@@ -183,6 +186,228 @@ async def test_arq_worker_uses_exponential_retry_delay(monkeypatch):
     with pytest.raises(Retry) as exc:
         await arq_worker.harmonize_job({})
     assert exc.value.defer_score == 60_000
+
+
+# ── timeouts, cancellation and the stale-job reaper ──────────────────────────
+async def _seed_job(
+    study_id: str,
+    *,
+    study_status: str = "queued",
+    state: str = "queued",
+    attempt: int = 0,
+    started_at: datetime | None = None,
+    created_at: datetime | None = None,
+) -> int:
+    async with db_session.SessionLocal() as s:
+        s.add(Study(id=study_id, name=study_id, status=study_status))
+        job = JobRun(
+            study_id=study_id, kind="harmonize", state=state, attempt=attempt, started_at=started_at
+        )
+        if created_at is not None:
+            job.created_at = created_at
+        s.add(job)
+        await s.commit()
+        return job.id
+
+
+async def _outcome(job_id: int) -> tuple[str, str, int]:
+    """(job state, study status, dead-letter rows) for one seeded job."""
+    async with db_session.SessionLocal() as s:
+        job = await s.get(JobRun, job_id)
+        study = await s.get(Study, job.study_id)
+        dead = await s.scalar(
+            sa.select(sa.func.count()).select_from(JobFailure).where(JobFailure.job_run_id == job_id)
+        )
+        return job.state, study.status, dead
+
+
+@pytest.fixture
+def hung_pipeline(env, monkeypatch, tmp_path):
+    """run_harmonize against the test DB with an engine pipeline that blocks."""
+    from app.workers import tasks
+
+    upload = tmp_path / "study.csv"
+    upload.write_text("SEX\nMale\n")
+    started, release = threading.Event(), threading.Event()
+
+    def blocked_pipeline(*_args, **_kwargs):
+        started.set()
+        release.wait(10)
+
+    monkeypatch.setattr(tasks, "SessionLocal", db_session.SessionLocal)
+    monkeypatch.setattr(tasks, "_run_pipeline", blocked_pipeline)
+
+    def run(job_id: int, study_id: str):
+        return tasks.run_harmonize(
+            job_id=job_id,
+            study_id=study_id,
+            file_path=str(upload),
+            suffix=".csv",
+            curated_path=str(upload),
+            mode="schema",
+        )
+
+    yield run, started
+    release.set()
+
+
+async def test_job_fails_cleanly_before_the_hard_timeout(env, hung_pipeline, monkeypatch):
+    from app.core.settings import JOB_FAILURE_MARGIN_SEC
+    from app.workers import tasks
+
+    run, _started = hung_pipeline
+    # The job must fail itself 1 s after it starts, JOB_FAILURE_MARGIN_SEC before arq would.
+    monkeypatch.setattr(
+        tasks.settings, "job_hard_timeout_sec", JOB_FAILURE_MARGIN_SEC + 1, raising=False
+    )
+    study_id = f"jobtest_{uuid.uuid4().hex[:8]}"
+    job_id = await _seed_job(study_id)
+
+    await run(job_id, study_id)  # returns: a timeout is permanent, not retried
+
+    assert await _outcome(job_id) == ("failed", "failed", 1)
+    async with db_session.SessionLocal() as s:
+        assert "time limit" in (await s.get(JobRun, job_id)).error_message
+
+
+@pytest.mark.parametrize(
+    ("job_mode", "prior_attempts", "expected"),
+    [
+        ("queue", 2, ("failed", "failed", 1)),  # last try: arq never re-runs it
+        ("inline", 0, ("failed", "failed", 1)),  # inline mode never re-runs
+        ("queue", 0, ("running", "processing", 0)),  # worker shutdown: arq re-runs it
+    ],
+)
+async def test_cancelled_attempt_is_terminal_unless_arq_reruns_it(
+    env, hung_pipeline, monkeypatch, job_mode, prior_attempts, expected
+):
+    from app.workers import tasks
+
+    run, started = hung_pipeline
+    monkeypatch.setattr(tasks.settings, "job_mode", job_mode, raising=False)
+    monkeypatch.setattr(tasks.settings, "job_max_attempts", 3, raising=False)
+    study_id = f"jobtest_{uuid.uuid4().hex[:8]}"
+    job_id = await _seed_job(study_id, attempt=prior_attempts)
+
+    task = asyncio.create_task(run(job_id, study_id))
+    while not started.is_set():
+        await asyncio.sleep(0.01)
+    task.cancel()  # a worker shutdown, long before the job's own deadline
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert await _outcome(job_id) == expected
+
+
+async def test_cancel_after_the_job_deadline_is_terminal_on_an_earlier_attempt(
+    env, hung_pipeline, monkeypatch
+):
+    from app.core.settings import JOB_FAILURE_MARGIN_SEC
+    from app.workers import tasks
+
+    run, _started = hung_pipeline
+    saving = asyncio.Event()
+
+    def quick_pipeline(*_args, **_kwargs):
+        return {
+            "schema_results": [], "onto_results": [], "cache_schema_results": [],
+            "mode": "schema", "columns": 0, "rows": 1, "ontology_values": 0,
+            "schema_cache_hit": False, "ontology_cache_hit": False,
+        }
+
+    async def slow_save(*_args, **_kwargs):
+        saving.set()
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(tasks, "_run_pipeline", quick_pipeline)
+    monkeypatch.setattr(tasks.proposal_repo, "upsert_many", slow_save)
+    monkeypatch.setattr(tasks.settings, "job_mode", "queue", raising=False)
+    monkeypatch.setattr(tasks.settings, "job_max_attempts", 3, raising=False)
+    # The job's own deadline is 3 s after it starts.
+    monkeypatch.setattr(
+        tasks.settings, "job_hard_timeout_sec", JOB_FAILURE_MARGIN_SEC + 3, raising=False
+    )
+    study_id = f"jobtest_{uuid.uuid4().hex[:8]}"
+    job_id = await _seed_job(study_id)  # this run is attempt 1 of 3
+
+    task = asyncio.create_task(run(job_id, study_id))
+    await asyncio.wait_for(saving.wait(), 10)  # the pipeline finished in time...
+    await asyncio.sleep(3.2)  # ...but saving its results overran the deadline
+    task.cancel()  # arq's hard timeout: arq never re-runs this job
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert await _outcome(job_id) == ("failed", "failed", 1)
+
+
+async def test_cancel_still_propagates_when_recording_the_failure_fails(
+    env, hung_pipeline, monkeypatch
+):
+    from app.workers import tasks
+
+    run, started = hung_pipeline
+    monkeypatch.setattr(tasks.settings, "job_mode", "inline", raising=False)
+
+    async def db_down(*_args, **_kwargs):
+        raise ConnectionError("database unavailable")
+
+    monkeypatch.setattr(tasks, "_record_failure", db_down)
+    study_id = f"jobtest_{uuid.uuid4().hex[:8]}"
+    job_id = await _seed_job(study_id)
+
+    task = asyncio.create_task(run(job_id, study_id))
+    while not started.is_set():
+        await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert await _outcome(job_id) == ("running", "processing", 0)  # left for the reaper
+
+
+async def test_reaper_fails_jobs_arq_will_never_finish(env, monkeypatch):
+    from app.workers import tasks
+
+    monkeypatch.setattr(tasks, "SessionLocal", db_session.SessionLocal)
+    now = datetime.now(timezone.utc)
+    stale = now - timedelta(seconds=tasks.settings.job_hard_timeout_sec + 3600)
+    expired = now - timedelta(days=2)  # arq drops jobs not started within a day
+    prefix = f"jobtest_{uuid.uuid4().hex[:8]}"
+    lost = await _seed_job(
+        f"{prefix}_lost", study_status="processing", state="running", attempt=1, started_at=stale
+    )
+    reviewable = await _seed_job(
+        f"{prefix}_review", study_status="review", state="running", attempt=1, started_at=stale
+    )
+    dropped = await _seed_job(f"{prefix}_dropped", created_at=expired)
+    live = await _seed_job(
+        f"{prefix}_live", study_status="processing", state="running", attempt=1, started_at=now
+    )
+    waiting = await _seed_job(f"{prefix}_waiting")
+
+    assert await tasks.reap_stale_jobs() == 3
+
+    assert await _outcome(lost) == ("failed", "failed", 1)
+    assert await _outcome(reviewable) == ("failed", "review", 1)
+    assert await _outcome(dropped) == ("failed", "failed", 1)
+    assert await _outcome(live) == ("running", "processing", 0)
+    assert await _outcome(waiting) == ("queued", "queued", 0)
+
+
+async def test_finished_jobs_are_neither_rerun_nor_failed_again(env, hung_pipeline):
+    from app.workers import tasks
+
+    run, started = hung_pipeline
+    prefix = f"jobtest_{uuid.uuid4().hex[:8]}"
+    reaped = await _seed_job(f"{prefix}_reaped", study_status="failed", state="failed", attempt=1)
+    done = await _seed_job(f"{prefix}_done", study_status="review", state="succeeded", attempt=3)
+
+    await run(reaped, f"{prefix}_reaped")  # arq re-running a job the reaper failed
+    await tasks._record_failure(done, f"{prefix}_done", 3, "cancelled", exhausted=True)
+
+    assert not started.is_set()
+    assert await _outcome(reaped) == ("failed", "failed", 0)
+    assert await _outcome(done) == ("succeeded", "review", 0)
 
 
 # ── cancel flags ──────────────────────────────────────────────────────────────

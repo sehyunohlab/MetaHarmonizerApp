@@ -127,7 +127,7 @@ stateDiagram-v2
     queued --> running: worker starts
     running --> review: candidates persisted
     running --> queued: bounded retry
-    running --> failed: retries exhausted
+    running --> failed: retries exhausted or timed out
     queued --> cancelled
     running --> cancelled
     review --> completed: curator files study

@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { FileSpreadsheet, ArrowRight, CircleCheck, CheckCircle2, AlertTriangle, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Study } from '../api/types';
+import { ApiError } from '../api/http';
 import { Card } from './ui/Card';
 import Badge from './ui/Badge';
 import { useCompleteStudy } from '../hooks/queries';
@@ -61,9 +62,9 @@ export default function StudyListCard({ study, basePath }: { study: Study; baseP
     window.setTimeout(() => {
       complete.mutate(study.id, {
         onSuccess: () => dismiss(study.id),
-        onError: () => {
+        onError: (err) => {
           setCelebrating(false);
-          toast.error('Could not complete study');
+          toast.error(err instanceof ApiError ? err.message : 'Could not complete study');
         },
       });
     }, 850);
