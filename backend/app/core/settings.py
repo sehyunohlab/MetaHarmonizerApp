@@ -119,6 +119,10 @@ class Settings(BaseSettings):
     app_base_url: str = "http://localhost:5173"
     email_verify_ttl_min: int = 24 * 60  # 24h
     password_reset_ttl_min: int = 30
+    # Reset / verification-resend emails one address may receive per hour, sent
+    # at most one per 3600/N seconds; refused requests don't extend the wait, so
+    # a caller can neither flood nor block an inbox (0 = no cap).
+    emails_per_recipient_per_hour: int = 5
     # Set true in production (HTTPS) so the refresh cookie is Secure-only.
     cookie_secure: bool = False
     # Lock an account after this many consecutive failed logins.

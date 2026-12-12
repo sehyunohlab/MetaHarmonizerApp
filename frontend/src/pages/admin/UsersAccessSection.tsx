@@ -236,6 +236,7 @@ export function UsersAccessSection({
                             icon={<LogOut className="h-3.5 w-3.5" />}
                             loading={logoutPendingId === u.id}
                             onClick={() => onForceLogout(u.id)}
+                            title="End all of this user's sessions and revoke their API tokens"
                           >
                             Force sign-out
                           </Button>

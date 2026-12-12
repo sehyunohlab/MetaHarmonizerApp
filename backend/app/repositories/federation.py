@@ -123,11 +123,15 @@ async def record_import(
     db.add(imp)
     await db.flush()
 
-    # Stage mappings, skipping any already seen from this source (dedup).
+    # Stage every record not already approved from this source; rows held by a
+    # pending or rejected import must not block a newer bundle.
     seen_keys = set(
         await db.scalars(
-            select(FederationMapping.dedup_key).where(
-                FederationMapping.source_instance == source
+            select(FederationMapping.dedup_key)
+            .join(FederationImport, FederationImport.id == FederationMapping.import_id)
+            .where(
+                FederationMapping.source_instance == source,
+                FederationImport.status == "approved",
             )
         )
     )

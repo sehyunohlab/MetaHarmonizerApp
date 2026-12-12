@@ -23,6 +23,7 @@ from app.core.email import send_account_approved_email, send_account_rejected_em
 from app.core.errors import ForbiddenError, NotFoundError
 from app.db.models import SchemaVersion, User
 from app.db.session import get_db
+from app.repositories import api_tokens as api_tokens_repo
 from app.repositories import audit as audit_repo
 from app.repositories import learned_decisions as ld_repo
 from app.repositories import schema_versions as schema_repo
@@ -231,11 +232,13 @@ async def force_logout(
     admin: User = Depends(require_role("admin")),
     db: AsyncSession = Depends(get_db),
 ):
-    """Revoke every active session for a user (force sign-out everywhere)."""
+    """Revoke every active session and personal API token for a user (force
+    sign-out everywhere)."""
     user = await users_repo.get_by_id(db, user_id)
     if not user:
         raise NotFoundError("User not found.")
     await sessions_repo.revoke_all_for_user(db, user_id)
+    await api_tokens_repo.revoke_all_for_user(db, user_id)
     await audit_repo.add_audit_entry(
         db,
         study_id=None,

@@ -22,6 +22,7 @@ from app.core.settings import settings
 from app.db.models import User
 from app.db.session import get_db
 from app.repositories import api_tokens as api_tokens_repo
+from app.repositories import sessions as sessions_repo
 from app.repositories import studies as studies_repo
 from app.repositories import users as users_repo
 
@@ -138,6 +139,7 @@ async def current_user(request: Request, db: AsyncSession = Depends(get_db)) -> 
             raise AuthError("Guest session expired. Start a new guest session or sign in.")
     request.state.user_id = user.id
     request.state.is_anonymous = bool(getattr(user, "is_anonymous", False))
+    request.state.session_id = payload.get("sid")
     # Interactive sessions have full write scope.
     request.state.token_scope = "write"
     return user
@@ -163,6 +165,22 @@ async def require_registered_user(user: User = Depends(current_user)) -> User:
         raise ForbiddenError(
             "Sign in with a registered account to use this feature."
         )
+    return user
+
+
+async def require_live_session(
+    request: Request,
+    user: User = Depends(require_registered_user),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    """For minting lasting credentials: the access token's sign-in session must
+    still be live, so one that outlives a password reset or force sign-out (or
+    an API token) can't mint a new credential."""
+    if settings.auth_mode == "none":
+        return user
+    sid = getattr(request.state, "session_id", None)
+    if not sid or await sessions_repo.get_active_by_jti(db, sid) is None:
+        raise AuthError("This needs a live sign-in session. Sign in again.")
     return user
 
 

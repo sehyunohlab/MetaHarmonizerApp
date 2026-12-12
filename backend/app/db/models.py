@@ -516,8 +516,8 @@ class FederationImport(Base):
 class FederationMapping(Base):
     """A single curator-confirmed mapping carried in an imported bundle.
 
-    ``dedup_key`` is unique per source instance so the same mapping arriving in
-    two bundles from one peer is not double-counted.
+    ``dedup_key`` is unique per import. A record already approved from the same
+    peer is not staged again; one held by a pending or rejected import is.
     """
 
     __tablename__ = "federation_mappings"
@@ -547,7 +547,7 @@ class FederationMapping(Base):
 
     __table_args__ = (
         UniqueConstraint(
-            "source_instance", "dedup_key", name="federation_mapping_source_dedup"
+            "import_id", "dedup_key", name="federation_mapping_import_dedup"
         ),
         Index("ix_federation_mappings_import_id", "import_id"),
         CheckConstraint("decision in ('accept','reject')", name="fed_mapping_decision_valid"),
