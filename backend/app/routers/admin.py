@@ -15,6 +15,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+import anyio
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -320,12 +321,36 @@ async def get_schema_aliases(_admin: User = Depends(require_role("admin"))) -> d
         return {"present": False, "alias_count": 0, "field_count": 0}
     import pandas as pd
 
-    df = pd.read_csv(ALIAS_FILE)
+    df = await anyio.to_thread.run_sync(pd.read_csv, ALIAS_FILE)
     return {
         "present": True,
         "alias_count": int(len(df)),
         "field_count": int(df["field_name"].nunique()) if "field_name" in df else 0,
     }
+
+
+def _alias_rows(raw: bytes) -> list[tuple[str, str]]:
+    """``(alias, field)`` pairs from an uploaded two-column field/aliases CSV."""
+    import pandas as pd
+
+    try:
+        df = pd.read_csv(io.BytesIO(raw))
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Could not parse CSV: {exc}")
+    if df.shape[1] < 2:
+        raise HTTPException(status_code=422, detail="Expected two columns: field, aliases.")
+
+    field_col, alias_col = df.columns[0], df.columns[1]
+    rows: list[tuple[str, str]] = []
+    for _, r in df.iterrows():
+        field = str(r[field_col]).strip()
+        if not field or field.lower() == "nan":
+            continue
+        for alias in re.split(r"[,|;]", str(r[alias_col] or "")):
+            alias = alias.strip()
+            if alias and alias.lower() != "nan":
+                rows.append((alias, field))
+    return rows
 
 
 @router.post("/schema-aliases", status_code=201)
@@ -344,23 +369,7 @@ async def upload_schema_aliases(
     import pandas as pd
 
     raw = await file.read()
-    try:
-        df = pd.read_csv(io.BytesIO(raw))
-    except Exception as exc:
-        raise HTTPException(status_code=422, detail=f"Could not parse CSV: {exc}")
-    if df.shape[1] < 2:
-        raise HTTPException(status_code=422, detail="Expected two columns: field, aliases.")
-
-    field_col, alias_col = df.columns[0], df.columns[1]
-    rows: list[tuple[str, str]] = []
-    for _, r in df.iterrows():
-        field = str(r[field_col]).strip()
-        if not field or field.lower() == "nan":
-            continue
-        for alias in re.split(r"[,|;]", str(r[alias_col] or "")):
-            alias = alias.strip()
-            if alias and alias.lower() != "nan":
-                rows.append((alias, field))
+    rows = await anyio.to_thread.run_sync(_alias_rows, raw)
     if not rows:
         raise HTTPException(status_code=422, detail="No aliases found in the file.")
 
@@ -506,7 +515,9 @@ async def diff_schema_versions(
     if not new.source_path or not Path(new.source_path).exists():
         raise HTTPException(status_code=404, detail=f"Source CSV missing for version '{new.label}'.")
 
-    result = schema_diff.diff_csv_files(old.source_path, new.source_path)
+    result = await anyio.to_thread.run_sync(
+        schema_diff.diff_csv_files, old.source_path, new.source_path
+    )
     return {
         "from": {"id": old.id, "label": old.label},
         "to": {"id": new.id, "label": new.label},

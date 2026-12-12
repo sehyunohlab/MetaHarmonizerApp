@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import threading
 import zipfile
 
 import pytest
@@ -521,6 +522,52 @@ def test_linkml_check_flags_unresolved_values(monkeypatch):
     assert result["ok"] is False
     bad = {v["value"] for v in result["violations"]}
     assert bad == {"male", "female"}
+
+
+def test_exports_build_their_files_off_the_event_loop(monkeypatch):
+    """The cell-by-cell work runs in worker threads: one large export must not
+    stall every other request waiting on the API's event loop."""
+    raw_df = pd.DataFrame({"subject": ["p1"], "samp": ["s1"], "gender": ["male"]})
+    mappings = [
+        {"raw_column": "subject", "matched_field": "PATIENT_ID", "status": "accepted"},
+        {"raw_column": "samp", "matched_field": "SAMPLE_ID", "status": "accepted"},
+        {"raw_column": "gender", "matched_field": "SEX", "status": "accepted"},
+    ]
+    _patch_repos(monkeypatch, mappings, {"name": "Threads"})
+    calls: list[tuple[str, bool]] = []
+
+    def spy(owner, name: str) -> None:
+        real = getattr(owner, name)
+
+        def wrapper(*args, **kwargs):
+            calls.append((name, threading.current_thread() is threading.main_thread()))
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, wrapper)
+
+    for name in (
+        "harmonize_table",
+        "_write_clinical_tsv",
+        "_distinct_sample_values",
+        "_parse_clinical_columns",
+    ):
+        spy(exporter, name)
+    spy(exporter.HarmonizedTable, "to_csv")
+
+    asyncio.run(exporter.export_harmonized_csv(None, "study1", raw_df))
+    asyncio.run(exporter.export_cbioportal(None, "study1", raw_df))
+    asyncio.run(exporter.export_cbioportal_study(None, "study1", raw_df))
+    asyncio.run(exporter.export_labeled_dataset(None, "study1", raw_df, "csv"))
+    asyncio.run(exporter.linkml_check(None, "study1", raw_df))
+
+    assert {name for name, _ in calls} == {
+        "harmonize_table",
+        "to_csv",
+        "_write_clinical_tsv",
+        "_distinct_sample_values",
+        "_parse_clinical_columns",
+    }
+    assert [name for name, on_loop in calls if on_loop] == []
 
 
 
