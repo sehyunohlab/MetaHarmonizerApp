@@ -6,12 +6,11 @@ Redis + API + arq worker + Caddy (serving the built SPA)**. Cloud-specific VM,
 DNS, firewall, secret-manager, scheduler, and backup-storage setup stays outside
 the application boundary.
 
-All production commands below use both Compose files so the development override
-is never loaded accidentally:
-
-```bash
-export COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
-```
+All production commands below rely on `COMPOSE_FILE` in the production `.env`
+(section 2). Compose reads it from there in every shell, so a bare
+`docker compose …` never loads `docker-compose.override.yml`, the development
+override. That override exposes the database ports and sets a JWT secret anyone
+can read in this repository; the API refuses that secret on an https deployment.
 
 ## 1. Requirements
 
@@ -32,6 +31,7 @@ Edit `.env` — at minimum set these for production:
 
 | Variable                                  | Set to                                                                                |
 | ----------------------------------------- | ------------------------------------------------------------------------------------- |
+| `COMPOSE_FILE`                            | `docker-compose.yml:docker-compose.prod.yml` (add `:docker-compose.external-db.yml` for a managed database) |
 | `JWT_SECRET`                              | a real 32+ byte secret: `python -c "import secrets;print(secrets.token_urlsafe(48))"` |
 | `POSTGRES_PASSWORD`                       | a strong password                                                                     |
 | `JOB_MODE`                                | `queue` (so the worker runs harmonizations)                                           |
