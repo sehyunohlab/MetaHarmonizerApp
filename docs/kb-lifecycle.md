@@ -67,8 +67,9 @@ flowchart LR
   back to the previous volumes. A bundle that failed validation is not downloaded
   again: each later run fails with that reason until `main` pins another bundle
   (`KB_DEPLOY_FORCE=1` retries it). When GitHub won't let Actions open the PR,
-  an issue links to it instead. A maintainer opening the PR confirms it, and it
-  merges itself once the required checks pass (see
+  an issue that emails the maintainers links to it instead. A maintainer
+  opening the PR confirms it, and it merges itself once the required checks
+  pass (see
   [Automation pull requests](release-process.md#automation-pull-requests)).
 - **Report** in the GitHub Actions summary: per-corpus rows, added/removed IDs,
   relabeled IDs, and before/after mapping-quality metrics. The same evidence,

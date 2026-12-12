@@ -116,10 +116,14 @@ reopens the PR.
 
 If GitHub refuses, for example because the organization doesn't let Actions
 create pull requests, the run still succeeds with a warning. It opens an issue
-titled `Open the pull request for <branch>` whose link opens the PR with its
-title and description filled in. The checks run because a person opens it, and
-merging it closes the issue. A newer KB checksum or engine bump closes the PRs
-and issues it supersedes. Schema Registry Sync opens its PR the same way.
+titled like `Confirm the new knowledge base: open its pull request (<branch>)`
+whose link opens the PR with its title and description filled in. The issue is
+assigned to the maintainers and @mentions them, so GitHub emails them, and it
+says what is waiting and what opening the PR does. A rerun comments on the same
+issue and mentions them again. The checks run because a person opens the PR,
+and merging it closes the issue. A newer KB checksum or engine bump closes the
+PRs and issues it supersedes. Schema Registry Sync opens its PR the same way,
+and the issue for a failed engine upgrade also assigns and @mentions them.
 
 #### Confirming an automation pull request
 
@@ -127,7 +131,11 @@ A maintainer opening an automation PR, from the issue link or by closing and
 reopening it, confirms it. The maintainers are the GitHub logins in the
 repository variable `AUTOMATION_MAINTAINERS` (**Settings → Secrets and
 variables → Actions → Variables**), separated by spaces or commas; without the
-variable, `AhmedOsamaAli`. List organization members with write access.
+variable, `AhmedOsamaAli`. The automation notifies only them, and only they can
+confirm. List organization members with write access: in an organization's
+repository GitHub sends @mention notifications only to its members, and only
+people with write access or organization members can be assigned. If an
+assignment fails, the issue still @mentions them.
 
 **Confirm Automation PR** then checks that the PR comes from this repository's
 automation branch and changes nothing but what that automation writes, and
@@ -153,6 +161,20 @@ auto-merge is turned off, the PR is closed, or it hasn't merged after three
 hours, the workflow stops: it turns auto-merge off if it is on, comments with
 what to do, @mentioning the maintainers, and fails. Closing and reopening the
 PR confirms it again.
+
+#### Making sure the email arrives
+
+Each maintainer checks once, in their own GitHub settings:
+
+- In [notification settings](https://github.com/settings/notifications), the
+  setting for conversations you participate in, which covers @mentions and
+  assignments, has **Email** selected.
+- The default notifications email is a verified address. If **Custom routing**
+  sends the `sehyunohlab` organization's notifications elsewhere, they arrive at
+  that verified address instead. If the organization restricts notification
+  email to a domain, verify an address in it.
+- The repository's **Watch** menu isn't set to **Ignore**, which turns off all
+  of its notifications.
 
 ### Admin changes
 

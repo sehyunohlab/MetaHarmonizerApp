@@ -102,6 +102,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NEW_SHA: ${{ steps.sync.outputs.sha }}
           SHORT: ${{ steps.sync.outputs.short }}
+          AUTOMATION_MAINTAINERS: ${{ vars.AUTOMATION_MAINTAINERS }}
         run: |
           set -euo pipefail
           if git diff --quiet -- backend/data/schema/registry && [ -z "$(git ls-files --others --exclude-standard -- backend/data/schema/registry)" ]; then
@@ -134,7 +135,12 @@ jobs:
           ### Next step after merge
           If any \`*_schema.csv\` dictionary changed, **Knowledge Base Refresh** (\`schema_only=true\`) then rebuilds the updated per-field ontology corpora into \`kb-latest\`. The new schemas reach production at the next app deploy.
           EOF
+          cat > "$RUNNER_TEMP/confirm_note.md" <<'EOF'
+          Opening the pull request confirms the schema update: it merges itself when the required checks pass. If `main` has moved on since, it first asks you to click **Update branch** once. If a data dictionary changed, Knowledge Base Refresh then rebuilds its corpora and sends you the new knowledge base to confirm the same way. Production gets the new schemas only at the next app deploy.
+          EOF
 
           bash scripts/open_automation_pr.sh --base main --head "$BRANCH" \
             --title "chore(schemas): sync target schemas to MetaHarmonizerSchemaRegistry@${SHORT}" \
-            --body-file "$RUNNER_TEMP/pr_body.md"
+            --body-file "$RUNNER_TEMP/pr_body.md" \
+            --confirm-title "Confirm the schema update: open its pull request" \
+            --confirm-note "$RUNNER_TEMP/confirm_note.md"
