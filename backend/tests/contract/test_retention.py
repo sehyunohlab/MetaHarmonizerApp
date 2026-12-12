@@ -6,6 +6,7 @@ the DB purges run against the isolated test Postgres.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 import uuid
@@ -17,6 +18,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.db.session as db_session
 import app.workers.retention as retention
+from app.core.errors import AuthError
 from app.core.settings import settings
 from app.core.storage import get_storage
 from app.db.models import AuditEvent, EngineProposal, Study, User
@@ -257,3 +259,59 @@ async def test_run_retention_runs_every_step_then_fails(retention_db, tmp_path, 
         await retention.run_retention()
     async with retention_db() as s:  # the step after the failing one still ran
         assert await s.scalar(sa.select(sa.func.count()).select_from(EngineProposal)) == 0
+
+
+async def _wait_for_row_lock(maker) -> None:
+    """Return once another backend of this test DB waits on a row lock."""
+    for _ in range(200):
+        async with maker() as s:
+            if await s.scalar(
+                sa.text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            ):
+                return
+        await asyncio.sleep(0.05)
+    pytest.fail("the concurrent transaction never waited on the owner row")
+
+
+def _create_late_study(session, owner_id):
+    return studies_repo.create_study(
+        session,
+        study_id="late",
+        name="late",
+        file_path="late.csv",
+        row_count=1,
+        column_count=1,
+        owner_id=owner_id,
+    )
+
+
+async def test_guest_purge_waits_for_an_inflight_upload_and_deletes_it(retention_db):
+    guest = await _make_user(retention_db, anonymous=True)
+    async with retention_db() as upload, retention_db() as purge:
+        await _create_late_study(upload, guest)  # not committed yet
+        purging = asyncio.create_task(studies_repo.purge_anonymous_user(purge, guest))
+        await _wait_for_row_lock(retention_db)
+        await upload.commit()
+        assert await purging == ["late.csv"]
+        await purge.commit()
+
+    async with retention_db() as s:
+        assert await s.get(Study, "late") is None  # not left behind with owner NULL
+        assert await s.get(User, guest) is None
+
+
+async def test_upload_for_a_guest_being_purged_is_refused(retention_db):
+    guest = await _make_user(retention_db, anonymous=True)
+    async with retention_db() as purge, retention_db() as upload:
+        await studies_repo.purge_anonymous_user(purge, guest)  # not committed yet
+        creating = asyncio.create_task(_create_late_study(upload, guest))
+        await _wait_for_row_lock(retention_db)
+        await purge.commit()
+        with pytest.raises(AuthError):
+            await creating
+
+    async with retention_db() as s:
+        assert await s.get(Study, "late") is None

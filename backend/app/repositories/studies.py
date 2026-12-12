@@ -14,6 +14,7 @@ import json
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import AuthError
 from app.core.settings import settings
 from app.db.models import Study, User
 
@@ -118,6 +119,15 @@ async def create_study(
     content_sha256: str | None = None,
     dedup_scope: str = "",
 ) -> dict:
+    if owner_id is not None:
+        # Hold the owner row until commit. Guest purges lock it FOR UPDATE, so a
+        # purge either waits and deletes this study too, or finishes first and
+        # this upload is refused, instead of ON DELETE SET NULL orphaning it.
+        owner = await db.scalar(
+            select(User.id).where(User.id == owner_id).with_for_update(read=True, key_share=True)
+        )
+        if owner is None:
+            raise AuthError("Account not found or disabled.")
     study = Study(
         id=study_id,
         name=name,
@@ -288,8 +298,10 @@ async def purge_anonymous_user(db: AsyncSession, user_id: int) -> list[str]:
     studies (e.g. on explicit guest exit/logout). Returns the purged upload keys
     for the caller to delete after committing. Safe no-op for registered
     accounts."""
-    user = await db.get(User, user_id)
-    if user is None or not getattr(user, "is_anonymous", False):
+    # FOR UPDATE waits out in-flight uploads holding the row (see create_study),
+    # so the study delete below also sees their studies.
+    guest = select(User.id).where(User.id == user_id, User.is_anonymous.is_(True))
+    if await db.scalar(guest.with_for_update()) is None:
         return []
     _, keys = await _delete_studies(db, [Study.owner_id == user_id])
     await db.execute(delete(User).where(User.id == user_id))
@@ -308,10 +320,13 @@ async def purge_expired_anonymous_users(
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
     anon_ids = list(
         await db.scalars(
-            select(User.id).where(
+            select(User.id)
+            .where(
                 User.is_anonymous.is_(True),
                 User.created_at < cutoff,
             )
+            .order_by(User.id)
+            .with_for_update()  # waits out in-flight uploads, see purge_anonymous_user
         )
     )
     if not anon_ids:

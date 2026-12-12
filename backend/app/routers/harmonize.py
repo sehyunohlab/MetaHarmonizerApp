@@ -20,7 +20,7 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import ServiceUnavailableError
+from app.core.errors import AuthError, ServiceUnavailableError
 from app.core.settings import settings
 from app.core.storage import get_storage
 from app.core.uploads import check_upload_size
@@ -349,6 +349,10 @@ async def _submit_harmonize(
         if dup is None:
             raise
         return await _accepted_for_existing(db_session, dup)
+    except AuthError:
+        # The owner was purged (guest logout or expiry) while this upload ran.
+        save_path.unlink(missing_ok=True)
+        raise
 
     job_id = job.id
 
