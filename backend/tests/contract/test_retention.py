@@ -19,7 +19,8 @@ import app.db.session as db_session
 import app.workers.retention as retention
 from app.core.settings import settings
 from app.core.storage import get_storage
-from app.db.models import Session as SessionModel, Study, User
+from app.db.models import AuditEvent, EngineProposal, Study, User
+from app.db.models import Session as SessionModel
 from app.repositories import studies as studies_repo
 from app.workers.retention import _purge_dir, _purge_revoked_sessions
 
@@ -217,3 +218,42 @@ async def test_upload_sweep_spares_files_of_live_studies(retention_db, tmp_path,
         ]
     finally:
         get_storage.cache_clear()
+
+
+async def test_audit_purge_deletes_only_aged_rows(retention_db):
+    async with retention_db() as s:
+        s.add_all([
+            AuditEvent(action="old", created_at=datetime.now(timezone.utc) - timedelta(days=400)),
+            AuditEvent(action="recent"),
+        ])
+        await s.commit()
+
+    assert await retention._purge_audit(365, dry_run=True) == 1
+    assert await retention._purge_audit(365, dry_run=False) == 1
+    async with retention_db() as s:
+        assert list(await s.scalars(sa.select(AuditEvent.action))) == ["recent"]
+
+
+async def test_run_retention_runs_every_step_then_fails(retention_db, tmp_path, monkeypatch):
+    monkeypatch.setattr(retention, "UPLOADS_DIR", tmp_path)
+
+    async def broken(*_args, **_kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(retention, "_purge_audit", broken)
+    async with retention_db() as s:
+        s.add(
+            EngineProposal(
+                scope_key="scope",
+                kind="schema",
+                source_key="col",
+                payload={},
+                last_used_at=datetime.now(timezone.utc) - timedelta(days=400),
+            )
+        )
+        await s.commit()
+
+    with pytest.raises(RuntimeError, match="Retention failed in: audit"):
+        await retention.run_retention()
+    async with retention_db() as s:  # the step after the failing one still ran
+        assert await s.scalar(sa.select(sa.func.count()).select_from(EngineProposal)) == 0

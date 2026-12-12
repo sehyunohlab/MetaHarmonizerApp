@@ -187,4 +187,5 @@ Ontology stage will look sparse even though the run succeeded.
 
 Every administrative action — approvals, role changes, promotions, imports — is
 recorded with the actor, the action, and the time. Read it from **Activity**.
-Audit events are retained for 365 days.
+Audit events are retained for 365 days (`RETENTION_AUDIT_DAYS`; `0` keeps them
+forever); the nightly retention job then deletes them.
