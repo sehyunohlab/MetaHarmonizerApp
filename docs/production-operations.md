@@ -48,7 +48,7 @@ Two systemd timers run independently of the application containers:
 | Timer | Frequency | Output |
 |---|---|---|
 | `metaharmonizer-ops-check.timer` | Every 5 minutes | Health/threshold JSON and deduplicated alerts |
-| `metaharmonizer-disk-cleanup.timer` | Daily at 03:30 UTC | Lock-aware Docker hygiene (exited containers >24h, dangling images, orphaned cache volumes, build cache capped at `2 GB`) |
+| `metaharmonizer-disk-cleanup.timer` | Daily at 03:30 UTC | Lock-aware Docker hygiene (exited containers >24h, dangling images, orphaned cache volumes other than the current and retained KB releases, build cache capped at `2 GB`) |
 | `metaharmonizer-ops-report.timer` | Daily at 04:00 UTC | JSON snapshot and Markdown capacity report |
 
 Reports are retained under
@@ -71,9 +71,17 @@ deployment that dies releases the lock, so checks resume on their own. If a
 deployment holds the lock for longer than the limit below, checks resume and
 report `deployment_overrun`.
 
+Storage cleanup, daily or automatic, takes the same lock while it prunes, so no
+deployment starts halfway through: a KB rollout waits for the next hour and
+`deploy_revision.sh` exits at once. It removes no volumes while a deployment
+holds the lock, and never removes the current KB volumes (named in `.env`) or
+the releases `deploy_kb_bundle.sh` keeps for rollback (its `releases` and
+`previous-volumes` files under `~/.local/state/metaharmonizer/kb-deploy/`), even
+while nothing uses them.
+
 | Setting | Default | Purpose |
 |---|---|---|
-| `OPS_DEPLOY_LOCK_FILE` | `/tmp/metaharmonizer-deploy.lock` | Lock both deploy tools hold |
+| `OPS_DEPLOY_LOCK_FILE` | `/tmp/metaharmonizer-deploy.lock` | Lock both deploy tools and storage cleanup hold |
 | `OPS_DEPLOY_PAUSE_MAX_MINUTES` | `60` | Longest a deployment pauses checks |
 
 Application code is released separately from the KB timer. A merge to `main`
