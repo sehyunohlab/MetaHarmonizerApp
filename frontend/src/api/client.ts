@@ -267,14 +267,17 @@ export async function getOntologyMappings(
 }
 
 /** Batch-suggest ontology terms for a study's unmatched values in one request.
- * Returns a map of mapping id → best candidate term/id/score. */
-export async function suggestOntologyTerms(
-    studyId: string,
-): Promise<Record<string, { term: string; ontology_id: string; score: number }>> {
+ * Returns a map of mapping id → best candidate term/id/score, and how many
+ * rarer values the server left unchecked (it checks the most frequent first). */
+export async function suggestOntologyTerms(studyId: string): Promise<{
+    suggestions: Record<string, { term: string; ontology_id: string; score: number }>;
+    unchecked: number;
+}> {
     const res = await request<{
         suggestions: Record<string, { term: string; ontology_id: string; score: number }>;
+        unchecked?: number;
     }>(`${BASE}/ontology/suggest/${studyId}`, { method: 'POST' });
-    return res.suggestions ?? {};
+    return { suggestions: res.suggestions ?? {}, unchecked: res.unchecked ?? 0 };
 }
 
 export async function acceptOntologyMapping(id: number, remember = true): Promise<OntologyMapping> {

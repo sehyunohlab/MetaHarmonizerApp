@@ -12,6 +12,7 @@ import {
 import { ApiError } from '../../api/http';
 import type { OntologyMapping, OntologySearchResult } from '../../api/types';
 import { useStudies } from '../../hooks/queries';
+import { suggestionSummary } from '../../lib/ontologySuggestions';
 import type {
   EditState,
   OntologyStats,
@@ -216,20 +217,23 @@ export function useOntologyReviewState() {
     if (!selectedId) return;
     setFinding(true);
     try {
-      const raw = await suggestOntologyTerms(selectedId);
+      const { suggestions: raw, unchecked } = await suggestOntologyTerms(selectedId);
       const next: Record<number, OntologySuggestion> = {};
       for (const [id, s] of Object.entries(raw)) {
         next[Number(id)] = { term: s.term, ontId: s.ontology_id, score: s.score };
       }
       setSuggestions(next);
       const n = Object.keys(next).length;
-      if (n === 0) toast('No confident ontology suggestions found.');
+      if (n === 0) toast(suggestionSummary(n, unchecked));
       else {
         setShowUnmatched(true);
-        toast.success(`Found ${n} suggested ${n === 1 ? 'match' : 'matches'} to review.`);
+        toast.success(suggestionSummary(n, unchecked));
       }
-    } catch {
-      toast.error('Could not fetch suggestions.');
+    } catch (error) {
+      // 429: this user's previous search is still running on the server.
+      toast.error(
+        error instanceof ApiError && error.status === 429 ? error.message : 'Could not fetch suggestions.',
+      );
     } finally {
       setFinding(false);
     }
