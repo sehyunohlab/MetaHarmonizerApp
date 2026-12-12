@@ -255,6 +255,58 @@ async def test_queue_failure_cleans_upload_and_releases_dedup(env, monkeypatch):
         assert failed_job.error_code == "queue_unavailable"
 
 
+async def test_storage_failure_fails_the_study_and_releases_dedup(env, monkeypatch):
+    make_client, domain = env
+    stored: set[str] = set()
+
+    class FlakyStorage:
+        scheme = "s3"
+        down = True
+
+        def store(self, key, _src):
+            if self.down:
+                raise ConnectionError("object store unreachable")
+            stored.add(key)
+
+        def delete(self, key):
+            stored.discard(key)
+
+    storage = FlakyStorage()
+    import app.routers.harmonize as harmonize_mod
+
+    monkeypatch.setattr(harmonize_mod, "get_storage", lambda: storage)
+    submit = {
+        "files": {"file": ("store-failure.csv", b"SEX,AGE\nMale,61\n", "text/csv")},
+        "data": {"mode": "schema"},
+    }
+
+    async with make_client() as c:
+        user = await register_and_login(c, f"store@{domain}")
+        headers = {"Authorization": f"Bearer {user['access_token']}"}
+
+        failed = await c.post("/api/v1/harmonize", headers=headers, **submit)
+        assert failed.status_code == 503, failed.text
+
+        storage.down = False
+        retried = await c.post("/api/v1/harmonize", headers=headers, **submit)
+        assert retried.status_code == 202, retried.text
+        assert "already being harmonized" not in retried.json()["message"]
+
+    async with db_session.SessionLocal() as s:
+        failed_study = await s.scalar(
+            sa.select(Study).where(
+                Study.owner_id == user["user"]["id"], Study.status == "failed"
+            )
+        )
+        assert failed_study is not None
+        failed_job = await s.scalar(
+            sa.select(JobRun).where(JobRun.study_id == failed_study.id)
+        )
+        assert (failed_job.state, failed_job.error_code) == ("failed", "storage_unavailable")
+    assert not (harmonize_mod.UPLOAD_DIR / failed_study.file_path).exists()
+    assert stored == {retried.json()["study_id"] + ".csv"}
+
+
 async def test_missing_ontology_bundle_is_rejected_before_upload(env, monkeypatch):
     make_client, domain = env
     from app.engine_adapter import _ontology

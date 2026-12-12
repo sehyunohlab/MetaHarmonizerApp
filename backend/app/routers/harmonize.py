@@ -354,12 +354,16 @@ async def _submit_harmonize(
 
     # Persist the upload to object storage now that the study row is committed;
     # the DB stores the object key. On a remote backend the local temp is gone.
+    # A storage failure is compensated like a queue failure: otherwise the
+    # committed study stays queued forever and dedup blocks re-submission.
     storage = get_storage()
-    storage.store(file_key, save_path)
-    if storage.scheme != "file":
-        save_path.unlink(missing_ok=True)
-
+    error_code = "storage_unavailable"
     try:
+        storage.store(file_key, save_path)
+        if storage.scheme != "file":
+            save_path.unlink(missing_ok=True)
+
+        error_code = "queue_unavailable"
         await enqueue_harmonize(
             job_id=job_id,
             study_id=study_id,
@@ -372,22 +376,24 @@ async def _submit_harmonize(
             target_schema=target_schema,
             no_egress=effective_no_egress,
         )
-    except Exception as exc:  # noqa: BLE001 — queue unreachable: shed load, don't run in-process
+    except Exception as exc:  # noqa: BLE001 — storage/queue unreachable: shed load, don't run in-process
+        logger.exception("Could not start harmonization for %s (%s)", study_id, error_code)
         await studies_repo.update_status(db_session, study_id, "failed")
         await jobs_repo.mark_failed(
             db_session,
             job,
-            error_code="queue_unavailable",
-            error_message="The job could not be submitted to the worker queue.",
+            error_code=error_code,
+            error_message="The upload could not be stored or submitted to the worker queue.",
         )
         await db_session.commit()
+        save_path.unlink(missing_ok=True)
         try:
             storage.delete(file_key)
         except Exception:  # noqa: BLE001 — preserve the queue error response
             logger.exception("Failed to remove upload after queue submission failed")
         raise HTTPException(
             status_code=503,
-            detail="The job queue is temporarily unavailable. Please retry shortly.",
+            detail="Harmonization is temporarily unavailable. Please retry shortly.",
             headers={"Retry-After": "10"},
         ) from exc
 
