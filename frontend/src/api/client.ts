@@ -31,6 +31,8 @@ export interface ServerConfig {
     auth_mode?: 'jwt' | 'none';
     /** True only when the server has an LLM (Gemini) API key configured. */
     llm_enabled: boolean;
+    /** Confidence at/above which the server auto-accepts a mapping (AUTO_ACCEPT_THRESHOLD). */
+    auto_accept_threshold?: number;
     /** True when outbound NCI EVS REST lookups are disabled server-wide. */
     nci_offline_only?: boolean;
     /** True only when external Stage-2 NCI EVS web lookups are actively enabled on the server. */

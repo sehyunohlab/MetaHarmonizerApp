@@ -22,6 +22,8 @@ from typing import Any, Iterator
 
 import pandas as pd
 
+from app.core.auto_accept import auto_accept_status
+
 from .types import EngineHealth
 
 logger = logging.getLogger(__name__)
@@ -33,18 +35,6 @@ def _supports_nci_ontology_kwarg(engine_cls: Any) -> bool:
         return "nci_ontology" in inspect.signature(engine_cls.__init__).parameters
     except (TypeError, ValueError):
         return False
-
-
-@lru_cache(maxsize=1)
-def _auto_accept_threshold() -> float:
-    """Confidence at/above which a mapping is auto-accepted (env-tunable per the
-    spec's auto-accept / flag-for-review bands; ``AUTO_ACCEPT_THRESHOLD``)."""
-    try:
-        from app.core.settings import settings
-
-        return float(settings.auto_accept_threshold)
-    except Exception:  # noqa: BLE001 — never fail mapping over a config read
-        return 0.9
 
 
 _INSTALL_HINT = (
@@ -580,10 +570,8 @@ class MetaHarmonizerAdapter:
         stage = "unmapped" if MetaHarmonizerAdapter._is_missing(stage_raw) else str(stage_raw)
         if stage == "invalid":
             status = "rejected"
-        elif confidence >= _auto_accept_threshold():
-            status = "accepted"
         else:
-            status = "pending"
+            status = auto_accept_status(confidence)
 
         method_raw = raw.get("method", "")
         method = "" if MetaHarmonizerAdapter._is_missing(method_raw) else str(method_raw)

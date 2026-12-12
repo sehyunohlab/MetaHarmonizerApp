@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.core.auto_accept import auto_accept_threshold
 from app.core.logging import configure_logging
 from app.core.middleware import (
     EngineReadinessMiddleware,
@@ -183,6 +184,7 @@ async def config(response: Response):
     return {
         "auth_mode": settings.auth_mode,
         "llm_enabled": settings.llm_enabled,
+        "auto_accept_threshold": auto_accept_threshold(),
         "nci_offline_only": settings.nci_offline_only,
         "nci_evs_enabled": nci_evs_enabled,
         "anonymous_access_enabled": settings.anonymous_access_enabled,

@@ -20,6 +20,8 @@ from typing import Any
 
 import pandas as pd
 
+from app.core.auto_accept import auto_accept_status
+
 from .kb_assets import (
     REQUIRED_ONTOLOGY_TUPLES,
     installed_kb_issues,
@@ -28,18 +30,6 @@ from .kb_assets import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-@lru_cache(maxsize=1)
-def _auto_accept_threshold() -> float:
-    """Confidence at/above which a mapping is auto-accepted (env-tunable per the
-    spec's auto-accept / flag-for-review bands; ``AUTO_ACCEPT_THRESHOLD``)."""
-    try:
-        from app.core.settings import settings
-
-        return float(settings.auto_accept_threshold)
-    except Exception:  # noqa: BLE001 — never fail mapping over a config read
-        return 0.9
 
 # Dashboard field name (lower) → engine ontology (category, source) for a field
 # its target schema's data dictionary names no corpus for (see
@@ -230,7 +220,7 @@ def _normalize_engine_rows(
             "ontology_term": None if term_missing else str(term),
             "ontology_id": None if ont_id is None else str(ont_id),
             "confidence_score": round(score, 4),
-            "status": "accepted" if score >= _auto_accept_threshold() else "pending",
+            "status": auto_accept_status(score),
         }
     return list(rows.values())
 
@@ -393,7 +383,7 @@ def _map_with_units(
                 "ontology_term": term,
                 "ontology_id": best.get((str(raw.get("query")), term), (0.0, None))[1] if term else None,
                 "confidence_score": round(score, 4),
-                "status": "accepted" if score >= _auto_accept_threshold() else "pending",
+                "status": auto_accept_status(score),
             }
         )
     return rows
