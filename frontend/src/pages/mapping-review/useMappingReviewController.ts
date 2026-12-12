@@ -14,6 +14,7 @@ import {
 } from '../../api/client';
 import { ApiError } from '../../api/http';
 import type { Mapping } from '../../api/types';
+import { isPlainShortcutKey } from '../../lib/keyboardShortcuts';
 import {
   defaultMappingStatusFilter,
   nextMappingSortMode,
@@ -293,14 +294,13 @@ export function useMappingReviewController() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-      if (e.key === '/' && !typing) {
+      if (!isPlainShortcutKey(e)) return;
+      if (e.key === '/') {
         e.preventDefault();
         searchRef.current?.focus();
         return;
       }
-      if (typing || editingId !== null) return;
+      if (editingId !== null) return;
       const list = filteredMappings;
       if (!list.length) return;
       const cur = list[Math.min(cursor, list.length - 1)];
