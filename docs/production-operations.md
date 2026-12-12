@@ -185,7 +185,8 @@ each step.
 
 HTTP 5xx metrics remain admin-scoped. Create a dedicated API token and place it
 only in `/home/ubuntu/.config/metaharmonizer/ops-monitor.env` as
-`OPS_METRICS_BEARER_TOKEN`; do not make `/metrics` public.
+`OPS_METRICS_BEARER_TOKEN`; do not make `/metrics` public. A password reset or
+a force logout of the token's owner revokes it, so replace the token afterwards.
 
 The active-user count is a rolling aggregate from authenticated requests. It is
 not total registered accounts, open refresh sessions, or exact instantaneous

@@ -52,6 +52,7 @@ from app.core.settings import settings
 from app.core.storage import delete_keys
 from app.db.models import User
 from app.db.session import get_db
+from app.repositories import api_tokens as api_tokens_repo
 from app.repositories import sessions as sessions_repo
 from app.repositories import studies as studies_repo
 from app.repositories import users as users_repo
@@ -168,7 +169,7 @@ async def _issue_tokens(
         max_age_sec=max_age_sec,
     )
     access = create_access_token(
-        user_id=user.id, role=user.role, email=user.email, is_anonymous=is_anon
+        user_id=user.id, role=user.role, email=user.email, is_anonymous=is_anon, sid=jti
     )
     return TokenResponse(access_token=access, user=UserOut.model_validate(user)), jti
 
@@ -369,7 +370,8 @@ async def reset_password(
 ) -> MessageResponse:
     """Set a new password from a reset token. The token is single-use: it's bound
     to the old password's fingerprint, so once the password changes it's dead.
-    All existing sessions are revoked so a leaked link can't keep access."""
+    All existing sessions and API tokens are revoked so a leaked link or
+    password can't keep access."""
     try:
         payload = decode_token(body.token)
     except jwt.PyJWTError:
@@ -388,6 +390,7 @@ async def reset_password(
     if not user.email_verified:
         await users_repo.set_email_verified(db, user)
     await sessions_repo.revoke_all_for_user(db, user.id)
+    await api_tokens_repo.revoke_all_for_user(db, user.id)
     await db.commit()
     return MessageResponse(message="Password updated. You can now sign in.")
 

@@ -33,7 +33,8 @@ deletes the guest studies and uploaded files at once, and nothing carries over
 to the account, so download the exports you need first.
 
 If you forget your password, use **Forgot password?** and follow the emailed
-link. Sessions expire after a period of inactivity; signing in again restores
+link. Resetting it signs you out everywhere and revokes your API tokens.
+Sessions expire after a period of inactivity; signing in again restores
 your work, because decisions are stored on the server rather than in the
 browser.
 

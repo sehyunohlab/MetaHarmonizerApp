@@ -49,7 +49,12 @@ def needs_rehash(hashed: str) -> bool:
 
 # ── Access tokens ────────────────────────────────────────────────────────────
 def create_access_token(
-    *, user_id: int, role: str, email: str, is_anonymous: bool = False
+    *,
+    user_id: int,
+    role: str,
+    email: str,
+    is_anonymous: bool = False,
+    sid: str | None = None,
 ) -> str:
     now = datetime.now(timezone.utc)
     payload: dict[str, Any] = {
@@ -61,6 +66,9 @@ def create_access_token(
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=settings.access_ttl_min)).timestamp()),
     }
+    if sid:
+        # The sign-in session (refresh jti) this token came from.
+        payload["sid"] = sid
     return jwt.encode(payload, settings.jwt_secret, algorithm=JWT_ALG)
 
 

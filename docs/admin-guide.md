@@ -32,8 +32,9 @@ Lists every account with its role, status, and last activity.
   cannot quietly grant itself full control.
 - **Activate / Deactivate** — suspends an account without deleting it or its
   studies. Use this rather than deletion when someone leaves.
-- **Force logout** — revokes that user's sessions immediately. Use it when a
-  laptop is lost or a role is reduced.
+- **Force logout** — revokes that user's sessions and personal API tokens
+  immediately. Use it when a laptop is lost or a role is reduced. A password
+  reset does the same.
 
 Closing registration entirely is a server action, not a console one:
 
