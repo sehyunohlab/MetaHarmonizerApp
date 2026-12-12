@@ -57,6 +57,11 @@ def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() if dt else None
 
 
+def is_active(study: dict) -> bool:
+    """True while the study counts against the active-job caps."""
+    return study.get("status") in _ACTIVE_STATUSES
+
+
 def _to_dict(s: Study) -> dict:
     return {
         "id": s.id,

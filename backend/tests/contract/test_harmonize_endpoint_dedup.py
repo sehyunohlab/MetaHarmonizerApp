@@ -148,6 +148,48 @@ async def test_harmonize_enforces_per_user_quota_but_allows_dedup(env, monkeypat
         assert rejected.headers["Retry-After"] == "30"
 
 
+async def test_active_study_cannot_be_filed_or_deleted_to_free_its_job_slot(env, monkeypatch):
+    make_client, domain = env
+    monkeypatch.setattr(
+        settings_mod.settings, "job_max_active_per_user", 1, raising=False
+    )
+
+    async with make_client() as c:
+        user = await register_and_login(c, f"slot@{domain}")
+        headers = {"Authorization": f"Bearer {user['access_token']}"}
+        queued = await c.post(
+            "/api/v1/harmonize",
+            headers=headers,
+            files={"file": ("first.csv", b"SEX\nMale\n", "text/csv")},
+            data={"mode": "schema"},
+        )
+        assert queued.status_code == 202, queued.text
+        study_id = queued.json()["study_id"]
+
+        completed = await c.post(f"/api/v1/studies/{study_id}/complete", headers=headers)
+        deleted = await c.delete(f"/api/v1/studies/{study_id}", headers=headers)
+        assert (completed.status_code, deleted.status_code) == (409, 409)
+        assert "still being harmonized" in completed.json()["error"]["message"]
+
+        second = await c.post(
+            "/api/v1/harmonize",
+            headers=headers,
+            files={"file": ("second.csv", b"SEX\nFemale\n", "text/csv")},
+            data={"mode": "schema"},
+        )
+        assert second.status_code == 429, second.text
+
+        async with db_session.SessionLocal() as s:
+            await s.execute(
+                sa.update(Study).where(Study.id == study_id).values(status="review")
+            )
+            await s.commit()
+        completed = await c.post(f"/api/v1/studies/{study_id}/complete", headers=headers)
+        assert completed.status_code == 200, completed.text
+        deleted = await c.delete(f"/api/v1/studies/{study_id}", headers=headers)
+        assert deleted.status_code == 204, deleted.text
+
+
 async def test_queue_failure_cleans_upload_and_releases_dedup(env, monkeypatch):
     make_client, domain = env
     stored: set[str] = set()

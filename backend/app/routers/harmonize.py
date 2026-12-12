@@ -625,6 +625,17 @@ async def get_study(study: dict = Depends(owned_study)):
     return study
 
 
+def _refuse_while_active(study: dict) -> None:
+    # The active-job caps count queued/processing studies; filing or deleting
+    # one would free its slot while the worker still runs the job.
+    if studies_repo.is_active(study):
+        raise HTTPException(
+            409,
+            "This study is still being harmonized. "
+            "Cancel the job or wait for it to finish, then try again.",
+        )
+
+
 @router.delete("/studies/{study_id}", status_code=204)
 async def delete_study(
     study_id: str,
@@ -634,6 +645,7 @@ async def delete_study(
     """Delete one of the caller's studies, its mappings/ontology rows, and its
     stored upload blob."""
     study = ensure_study_visible(await studies_repo.get_study(db, study_id), user)
+    _refuse_while_active(study)
     await studies_repo.delete_study(db, study_id)
     await audit_repo.add_audit_entry(
         db,
@@ -662,6 +674,7 @@ async def complete_study(
     dashboard) but filed away — excluded from the work-list pickers and exempt
     from idle-expiry."""
     study = ensure_study_visible(await studies_repo.get_study(db, study_id), user)
+    _refuse_while_active(study)
     result = await studies_repo.mark_completed(db, study_id)
     await audit_repo.add_audit_entry(
         db,

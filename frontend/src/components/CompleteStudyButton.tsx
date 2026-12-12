@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { CircleCheck, AlertTriangle, X } from 'lucide-react';
 import { toast } from 'sonner';
+import { ApiError } from '../api/http';
 import { useCompleteStudy } from '../hooks/queries';
 import { useJobs } from '../context/JobsContext';
 import { safeInternalPath } from '../lib/navigation';
@@ -44,7 +45,8 @@ export default function CompleteStudyButton({
         toast.success('Study completed');
         if (redirectTo) navigate(safeInternalPath(redirectTo));
       },
-      onError: () => toast.error('Could not complete study'),
+      onError: (err) =>
+        toast.error(err instanceof ApiError ? err.message : 'Could not complete study'),
     });
   };
 
