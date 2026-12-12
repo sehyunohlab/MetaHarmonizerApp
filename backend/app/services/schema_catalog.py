@@ -107,6 +107,13 @@ def engine_ref_fingerprint() -> str:
     return schema_dicts.engine_ref_fingerprint()
 
 
+def registry_fingerprint() -> str:
+    """Short hash of the installed registry files the schema mapper reads."""
+    from app.engine_adapter import _schema_registry
+
+    return _schema_registry.content_fingerprint()
+
+
 def target_schema_source_path(key: str | None) -> str | None:
     """Filesystem path to an installed registry schema's target_attrs CSV."""
     from app.engine_adapter import _schema_registry

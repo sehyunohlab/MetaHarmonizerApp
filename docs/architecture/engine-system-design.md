@@ -143,9 +143,9 @@ The adapter converts each engine row into the dashboard shape and assigns a stat
 Scores are clamped to `[0,1]`; the top match plus up to 4 alternatives are returned.
 
 The threshold has one owner, [`app/core/auto_accept.py`](../../backend/app/core/auto_accept.py):
-both adapters, the dictionary value mapper, the review queue's risk count and the
-SSSOM `skos:exactMatch` predicate band with it, and the SPA's confidence badge and
-Guide read it from `/config`.
+both adapters, the dictionary value mapper, cached engine proposals (re-banded when
+read), the review queue's risk count and the SSSOM `skos:exactMatch` predicate band
+with it, and the SPA's confidence badge and Guide read it from `/config`.
 
 ---
 

@@ -13,6 +13,7 @@ list the choices without paying the engine's torch import cost.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import logging
 import os
@@ -72,6 +73,19 @@ def _discover() -> dict[str, dict]:
             "dictionary_path": str(dictionary) if dictionary.is_file() else None,
         }
     return found
+
+
+def content_fingerprint() -> str:
+    """Short SHA-256 of the files the engine reads for every installed schema
+    (target attributes, aliases, allowed values, data dictionary). A registry
+    sync rewrites them in place, under unchanged keys."""
+    digest = hashlib.sha256()
+    for key, schema in sorted(_discover().items()):
+        for name in ("target_schema_path", "alias_dict_path", "value_dict_path", "dictionary_path"):
+            digest.update(f"{key}:{name}:".encode())
+            if path := schema.get(name):
+                digest.update(Path(path).read_bytes())
+    return digest.hexdigest()[:12]
 
 
 # Separators the lab's published curated data uses for a field its data

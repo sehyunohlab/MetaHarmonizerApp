@@ -1,9 +1,9 @@
 """The auto-accept policy, owned in one place.
 
 A mapping whose confidence is at or above ``AUTO_ACCEPT_THRESHOLD`` is accepted
-automatically; below it, it waits for a curator. Both engine adapters, the
-review-queue stats and the SSSOM export band scores here, and the SPA reads
-the same threshold from ``/config``.
+automatically; below it, it waits for a curator. Both engine adapters, cached
+engine proposals, the review-queue stats and the SSSOM export band scores here,
+and the SPA reads the same threshold from ``/config``.
 """
 
 from __future__ import annotations
@@ -24,5 +24,9 @@ def auto_accept_threshold() -> float:
 
 
 def auto_accept_status(score: float) -> str:
-    """``accepted`` at or above the auto-accept threshold, else ``pending``."""
-    return "accepted" if score >= auto_accept_threshold() else "pending"
+    """``accepted`` at or above the auto-accept threshold, else ``pending``.
+
+    Compares the score at the 4 decimals the adapters store it with, so a fresh
+    result and its cached copy, re-banded from the stored score, always agree.
+    """
+    return "accepted" if round(score, 4) >= auto_accept_threshold() else "pending"

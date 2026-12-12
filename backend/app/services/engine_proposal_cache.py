@@ -2,17 +2,35 @@ from __future__ import annotations
 
 import hashlib
 import json
+from functools import lru_cache
 from typing import Any
 
 import pandas as pd
 
+from app.core.auto_accept import auto_accept_status
 from app.core.settings import settings
 from app.core.storage import get_storage
 from app.repositories import learned_decisions as learned_repo
 from app.services import schema_catalog
-from app.services.harmonizer import supports_ontology_mapping
+from app.services.harmonizer import dictionary_fingerprint, supports_ontology_mapping
 
 _MAX_FINGERPRINT_VALUES = 500
+
+
+@lru_cache(maxsize=1)
+def content_fingerprint() -> str:
+    """Short hash of the engine inputs that change without any id changing: the
+    registry files a schema-registry sync rewrites in place, the app's value
+    dictionaries and ``ONTOLOGY_ENGINE``. Once per process, as a deploy
+    recreates the api and worker."""
+    from app.engine_adapter._ontology import engine_enabled
+
+    parts = (
+        schema_catalog.registry_fingerprint(),
+        dictionary_fingerprint(),
+        str(engine_enabled()),
+    )
+    return hashlib.sha256(":".join(parts).encode("utf-8")).hexdigest()[:12]
 
 
 def scopes(
@@ -28,9 +46,10 @@ def scopes(
     """Compute behavior-preserving cache scopes for schema & ontology proposals.
 
     Incorporates schema identity, ontology snapshot, engine package version,
-    exact vendored ``ENGINE_REF`` commit, effective custom-alias hash, and
-    no-egress/offline NCI EVS mode so cached proposals never cross behavior
-    boundaries.
+    exact vendored ``ENGINE_REF`` commit, effective custom-alias hash,
+    no-egress/offline NCI EVS mode, and the ``content_fingerprint`` so cached
+    proposals never cross behavior boundaries. The auto-accept status is left
+    out: hydration re-derives it from the cached score.
     """
     schema_identity = str(schema_version_id or target_schema or "default")
     engine_identity = engine_version or "unknown"
@@ -43,15 +62,16 @@ def scopes(
     offline_flag = int(
         bool(settings.nci_offline_only if nci_offline is None else nci_offline)
     )
+    content_identity = content_fingerprint()
     schema_scope = (
-        f"schema:v2:{schema_identity}:{engine_identity}:{ref_identity}"
-        f":{alias_identity}:off{offline_flag}"
+        f"schema:v3:{schema_identity}:{engine_identity}:{ref_identity}"
+        f":{alias_identity}:off{offline_flag}:{content_identity}"
     )
     # OntoMapEngine runs 100% locally against the offline FAISS/SQLite KB,
     # independent of Stage-2 NCI EVS egress mode.
     ontology_scope = (
-        f"ontology:v2:{schema_identity}:{ontology_snapshot_id or 0}"
-        f":{engine_identity}:{ref_identity}"
+        f"ontology:v3:{schema_identity}:{ontology_snapshot_id or 0}"
+        f":{engine_identity}:{ref_identity}:{content_identity}"
     )
     return schema_scope, ontology_scope
 
@@ -119,6 +139,16 @@ def schema_keys(
     return {_schema_cache_key(column, value_fingerprints): column for column in columns}
 
 
+def _rebanded(cached: dict) -> dict:
+    """A copy of a cached proposal whose status follows the current auto-accept
+    threshold rather than the one in force when it was cached. Rejected rows
+    stay rejected."""
+    row = dict(cached)
+    if row.get("status") in ("accepted", "pending"):
+        row["status"] = auto_accept_status(float(row.get("confidence_score") or 0.0))
+    return row
+
+
 def hydrate_schema(
     columns: list[str],
     cached: dict[str, dict],
@@ -131,7 +161,7 @@ def hydrate_schema(
         return None
     rows: list[dict] = []
     for key, column in keys.items():
-        row = dict(cached[key])
+        row = _rebanded(cached[key])
         row["raw_column"] = column
         rows.append(row)
     return rows
@@ -199,7 +229,7 @@ def hydrate_ontology(
     for key, target in inputs.items():
         pairs = target if isinstance(target, list) else [target]
         for field, raw_value in pairs:
-            row = dict(cached[key])
+            row = _rebanded(cached[key])
             row["field_name"] = field
             row["raw_value"] = raw_value
             rows.append(row)
