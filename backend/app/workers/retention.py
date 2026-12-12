@@ -29,6 +29,7 @@ from pathlib import Path
 from sqlalchemy import delete
 
 from app.core.settings import settings
+from app.core.storage import delete_keys
 from app.db.models import AuditEvent, EngineProposal
 from app.db.models import Session as SessionModel
 from app.db.session import SessionLocal
@@ -37,6 +38,12 @@ from app.repositories import studies as studies_repo
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
 UPLOADS_DIR = DATA_DIR / "uploads"
 EXPORTS_DIR = DATA_DIR / "exports"
+
+
+def _delete_uploads(keys: list[str]) -> None:
+    """Delete purged studies' uploads; call only after their rows are committed."""
+    if failed := delete_keys(keys):
+        raise RuntimeError(f"Could not delete {len(failed)} purged upload(s) from storage")
 
 
 def _purge_dir(directory: Path, older_than_days: int, *, dry_run: bool) -> int:
@@ -72,12 +79,13 @@ async def _purge_revoked_sessions(older_than_days: int, *, dry_run: bool) -> int
 
 async def _purge_idle_studies(*, dry_run: bool) -> int:
     async with SessionLocal() as db:
-        n = await studies_repo.purge_idle_studies_global(db, dry_run=dry_run)
+        n, keys = await studies_repo.purge_idle_studies_global(db, dry_run=dry_run)
         if dry_run:
             await db.rollback()
         else:
             await db.commit()
-        return n
+    _delete_uploads(keys)
+    return n
 
 
 async def _purge_audit(older_than_days: int, *, dry_run: bool) -> int:
@@ -115,12 +123,13 @@ async def purge_expired_anonymous_sessions(*, dry_run: bool = False) -> dict[str
     within ~1 hour of their TTL instead of waiting for the nightly sweep.
     """
     async with SessionLocal() as db:
-        counts = await studies_repo.purge_expired_anonymous_users(db, dry_run=dry_run)
+        counts, keys = await studies_repo.purge_expired_anonymous_users(db, dry_run=dry_run)
         if dry_run:
             await db.rollback()
         else:
             await db.commit()
-        return counts
+    _delete_uploads(keys)
+    return counts
 
 
 async def run_retention(*, dry_run: bool = False) -> dict[str, int]:

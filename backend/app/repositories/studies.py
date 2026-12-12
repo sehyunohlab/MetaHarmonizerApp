@@ -15,7 +15,6 @@ from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.settings import settings
-from app.core.storage import get_storage
 from app.db.models import Study, User
 
 
@@ -46,9 +45,9 @@ def build_dedup_scope(
     ).hexdigest()
 
 # A study the user never completed is treated as abandoned in-progress work and
-# is deleted once it's older than this — lazily on the owner's next list load,
-# and globally by the nightly retention cron (so abandoned accounts' studies
-# don't accumulate). Completed studies are exempt. 0 disables the sweep.
+# is deleted by the nightly retention job once it's older than this (so
+# abandoned accounts' studies don't accumulate). Completed studies are exempt.
+# 0 disables the sweep.
 IDLE_STUDY_DAYS = settings.retention_idle_study_days
 _ACTIVE_STATUSES = ("pending", "queued", "processing")
 
@@ -191,14 +190,7 @@ async def list_studies(
 
     ``exclude_anonymous`` omits studies owned by ephemeral anonymous guest
     sessions (used by global labeled-corpus exports so untrusted guests cannot
-    pollute shared training exports).
-
-    Lazily enforces the idle-expiry policy first: a user's *non-completed*
-    studies older than ``IDLE_STUDY_DAYS`` are deleted (completed studies are
-    kept). Cleanup runs on the owner's own list load, so no scheduler
-    is required for it to take effect."""
-    if owner_id is not None:
-        await purge_idle_studies(db, owner_id)
+    pollute shared training exports)."""
     stmt = select(Study).order_by(Study.created_at.desc())
     if exclude_anonymous:
         anon_owners = select(User.id).where(User.is_anonymous.is_(True))
@@ -251,47 +243,29 @@ async def delete_study(db: AsyncSession, study_id: str) -> bool:
     return (res.rowcount or 0) > 0
 
 
-async def _delete_studies(db: AsyncSession, conditions, *, dry_run: bool = False) -> int:
-    """Delete studies matching ``conditions`` AND their uploaded source files
-    (best-effort). Mapping/ontology rows follow via ON DELETE CASCADE. Returns
-    the count; ``dry_run`` counts without deleting."""
-    studies = list(await db.scalars(select(Study).where(*conditions)))
-    if dry_run or not studies:
-        return len(studies)
-    storage = get_storage()
-    for s in studies:
-        if s.file_path:
-            try:
-                storage.delete(s.file_path)
-            except Exception:  # noqa: BLE001 — stray blob is caught by the dir sweep
-                pass
-    await db.execute(delete(Study).where(Study.id.in_([s.id for s in studies])))
-    return len(studies)
+async def _delete_studies(
+    db: AsyncSession, conditions, *, dry_run: bool = False
+) -> tuple[int, list[str]]:
+    """Delete studies matching ``conditions`` (mapping/ontology rows follow via
+    ON DELETE CASCADE). Returns the count and the deleted studies' upload keys;
+    the caller deletes those blobs only after it commits, so a rolled-back purge
+    never leaves a study without its file. ``dry_run`` counts without deleting."""
+    if dry_run:
+        stmt = select(func.count()).select_from(Study).where(*conditions)
+        return int(await db.scalar(stmt) or 0), []
+    rows = (await db.execute(delete(Study).where(*conditions).returning(Study.file_path))).all()
+    return len(rows), [r.file_path for r in rows if r.file_path]
 
 
-async def purge_idle_studies(db: AsyncSession, owner_id: int) -> int:
-    """Delete a user's non-completed studies (and their files) older than
-    ``IDLE_STUDY_DAYS``. Completed studies are kept (they're done, not
-    abandoned)."""
+async def purge_idle_studies_global(
+    db: AsyncSession, *, dry_run: bool = False
+) -> tuple[int, list[str]]:
+    """Delete ALL owners' non-completed studies older than ``IDLE_STUDY_DAYS``
+    — the nightly sweep so abandoned accounts' studies don't accumulate.
+    Completed studies are kept. Returns the count and the upload keys for the
+    caller to delete after committing."""
     if IDLE_STUDY_DAYS <= 0:
-        return 0
-    cutoff = datetime.now(timezone.utc) - timedelta(days=IDLE_STUDY_DAYS)
-    return await _delete_studies(
-        db,
-        [
-            Study.owner_id == owner_id,
-            Study.status != "completed",
-            Study.created_at < cutoff,
-        ],
-    )
-
-
-async def purge_idle_studies_global(db: AsyncSession, *, dry_run: bool = False) -> int:
-    """Delete ALL owners' non-completed studies (and their files) older than
-    ``IDLE_STUDY_DAYS`` — the nightly sweep so abandoned accounts' studies don't
-    accumulate. Completed studies are kept."""
-    if IDLE_STUDY_DAYS <= 0:
-        return 0
+        return 0, []
     cutoff = datetime.now(timezone.utc) - timedelta(days=IDLE_STUDY_DAYS)
     return await _delete_studies(
         db,
@@ -303,26 +277,28 @@ async def purge_idle_studies_global(db: AsyncSession, *, dry_run: bool = False) 
     )
 
 
-async def purge_anonymous_user(db: AsyncSession, user_id: int) -> int:
+async def purge_anonymous_user(db: AsyncSession, user_id: int) -> list[str]:
     """Immediately delete one ephemeral anonymous user along with all of its
-    studies and uploaded blobs (e.g. on explicit guest exit/logout). Safe no-op
-    for registered accounts."""
+    studies (e.g. on explicit guest exit/logout). Returns the purged upload keys
+    for the caller to delete after committing. Safe no-op for registered
+    accounts."""
     user = await db.get(User, user_id)
     if user is None or not getattr(user, "is_anonymous", False):
-        return 0
-    studies_purged = await _delete_studies(db, [Study.owner_id == user_id])
+        return []
+    _, keys = await _delete_studies(db, [Study.owner_id == user_id])
     await db.execute(delete(User).where(User.id == user_id))
-    return studies_purged
+    return keys
 
 
 async def purge_expired_anonymous_users(
     db: AsyncSession, ttl_hours: int | None = None, *, dry_run: bool = False
-) -> dict[str, int]:
+) -> tuple[dict[str, int], list[str]]:
     """Purge expired ephemeral anonymous accounts along with all of their
-    studies (including completed ones) and uploaded blobs."""
+    studies (including completed ones). Returns the counts and the purged
+    upload keys for the caller to delete after committing."""
     hours = settings.anonymous_session_ttl_hours if ttl_hours is None else ttl_hours
     if hours <= 0:
-        return {"users": 0, "studies": 0}
+        return {"users": 0, "studies": 0}, []
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
     anon_ids = list(
         await db.scalars(
@@ -333,12 +309,12 @@ async def purge_expired_anonymous_users(
         )
     )
     if not anon_ids:
-        return {"users": 0, "studies": 0}
-    studies_purged = await _delete_studies(
+        return {"users": 0, "studies": 0}, []
+    studies_purged, keys = await _delete_studies(
         db,
         [Study.owner_id.in_(anon_ids)],
         dry_run=dry_run,
     )
     if not dry_run:
         await db.execute(delete(User).where(User.id.in_(anon_ids)))
-    return {"users": len(anon_ids), "studies": studies_purged}
+    return {"users": len(anon_ids), "studies": studies_purged}, keys

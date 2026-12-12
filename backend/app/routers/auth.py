@@ -49,6 +49,7 @@ from app.core.security import (
 )
 from app.core.security import _pw_fingerprint
 from app.core.settings import settings
+from app.core.storage import delete_keys
 from app.db.models import User
 from app.db.session import get_db
 from app.repositories import sessions as sessions_repo
@@ -512,12 +513,15 @@ async def logout(
             payload = decode_token(raw)
             await sessions_repo.revoke_by_jti(db, payload.get("jti", ""))
             sub = payload.get("sub")
+            purged_uploads: list[str] = []
             if sub is not None:
                 try:
-                    await studies_repo.purge_anonymous_user(db, int(sub))
+                    purged_uploads = await studies_repo.purge_anonymous_user(db, int(sub))
                 except (TypeError, ValueError):
                     pass
             await db.commit()
+            # Failures are logged; the study rows are already gone.
+            delete_keys(purged_uploads)
         except jwt.PyJWTError:
             pass
     _clear_refresh_cookie(response)
