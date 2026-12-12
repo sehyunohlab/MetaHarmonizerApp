@@ -107,7 +107,8 @@ deployment.
 - **Import** accepts a bundle from another deployment. It does not apply
   automatically: it lands in a queue.
 - **Approve / Reject** each import after review. Approving merges the incoming
-  knowledge; rejecting discards it.
+  knowledge; rejecting discards it. A rejected record is not blocked for good:
+  a later bundle from the same deployment stages anything not yet approved.
 
 Nothing crosses a deployment boundary without an administrator approving it on
 the receiving side.

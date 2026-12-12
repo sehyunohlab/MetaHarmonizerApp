@@ -223,3 +223,31 @@ async def test_approve_flow(fed_app):
         # Approving again is a conflict (already reviewed).
         again = await client.post(f"/api/v1/federation/imports/{imp['id']}/approve")
         assert again.status_code == 409
+
+
+async def _import_fresh_export(client) -> dict:
+    exported = (await client.get("/api/v1/federation/export")).json()
+    r = await client.post("/api/v1/federation/import", json=exported)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_newer_bundle_restages_records_not_yet_approved(fed_app):
+    app, study_id = fed_app
+    async with _client(app) as client:
+        first = await _import_fresh_export(client)
+        assert first["mapping_count"] >= 2
+        r = await client.post(f"/api/v1/federation/imports/{first['id']}/reject")
+        assert r.status_code == 200
+        # A newer bundle stages records a rejected import carried, and so does
+        # one arriving while another import of them is still pending.
+        second = await _import_fresh_export(client)
+        third = await _import_fresh_export(client)
+        assert second["mapping_count"] == third["mapping_count"] == first["mapping_count"]
+        rejected = (await client.get(f"/api/v1/federation/imports/{first['id']}")).json()
+        assert len(rejected["mappings"]) == first["mapping_count"]
+
+        r = await client.post(f"/api/v1/federation/imports/{third['id']}/approve")
+        assert r.status_code == 200
+        # Records already approved from this peer are not staged again.
+        assert (await _import_fresh_export(client))["mapping_count"] == 0
