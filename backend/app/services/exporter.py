@@ -1630,20 +1630,21 @@ def _sssom_actors(row: Mapping[str, Any], source: str) -> tuple[str, str]:
     """Return SSSOM 1.0 ``(author_id, reviewer_id)`` CURIEs.
 
     Distinguishes who produced the mapping (engine vs. curator/rule) from the
-    human reviewer who confirmed or overrode it, using the real user ID when
-    recorded on the mapping row.
+    human reviewer who confirmed or overrode it. Only human decisions name a
+    reviewer: the recorded user (``reviewed_by_id``), else ``mh_actor:curator``
+    when none was recorded. Rule- and engine-applied rows have no reviewer.
     """
-    reviewed_by = row.get("reviewed_by")
+    reviewed_by = row.get("reviewed_by_id")
     reviewer_curie = (
         f"mh_actor:user_{_sssom_slug(str(reviewed_by))}"
         if reviewed_by is not None and str(reviewed_by).strip()
-        else ("mh_actor:curator" if source == "human" else "")
+        else "mh_actor:curator"
     )
     if source == "human":
-        return (reviewer_curie or "mh_actor:curator", reviewer_curie or "mh_actor:curator")
+        return (reviewer_curie, reviewer_curie)
     if source in ("personal_rule", "shared_rule"):
-        return (f"mh_actor:{_sssom_slug(source)}", reviewer_curie)
-    return ("mh_actor:metaharmonizer_engine", reviewer_curie)
+        return (f"mh_actor:{_sssom_slug(source)}", "")
+    return ("mh_actor:metaharmonizer_engine", "")
 
 
 def build_sssom_tsv(
