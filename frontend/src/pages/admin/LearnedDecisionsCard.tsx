@@ -41,7 +41,6 @@ export function LearnedDecisionsCard() {
       qc.invalidateQueries({ queryKey: ['admin', 'learned-candidates'] });
       qc.invalidateQueries({ queryKey: ['admin', 'learned-shared'] });
     },
-    onError: (e: any) => toast.error(e?.message ?? 'Could not review learned decisions'),
   });
 
   const unpromoteM = useMutation({
@@ -67,6 +66,7 @@ export function LearnedDecisionsCard() {
   const changeTab = (tab: 'accept' | 'reject' | 'promoted') => {
     setDecisionTab(tab);
     setSelected(new Set());
+    reviewM.reset();
   };
 
   const toggleCandidate = (key: string) => {
@@ -159,6 +159,15 @@ export function LearnedDecisionsCard() {
                     : 'These rules apply globally to future studies. Stop sharing to return a rule to the review queue without changing existing studies.'}
               </p>
             </div>
+
+            {reviewM.error && (
+              <p
+                role="alert"
+                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300"
+              >
+                {reviewM.error.message || 'Could not review learned decisions'}
+              </p>
+            )}
 
             {decisionTab !== 'promoted' && selectedRows.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 rounded-xl border border-primary-200 bg-primary-50/70 px-3 py-2 dark:border-primary-500/25 dark:bg-primary-500/10">

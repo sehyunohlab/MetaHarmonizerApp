@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 import hashlib
+import json
 import logging
 import re
 import shutil
@@ -107,6 +108,21 @@ def _validate_suffix(filename: str) -> str:
     if suffix not in _ALLOWED_SUFFIXES:
         raise HTTPException(400, f"Unsupported file type '{suffix}'. Allowed: {_ALLOWED_SUFFIXES}")
     return suffix
+
+
+def _parse_ontology_columns(value: str | None) -> list[str]:
+    """Column names from a JSON array; any other value is the legacy
+    comma-separated list, which cannot carry a name containing a comma."""
+    try:
+        names = json.loads(value or "[]")
+    except (ValueError, RecursionError):
+        names = None
+    if isinstance(names, list):
+        if not all(isinstance(name, str) for name in names):
+            raise HTTPException(400, "ontology_columns must be a JSON array of column names.")
+    else:
+        names = (value or "").split(",")
+    return [name.strip() for name in names if name.strip()]
 
 
 async def _stream_upload(file: UploadFile, save_path: Path, max_mb: int) -> str:
@@ -568,15 +584,16 @@ async def harmonize_study(
     the client follows ``/api/v1/ws/jobs/{study_id}``. ``mode`` is ``both`` /
     ``schema`` / ``ontology``; ``schema_version_id`` pins a target-schema
     version (default: the current version of ``target_schema``; 400 when it
-    belongs to another target); ``ontology_columns`` scopes the ontology pass;
-    ``no_egress=true`` disables outbound NCI EVS lookups for this run.
+    belongs to another target); ``ontology_columns`` (a JSON array of column
+    names) scopes the ontology pass; ``no_egress=true`` disables outbound NCI
+    EVS lookups for this run.
     """
     if not file.filename:
         raise HTTPException(status_code=400, detail="No file provided")
 
     mode = _validate_mode(mode)
     suffix = _validate_suffix(file.filename)
-    onto_cols = [c.strip() for c in (ontology_columns or "").split(",") if c.strip()]
+    onto_cols = _parse_ontology_columns(ontology_columns)
     if mode in ("both", "ontology"):
         if error := engine_status.runtime_asset_error():
             raise ServiceUnavailableError(error)

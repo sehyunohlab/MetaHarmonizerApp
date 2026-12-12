@@ -87,7 +87,10 @@ future studies.
 
 - **Accepted mappings** / **Rejected mappings** — candidates awaiting review,
   with how many curators agreed.
-- **Promote** applies the rule globally to future studies.
+- **Promote** applies the rule globally to future studies. A shared rule holds
+  one decision per source, so a batch that selects two candidates for the same
+  source with different decisions or targets is rejected and lists the
+  conflicting sources; promote one of them.
 - **Dismiss** removes a candidate without promoting it.
 - **Promoted globally** lists active rules; **unpromote** stops one being
   applied.
