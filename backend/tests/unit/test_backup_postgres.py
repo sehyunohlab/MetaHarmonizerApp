@@ -66,12 +66,25 @@ def test_retention_keeps_daily_weekly_monthly_tiers():
     now = datetime(2026, 8, 8, 2, tzinfo=timezone.utc)
     keys = [_name(now - timedelta(days=day)) for day in range(400)]
 
-    kept = backup.retention_keys(keys)
+    kept = backup.retention_keys(keys, now=now)
 
     daily = {_name(now - timedelta(days=day)) for day in range(7)}
     assert daily <= kept
     assert len(kept) <= 23
     assert any("202509" in key for key in kept)
+
+
+def test_retention_keeps_the_pre_deploy_backup_through_a_same_day_rollback():
+    day = datetime(2026, 8, 8, tzinfo=timezone.utc)
+    nightly = [_name(day - timedelta(days=back) + timedelta(hours=2)) for back in range(3)]
+    deploy, rollback = _name(day + timedelta(hours=10)), _name(day + timedelta(hours=13))
+    keys = [*nightly, deploy, rollback]
+
+    assert backup.retention_keys(keys, now=day + timedelta(hours=13)) == set(keys)
+
+    kept_later = backup.retention_keys(keys, now=day + timedelta(days=4))
+    assert rollback in kept_later
+    assert deploy not in kept_later
 
 
 def test_restore_refuses_production_database(monkeypatch):

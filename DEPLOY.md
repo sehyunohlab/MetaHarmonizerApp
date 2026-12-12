@@ -339,8 +339,9 @@ Backups use a dedicated S3-compatible bucket and credentials, separate from
 application object storage. Cloudflare R2 is the current target, but AWS S3,
 MinIO, and compatible institutional storage use the same endpoint/bucket/key
 interface. Dumps are encrypted on the host with AES-256-GCM before upload. The
-default retention policy keeps the newest 7 daily, 4 weekly, and 12 monthly
-restore points.
+default retention policy keeps every backup from the last 72 hours plus the
+newest 7 daily, 4 weekly, and 12 monthly restore points, so the backup a
+same-day rollback takes never replaces the one its deployment took first.
 
 Generate the host-only encryption key once:
 
@@ -392,6 +393,11 @@ docker compose run --rm \
 
 Then point a temporary API container at that database and run `/healthz` plus
 the production audit. Never use `--allow-production` during a restore drill.
+
+`restore` takes the newest backup. To restore an earlier one, such as the backup
+a deployment took before it changed anything, pass `--object-key` with its key:
+the path after the bucket name in the `uploaded s3://…` lines of
+`journalctl -u metaharmonizer-backup.service`.
 
 For Kubernetes, Nomad, or a managed scheduler, run the same Compose/API command
 as a scheduled job and mount the encryption key from that platform's secret
