@@ -1,10 +1,11 @@
-import type { Dispatch, SetStateAction } from 'react';
+import { useState, type Dispatch, type SetStateAction } from 'react';
 import { Check, ChevronRight, Loader2, Pencil, X } from 'lucide-react';
 import type { OntologyMapping } from '../../api/types';
 import ConfidenceBadge from '../../components/ConfidenceBadge';
 import ProvenanceBadge from '../../components/ProvenanceBadge';
 import StatusBadge from '../../components/StatusBadge';
 import { Card, CardBody } from '../../components/ui/Card';
+import { rowWindow } from '../../lib/rowWindow';
 import type { EditState, StatusFilter } from './types';
 
 interface MatchedMappingsListProps {
@@ -26,6 +27,13 @@ export function MatchedMappingsList({
   handleReject,
   setEditState,
 }: MatchedMappingsListProps) {
+  // Large studies have thousands of values: render each field a page at a time.
+  // Filters, stats and saves still work on every row.
+  const [limits, setLimits] = useState<Record<string, number>>({});
+  const windows = Object.fromEntries(
+    matchedFields.map((field) => [field, rowWindow(groupedMatched[field], limits[field])]),
+  );
+
   return (
     matchedFields.length === 0 ? (
       <Card>
@@ -44,7 +52,7 @@ export function MatchedMappingsList({
               </span>
             </div>
             <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-              {groupedMatched[field].map((om) => {
+              {windows[field].shown.map((om) => {
                 const isBusy = !!busy[om.id];
                 const term = om.curator_term ?? om.ontology_term;
                 const oid = om.curator_id ?? om.ontology_id;
@@ -91,6 +99,15 @@ export function MatchedMappingsList({
                 );
               })}
             </ul>
+            {windows[field].more > 0 && (
+              <button
+                type="button"
+                onClick={() => setLimits((prev) => ({ ...prev, [field]: windows[field].shown.length + windows[field].more }))}
+                className="w-full border-t border-slate-100 px-4 py-2 text-left text-xs font-medium text-primary-700 hover:bg-slate-50 dark:border-slate-800 dark:text-primary-300 dark:hover:bg-slate-800/50"
+              >
+                Show {windows[field].more} more
+              </button>
+            )}
           </div>
         ))}
       </div>
