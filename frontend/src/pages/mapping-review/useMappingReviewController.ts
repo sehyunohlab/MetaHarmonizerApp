@@ -141,6 +141,8 @@ export function useMappingReviewController() {
     [mappings],
   );
 
+  const columnNames = useMemo(() => new Set(mappings.map((m) => m.raw_column)), [mappings]);
+
   const selectedGroups = useMemo(() => {
     const byKey = new Map<string, number[]>();
     for (const m of filteredMappings) {
@@ -363,6 +365,7 @@ export function useMappingReviewController() {
     editField,
     editNote,
     filteredMappings,
+    columnNames,
     stageCounts,
     reviewedCount,
     selectedGroups,

@@ -15,6 +15,7 @@ import StageBadge from '../../components/StageBadge';
 import StatusBadge from '../../components/StatusBadge';
 import { TableFrame } from '../../components/ui/Table';
 import type { Mapping } from '../../api/types';
+import { storedColumnLabel } from '../../lib/columnLabels';
 import type { MappingSortMode } from '../../lib/mappingFilters';
 import { ColumnContextPanel } from './ColumnContextPanel';
 import type { GroupInfo, LlmSuggestion, SortKey } from './types';
@@ -22,6 +23,8 @@ import type { GroupInfo, LlmSuggestion, SortKey } from './types';
 type MappingTableProps = {
   loading: boolean;
   filteredMappings: Mapping[];
+  /** Every raw column of the study, to tell duplicate headers apart. */
+  columnNames: ReadonlySet<string>;
   selected: Set<number>;
   cursor: number;
   sortKey: SortKey;
@@ -50,6 +53,7 @@ type MappingTableProps = {
 export function MappingTable({
   loading,
   filteredMappings,
+  columnNames,
   selected,
   cursor,
   sortKey,
@@ -126,7 +130,7 @@ export function MappingTable({
                   />
                 </td>
                 <td className="px-3 py-2.5 font-mono text-xs font-medium text-slate-900 dark:text-slate-100">
-                  {m.raw_column}
+                  <RawColumnName name={m.raw_column} columns={columnNames} />
                 </td>
                 <td className="px-3 py-2.5 font-mono text-xs text-primary-700 dark:text-primary-300">
                   {m.curator_field || m.matched_field || (
@@ -328,6 +332,19 @@ export function MappingTable({
         </div>
       )}
     </TableFrame>
+  );
+}
+
+/* Raw column name, labelled like the upload preview labels blank and repeated headers */
+function RawColumnName({ name, columns }: { name: string; columns: ReadonlySet<string> }) {
+  const label = storedColumnLabel(name, columns);
+  return (
+    <span
+      title={label.text === name ? undefined : name}
+      className={label.placeholder ? 'italic text-slate-500 dark:text-slate-400' : undefined}
+    >
+      {label.text}
+    </span>
   );
 }
 

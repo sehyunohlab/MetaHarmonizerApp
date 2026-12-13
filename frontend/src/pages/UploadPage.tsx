@@ -40,6 +40,7 @@ import {
   type HarmonizeMode,
 } from '../api/client';
 import { useStudies } from '../hooks/queries';
+import { headerLabel } from '../lib/columnLabels';
 import { parseDelimitedPreview, type ParsedPreview } from '../lib/parseDelimited';
 import { useJobs } from '../context/JobsContext';
 import { useAuth } from '../context/AuthContext';
@@ -752,14 +753,17 @@ function PreviewTable({
         <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800">
           <tr>
             <th className="border-b border-r border-slate-200 px-2 py-1.5 text-left font-semibold text-slate-400 dark:border-slate-700 dark:text-slate-500">#</th>
-            {columns.map((c, i) => (
-              <th
-                key={`${c}-${i}`}
-                className="whitespace-nowrap border-b border-slate-200 px-3 py-1.5 text-left font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
-              >
-                {c || <span className="italic text-slate-400 dark:text-slate-500">(unnamed)</span>}
-              </th>
-            ))}
+            {columns.map((c, i) => {
+              const label = headerLabel(c);
+              return (
+                <th
+                  key={`${c}-${i}`}
+                  className="whitespace-nowrap border-b border-slate-200 px-3 py-1.5 text-left font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                >
+                  {label.placeholder ? <span className="italic text-slate-400 dark:text-slate-500">{label.text}</span> : label.text}
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody>
