@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
-import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
+import * as Dialog from '@radix-ui/react-dialog';
 import { motion, useScroll, useSpring } from 'framer-motion';
 import {
   ArrowDown,
@@ -714,6 +714,7 @@ export default function GuidePage() {
   const [zoomedStep, setZoomedStep] = useState<GuideStep | null>(null);
   const [mountedImageIds, setMountedImageIds] = useState<ReadonlySet<string>>(() => new Set());
   const activeIndexRef = useRef(0);
+  const zoomButtonRef = useRef<HTMLButtonElement>(null);
   // Set while smooth-scrolling to a clicked step, so the spy skips the steps it passes.
   const scrollLockRef = useRef<ScrollLock | null>(null);
 
@@ -805,12 +806,8 @@ export default function GuidePage() {
   // Keyboard step navigation (ArrowLeft/ArrowRight when no modal is open).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (zoomedStep) {
-        if (e.key === 'Escape') setZoomedStep(null);
-        return;
-      }
-      // Alt+Arrow is browser Back/Forward; a prevented event was handled by an overlay.
-      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      // Open overlays own the keyboard; Alt+Arrow is browser Back/Forward.
+      if (zoomedStep || tour.open || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'ArrowRight') {
         e.preventDefault();
@@ -822,7 +819,7 @@ export default function GuidePage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [zoomedStep, goToStep]);
+  }, [zoomedStep, tour.open, goToStep]);
 
   const step = STEPS[activeIndex];
   const StepIcon = step.icon;
@@ -1090,6 +1087,7 @@ export default function GuidePage() {
                           </div>
                           {step.kind !== 'engine-diagram' && (
                             <button
+                              ref={zoomButtonRef}
                               type="button"
                               onClick={() => setZoomedStep(step)}
                               className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium text-slate-500 transition hover:bg-slate-200/70 hover:text-primary-700 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-primary-300"
@@ -1295,61 +1293,63 @@ export default function GuidePage() {
       </div>
 
       {/* Lightbox zoom modal with interactive numbered highlights */}
-      {zoomedStep &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs animate-fade-in"
-            onClick={() => setZoomedStep(null)}
-          >
-            <div
-              className="w-full max-w-6xl overflow-hidden rounded-2xl border border-slate-700 bg-white shadow-2xl dark:bg-slate-900"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-2.5 dark:border-slate-800">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Step {zoomedStep.number} ({zoomedStep.tabName} tab) — {zoomedStep.caption}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setZoomedStep(null)}
-                  aria-label="Close zoomed screenshot"
-                  className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <div className="max-h-[82vh] overflow-auto bg-slate-50 p-3 dark:bg-slate-950">
-                <AnnotatedScreenshot
-                  step={zoomedStep}
-                  activeNum={hoveredNum}
-                  onHoverNum={setHoveredNum}
-                />
-                <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                  {zoomedStep.annotations.map((ann) => {
-                    const style = COLOR_STYLES[ann.color];
-                    return (
-                      <div
-                        key={ann.num}
-                        onMouseEnter={() => setHoveredNum(ann.num)}
-                        onMouseLeave={() => setHoveredNum(null)}
-                        className="flex cursor-pointer items-start gap-2 rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
-                      >
-                        <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-bold ${style.badge}`}>
-                          {ann.num}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="font-semibold text-slate-900 dark:text-slate-100">{ann.label}</p>
-                          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">{ann.detail}</p>
-                        </div>
-                      </div>
-                    );
-                  })}
+      {zoomedStep && (
+        <Dialog.Root open onOpenChange={(open) => !open && setZoomedStep(null)}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs animate-fade-in">
+              <Dialog.Content
+                onCloseAutoFocus={(e) => {
+                  e.preventDefault();
+                  zoomButtonRef.current?.focus();
+                }}
+                className="w-full max-w-6xl overflow-hidden rounded-2xl border border-slate-700 bg-white shadow-2xl focus:outline-hidden dark:bg-slate-900"
+              >
+                <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-2.5 dark:border-slate-800">
+                  <Dialog.Title className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Step {zoomedStep.number} ({zoomedStep.tabName} tab) — {zoomedStep.caption}
+                  </Dialog.Title>
+                  <button
+                    type="button"
+                    onClick={() => setZoomedStep(null)}
+                    aria-label="Close zoomed screenshot"
+                    className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
                 </div>
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
+                <div className="max-h-[82vh] overflow-auto bg-slate-50 p-3 dark:bg-slate-950">
+                  <AnnotatedScreenshot
+                    step={zoomedStep}
+                    activeNum={hoveredNum}
+                    onHoverNum={setHoveredNum}
+                  />
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    {zoomedStep.annotations.map((ann) => {
+                      const style = COLOR_STYLES[ann.color];
+                      return (
+                        <div
+                          key={ann.num}
+                          onMouseEnter={() => setHoveredNum(ann.num)}
+                          onMouseLeave={() => setHoveredNum(null)}
+                          className="flex cursor-pointer items-start gap-2 rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                        >
+                          <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-bold ${style.badge}`}>
+                            {ann.num}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-900 dark:text-slate-100">{ann.label}</p>
+                            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">{ann.detail}</p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </Dialog.Content>
+            </Dialog.Overlay>
+          </Dialog.Portal>
+        </Dialog.Root>
+      )}
     </div>
   );
 

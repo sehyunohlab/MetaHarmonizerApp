@@ -22,6 +22,8 @@ const WalkthroughModal = lazy(() => import('./WalkthroughModal'));
 interface TourValue {
   /** Open the showcase on demand. */
   start: () => void;
+  /** Whether the showcase is open, so pages can pause their own key handling. */
+  open: boolean;
 }
 
 const TourContext = createContext<TourValue | null>(null);
@@ -62,12 +64,13 @@ export function TourProvider({ children }: { children: ReactNode }) {
     }
   }, [user, isGuest]);
 
-  const value = useMemo<TourValue>(() => ({ start }), [start]);
+  const shown = open && (isGuest || !!user);
+  const value = useMemo<TourValue>(() => ({ start, open: shown }), [start, shown]);
 
   return (
     <TourContext.Provider value={value}>
       {children}
-      {open && (isGuest || !!user) && (
+      {shown && (
         <Suspense fallback={null}>
           <WalkthroughModal
             idx={idx}
