@@ -66,7 +66,7 @@ async def app_env(database_url, monkeypatch):
     from fastapi import FastAPI
 
     from app.core.middleware import install_observability
-    from app.routers import admin, auth, export, harmonize, mappings, ontology, tokens, ws
+    from app.routers import admin, auth, export, harmonize, jobs, mappings, ontology, tokens
 
     app = FastAPI()
     install_observability(app)
@@ -78,7 +78,7 @@ async def app_env(database_url, monkeypatch):
         mappings.router,
         ontology.router,
         export.router,
-        ws.router,
+        jobs.router,
     ):
         app.include_router(router)
 
@@ -499,8 +499,8 @@ async def test_security_rbac_idor_token_scope_and_legacy_data_preservation(
         )
         assert bad_onto.status_code == 422
 
-        # 3. Read-only personal API token allows GET reads + WS ticket (carrying
-        #    scope='read'), blocks mutating POST/DELETE.
+        # 3. Read-only personal API token allows GET reads, blocks mutating
+        #    POST/DELETE.
         tok = (
             await c.post("/api/v1/tokens", json={"scope": "read"}, headers=ha)
         ).json()["token"]
@@ -508,13 +508,6 @@ async def test_security_rbac_idor_token_scope_and_legacy_data_preservation(
         assert (await c.get("/api/v1/studies", headers=read_h)).status_code == 200
         assert (await c.delete(f"/api/v1/studies/{sid}", headers=read_h)).status_code == 403
         assert (await c.post(f"/api/v1/studies/{sid}/complete", headers=read_h)).status_code == 403
-        ws_ticket_res = await c.post("/api/v1/ws/ticket", headers=read_h)
-        assert ws_ticket_res.status_code == 200
-        from app.core.jobs import redeem_ws_ticket_info
-
-        ticket = ws_ticket_res.json()["ticket"]
-        assert await redeem_ws_ticket_info(ticket) == (curator_a["user"]["id"], "read")
-        assert await redeem_ws_ticket_info(ticket) is None  # one-time atomic GETDEL
 
         # Guest study with formula payload must NOT appear in admin global labeled export.
         guest_up = await c.post(

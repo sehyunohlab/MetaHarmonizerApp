@@ -196,23 +196,13 @@ def test_ontology_cache_preserves_case_variant_raw_values_and_skips_rejected():
     assert {r["raw_value"] for r in hydrated} == {"Male", "MALE", "Female"}
 
 
-def test_schema_cache_keys_distinguish_different_column_values(monkeypatch, tmp_path):
+def test_schema_cache_keys_distinguish_different_column_values():
     """Stage 2 inspects cell values: two columns with the same header name but
     different value distributions must produce different schema cache keys."""
-    f1 = tmp_path / "study1.csv"
-    f2 = tmp_path / "study2.csv"
-    pd.DataFrame({"code": ["USA", "CAN", "ITA"]}).to_csv(f1, index=False)
-    pd.DataFrame({"code": ["C34.9", "C50.9", "C64.9"]}).to_csv(f2, index=False)
-
-    class Storage:
-        @contextmanager
-        def local(self, key):
-            yield f1 if key == "s1.csv" else f2
-
-    monkeypatch.setattr(cache, "get_storage", lambda: Storage())
-
-    cols1, fp1 = cache.read_column_signatures("s1.csv", ".csv")
-    cols2, fp2 = cache.read_column_signatures("s2.csv", ".csv")
+    cols1, fp1 = cache.column_signatures_from_df(pd.DataFrame({"code": ["USA", "CAN", "ITA"]}))
+    cols2, fp2 = cache.column_signatures_from_df(
+        pd.DataFrame({"code": ["C34.9", "C50.9", "C64.9"]})
+    )
     assert cols1 == cols2 == ["code"]
     assert fp1["code"] != fp2["code"]
 

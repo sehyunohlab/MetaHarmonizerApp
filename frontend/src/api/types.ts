@@ -98,7 +98,7 @@ export interface HarmonizeAccepted {
     message: string;
 }
 
-/** A live progress event pushed over the job WebSocket. */
+/** A job progress snapshot (the latest stage, percent and message). */
 export interface JobProgress {
     study_id: string;
     type: 'progress' | 'complete' | 'failed' | 'cancelled';
@@ -107,12 +107,6 @@ export interface JobProgress {
     pct: number;
     message: string;
     result?: { columns: number; rows: number; ontology_values: number };
-}
-
-export interface HarmonizationResults {
-    study: Study;
-    mappings: Mapping[];
-    total: number;
 }
 
 export interface OntologySearchResult {

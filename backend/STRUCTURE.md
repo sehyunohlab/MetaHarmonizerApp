@@ -8,7 +8,7 @@ backend/
 │   ├── main.py              # composition root: app factory, middleware wiring, router mounting
 │   ├── core/                # cross-cutting: settings, security, errors, logging, middleware,
 │   │                        #   rate limits, Redis, storage, metrics, federation signing
-│   ├── db/                  # SQLAlchemy base, session, ORM models, optimistic locking
+│   ├── db/                  # SQLAlchemy base, session, ORM models
 │   ├── repositories/        # data access: all SQL/ORM, one module per aggregate
 │   ├── schemas/             # Pydantic request/response DTOs, one module per API area
 │   ├── services/            # business logic, incl. the engine-facing facades routers use

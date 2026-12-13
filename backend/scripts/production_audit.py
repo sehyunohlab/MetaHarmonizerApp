@@ -191,10 +191,6 @@ async def run(origin: str) -> AuditReport:
                 checked(await client.get(path, headers=auth))
             report.pass_("schema, ontology snapshot, and admin catalog reads")
 
-            ticket = checked(await client.post("/api/v1/ws/ticket", headers=auth)).json()
-            require(ticket.get("ticket"), "WebSocket ticket was not minted")
-            report.pass_("WebSocket ticket minting")
-
             upload = checked(
                 await client.post(
                     "/api/v1/harmonize",

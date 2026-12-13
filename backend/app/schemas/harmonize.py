@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 class HarmonizeAccepted(BaseModel):
     """Returned by the async harmonize endpoint — work runs in the background;
-    the client follows progress over the job WebSocket."""
+    the client polls ``GET /api/v1/jobs/{study_id}`` for progress."""
 
     job_id: int
     study_id: str

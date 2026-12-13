@@ -54,7 +54,7 @@ flowchart TB
     Browser(["Browser SPA<br/>React 18 · Vite · TS · Tailwind<br/>React Query · Recharts"]):::app
 
     subgraph edge["Edge"]
-        Caddy["Caddy reverse proxy<br/>:8080 (dev) / :443 (prod)<br/>SPA static + /api/* + WS<br/>CSP + security headers"]:::proxy
+        Caddy["Caddy reverse proxy<br/>:8080 (dev) / :443 (prod)<br/>SPA static + /api/*<br/>CSP + security headers"]:::proxy
     end
 
     subgraph svc["Application (same image, two commands)"]
@@ -64,7 +64,7 @@ flowchart TB
 
     subgraph data["State"]
         PG[("PostgreSQL 16<br/>studies · mappings · audit · users…")]:::db
-        Redis[("Redis 7<br/>queue · pub/sub · rate-limit · idempotency")]:::cache
+        Redis[("Redis 7<br/>queue · job progress · rate-limit · idempotency")]:::cache
         OBJ[["Object store<br/>uploads / exports<br/>file:// or S3/R2"]]:::store
         KB[["KB volumes<br/>FAISS · models · corpora"]]:::store
     end
@@ -72,11 +72,11 @@ flowchart TB
     EA["engine_adapter → metaharmonizer"]:::eng
 
     Browser -->|HTTPS| Caddy
-    Caddy -->|"/api/*, /healthz, /metrics, WS"| API
+    Caddy -->|"/api/*, /healthz, /metrics"| API
     Caddy -->|"static SPA (web_dist)"| Browser
     API -->|"enqueue (queue mode)"| Redis
     Redis -->|"dequeue"| Worker
-    API <-->|"pub/sub progress"| Redis
+    Worker -->|"progress snapshots"| Redis
     API --> PG
     Worker --> PG
     API --> OBJ
@@ -147,7 +147,7 @@ Mounted in [main.py](../../backend/app/main.py); prefixes from each router file:
 | `export` | `/api/v1/export` | harmonized CSV, **change preview** (read-only diff vs. upload), cBioPortal TSV, study ZIP, report JSON, labeled dataset |
 | `federation` | `/api/v1/federation` | public-key, signed export, verified import (Ed25519) |
 | `audit` | `/api/v1/audit` | append-only activity log query |
-| `ws` | `/api/v1` | WS **ticket** + `/jobs/{study_id}` live progress |
+| `jobs` | `/api/v1` | `/jobs/{study_id}` status + progress snapshot (polled), cancel |
 | `health` | `/` | `/healthz`, `/readyz`, `/health/engine` |
 
 ### 3.2 Cross-cutting middleware (order from `main.py`)
@@ -174,7 +174,6 @@ erDiagram
     USERS ||--o{ STUDIES : owns
     STUDIES ||--o{ MAPPINGS : has
     STUDIES ||--o{ ONTOLOGY_MAPPINGS : has
-    MAPPINGS ||--o{ MAPPING_VERSIONS : "append-only history"
     SCHEMA_VERSIONS ||--o{ STUDIES : "pins (schema_version_id)"
     ONTOLOGY_SNAPSHOTS ||--o{ STUDIES : "pins (ontology_snapshot_id)"
     USERS ||--o{ LEARNED_DECISIONS : "personal / shared"
@@ -189,7 +188,6 @@ erDiagram
       bool exported
       int schema_version_id FK
       int ontology_snapshot_id FK
-      int version "optimistic lock"
     }
     MAPPINGS {
       int id PK
@@ -202,8 +200,8 @@ erDiagram
     }
 ```
 
-Key traits: **append-only audit** (`audit_events`) + **mapping version history** (`mapping_versions`);
-**optimistic concurrency** (`OptimisticVersionMixin` → 409 on stale writes); **two-axis reproducibility
+Key traits: **append-only audit** (`audit_events`); review decisions are **last-writer-wins** (the
+`version` columns and the `mapping_versions` table exist but nothing uses them yet); **two-axis reproducibility
 pin** (`schema_version_id` + `ontology_snapshot_id`); **two-layer curation KB**
 (`learned_decisions`: personal vs admin-promoted shared — ADR-0002).
 
@@ -222,7 +220,7 @@ sequenceDiagram
     participant EA as EngineAdapter
     participant DB as Postgres
 
-    C->>CA: POST /api/v1/harmonize (CSV, Idempotency-Key)
+    C->>CA: POST /api/v1/harmonize (CSV)
     CA->>API: proxy
     API->>API: authz + size/row guard + backpressure check
     alt queue depth ≥ JOB_MAX_QUEUE_DEPTH
@@ -238,24 +236,25 @@ sequenceDiagram
         API-->>C: 202 Accepted (job id)
     end
 
-    C->>API: GET /api/v1/ws/ticket → WS /api/v1/jobs/{study}
+    C->>API: poll GET /api/v1/jobs/{study}
     WK->>EA: harmonize_schema() then map_values()
     EA-->>WK: mappings + ontology mappings
-    WK->>R: publish progress (parse→schema→ontology→done)
-    R-->>C: live progress over WebSocket
+    WK->>R: store progress snapshot (parse→schema→ontology→done)
+    API-->>C: job state + latest progress snapshot
     WK->>DB: persist mappings, stamp version pins, status=review
 
     C->>API: review-queue → accept / reject / edit (batch)
-    API->>DB: update mapping (+ mapping_versions, audit_events)
+    API->>DB: update mapping (+ audit_events)
     C->>API: GET /export/{study}/cbioportal
     API->>DB: read confirmed mappings
     API-->>C: cBioPortal TSV / ZIP / report / labeled CSV
 ```
 
-**Resilience:** idempotency keys de-dupe retried uploads; backpressure returns `503 + Retry-After`
+**Resilience:** API clients can send `Idempotency-Key` to de-dupe retried uploads (the SPA does
+not); backpressure returns `503 + Retry-After`
 past `JOB_MAX_QUEUE_DEPTH`; rate limiting and idempotency **fail open** if Redis is unavailable;
-engine work runs off the event loop; live progress is process-agnostic (any connected client sees it
-via the Redis bus). Evidence: [core/settings.py](../../backend/app/core/settings.py),
+engine work runs off the event loop; job progress is process-agnostic (the worker stores a snapshot
+in Redis that any API process serves). Evidence: [core/settings.py](../../backend/app/core/settings.py),
 [workers/tasks.py](../../backend/app/workers/tasks.py), [core/limits.py](../../backend/app/core/limits.py).
 
 ---
@@ -288,8 +287,8 @@ sequenceDiagram
 ```
 
 Modes: `AUTH_MODE=jwt` (default; JWT secret strength enforced at boot) or `AUTH_MODE=none`
-(dev bypass returning a real dev-admin row). Admin approval gates untrusted-domain signups; WS auth
-uses a one-time 30 s ticket. Evidence: [routers/auth.py](../../backend/app/routers/auth.py),
+(dev bypass returning a real dev-admin row). Admin approval gates untrusted-domain signups.
+Evidence: [routers/auth.py](../../backend/app/routers/auth.py),
 [core/settings.py](../../backend/app/core/settings.py).
 
 ---
@@ -345,7 +344,7 @@ flowchart TB
 |---|---|---|
 | Scalability | Stateless API + horizontally-scaled arq workers (`--scale worker=N`); Redis-decoupled jobs. | High |
 | Availability | Healthchecks + `depends_on: service_healthy`; fail-open limits; ontology dictionary fallback. | High |
-| Consistency | Optimistic version locking (409); append-only audit + mapping versions. | High |
+| Consistency | Append-only audit; review decisions are last-writer-wins (no version checks). | High |
 | Security | JWT + refresh cookie, RBAC, lockout, HIBP, CSP/security headers, rate-limit, upload guards. | High |
 | Observability | Prometheus `/metrics`, structured logs + request-id, Sentry, `/healthz` `/readyz` `/health/engine`. | High |
 | Reproducibility | Per-study schema-version + ontology-snapshot pins. | High |
@@ -354,4 +353,4 @@ flowchart TB
 
 *Companion documents:* [engine-system-design.md](engine-system-design.md) ·
 [README.md](README.md) (full discovery, model, review, ADRs, exec summary) ·
-C4 [workspace.dsl](workspace.dsl) · [architecture.d2](architecture.d2) · [architecture.drawio](architecture.drawio)
+[architecture.d2](architecture.d2)

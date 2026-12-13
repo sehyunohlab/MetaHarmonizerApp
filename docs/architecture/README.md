@@ -18,9 +18,7 @@
 
 - 🔧 [engine-system-design.md](engine-system-design.md) — the ML engine + adapter boundary (headline).
 - 🖥️ [dashboard-system-design.md](dashboard-system-design.md) — the dashboard services (headline).
-- 🧭 [workspace.dsl](workspace.dsl) — C4 model (Structurizr DSL: context, container, component, deployment).
-- 🔷 [architecture.d2](architecture.d2) — full D2 system diagram.
-- 📐 [architecture.drawio](architecture.drawio) — editable draw.io diagram for slides.
+- 🔷 [architecture.d2](architecture.d2) — full D2 system diagram, the one diagram source.
 
 ---
 
@@ -35,8 +33,8 @@ GSoC engineering showcase.
 **Shape.** A React SPA fronted by Caddy talks to a FastAPI backend that is strictly layered
 (`routers → services → repositories → db`) with a single **engine-adapter boundary** isolating the ML
 package. Long-running harmonization is offloaded to a job pipeline (in-thread in dev, **arq/Redis
-workers** in prod) with **live WebSocket progress** via a Redis pub/sub bus. State lives in
-**PostgreSQL 16**; **Redis 7** backs the queue, progress bus, rate-limiting, and idempotency. The same
+workers** in prod); the SPA polls job progress that the worker stores in Redis. State lives in
+**PostgreSQL 16**; **Redis 7** backs the queue, job progress, rate-limiting, and idempotency. The same
 engine is also exposed to LLM agents through an **MCP server**.
 
 **Standout strengths.** (1) A CI-enforced engine-adapter boundary that makes ML upgrades cheap and
@@ -66,13 +64,13 @@ promote learned decisions, inspect the activity log; (d) agent: call harmonizati
 | Component | Responsibility | Technology | Depends on | Upstream | Downstream | Criticality |
 |---|---|---|---|---|---|---|
 | **SPA** | Curator UI: upload, review, quality, export, admin, activity | React 18, Vite, TypeScript, Tailwind, React Query, React Router, Recharts, framer-motion, Radix | Caddy/API | Curator | API | High |
-| **Caddy** | Reverse proxy: SPA static + `/api/*` + WS; CSP/security headers; gzip; TLS (prod) | Caddy 2 | web_dist, API | SPA | API | High |
+| **Caddy** | Reverse proxy: SPA static + `/api/*`; CSP/security headers; gzip; TLS (prod) | Caddy 2 | web_dist, API | SPA | API | High |
 | **FastAPI API** | HTTP API, authz, orchestration, middleware | FastAPI, uvicorn, Pydantic, SQLAlchemy async | PG, Redis, engine, object store | Caddy/MCP | services→repos→db, engine | Critical |
 | **Worker** | Runs harmonize jobs + cron (retention, guest purge) | arq (Redis) | Redis, PG, engine | API (enqueue) | PG, engine | High |
 | **Engine adapter** | Only importer of `metaharmonizer`; translation, target-schema resolution, perf patches | Python `Protocol` | metaharmonizer wheel | services/workers | engine + KB | Critical |
 | **Engine** | Schema (4-stage) + value→ontology mapping | `metaharmonizer` 0.4.1, SentenceTransformers, FAISS, SQLite | KB bundle, Gemini, vocab APIs | adapter | KB | Critical |
 | **PostgreSQL** | System of record (studies, mappings, audit, users, pins…) | Postgres 16, asyncpg | — | API/worker | — | Critical |
-| **Redis** | Job queue, progress pub/sub, rate-limit, idempotency, WS tickets, cancel flags | Redis 7 | — | API/worker | — | High |
+| **Redis** | Job queue, job progress snapshots, rate-limit, idempotency, cancel flags | Redis 7 | — | API/worker | — | High |
 | **Object store** | Uploaded CSVs + generated exports | file:// volume or S3/R2 | — | API/worker | — | High |
 | **KB bundle** | FAISS indexes + embedding model + ontology corpora | tar bundle → volumes | build_kb / kb-import | engine | — | High |
 | **MCP server** | Harmonization as 3 agent tools | `mcp` FastMCP, stdio/SSE | engine adapter | LLM agents | engine | Medium |
@@ -88,7 +86,7 @@ sessions, aged audit events and stray upload files ([workers/retention.py](../..
 
 **Auth flow.** JWT access (15 m) + refresh cookie (30 d, httpOnly, Secure in HTTPS), email
 verification, password reset, account lockout, HIBP, RBAC (curator/admin), admin approval for
-untrusted domains, personal API tokens, one-time WS tickets; `AUTH_MODE=none` dev bypass.
+untrusted domains, personal API tokens; `AUTH_MODE=none` dev bypass.
 
 **Observability / logging.** Structured logging + request-id + unified error envelope
 ([core/middleware.py](../../backend/app/core/middleware.py)); Prometheus golden-signal metrics at
@@ -113,13 +111,13 @@ Postgres/Redis ([scripts/dev_services.ps1](../../scripts/dev_services.ps1)).
   `learned_apply`, `linkml_gate`, `mapping_evaluation`, `schema_diff`, `federation`.
 - **Data** — PostgreSQL 16 (async SQLAlchemy + Alembic migrations); repositories per aggregate;
   object store (file:// or S3/R2) for uploads/exports; KB volumes for FAISS/models/corpora.
-- **Messaging** — Redis: arq job queue + pub/sub progress bus (+ rate-limit, idempotency, cancel
-  flags, WS tickets). WebSocket carries live progress to browsers.
+- **Messaging** — Redis: arq job queue + job progress snapshots (+ rate-limit, idempotency, cancel
+  flags). The SPA polls `GET /api/v1/jobs/{study_id}` for progress.
 - **Infrastructure** — Docker Compose; one image for API+worker; Caddy reverse proxy; named volumes;
   internal network with only Caddy public in prod.
 - **Observability** — Prometheus metrics, structured logs + request-id, Sentry, health/readiness.
 - **Security** — JWT+refresh, RBAC, account lockout, HIBP, CSP + security headers, CORS allow-list,
-  rate-limiting + idempotency, upload size/row guards, append-only audit, optimistic concurrency,
+  rate-limiting + idempotency, upload size/row guards, append-only audit,
   Ed25519-signed federation exports.
 
 ---
@@ -153,7 +151,7 @@ compose network. **Storage:** named volumes `pg_data`, `redis_data`, `uploads` (
 - **Operational safety** — fail-open rate-limit/idempotency, backpressure (503 + Retry-After), engine
   work off the event loop, arq retries + hard timeout, ontology dictionary fallback.
 - **Security depth** — boot-time secret validation, RBAC, lockout, HIBP, CSP/security headers,
-  append-only audit, optimistic concurrency.
+  append-only audit.
 
 ### Risks & bottlenecks (prioritized)
 
@@ -194,13 +192,13 @@ The repo already curates ADRs under [docs/adr/](../adr); summarized here with tw
 ### ADR-0003 — Inline↔Queue job execution *(inferred; evidence: `JOB_MODE`, `tasks.py`, `arq_worker.py`)*
 - **Context:** harmonization is CPU-heavy and slow; dev must stay one-process, prod must scale.
 - **Decision:** one shared task run inline (thread) or via arq/Redis by `JOB_MODE`; retries + hard
-  timeout + backpressure; progress on a Redis bus for process-agnostic live updates.
+  timeout + backpressure; progress snapshots in Redis so any process can report a job's progress.
 - **Consequences:** laptop-to-cluster with one env var; Redis becomes a key dependency.
 - **Alternatives:** always-async (heavier dev), Celery (heavier than arq for this scope).
 
 ### ADR-0004 — Caddy single-gateway + offline models *(inferred; evidence: Caddyfile, compose offline flags)*
 - **Context:** serve SPA + API same-origin, harden headers, avoid runtime model downloads.
-- **Decision:** Caddy fronts SPA + `/api` + WS with CSP; models load offline from seeded caches
+- **Decision:** Caddy fronts SPA + `/api` with CSP; models load offline from seeded caches
   (`HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`).
 - **Consequences:** simple same-origin security + deterministic, network-independent model loads;
   requires a bundle-seeding step.
@@ -216,15 +214,14 @@ originally locked decisions still hold.
 
 ## 7. Diagram assets
 
+[architecture.d2](architecture.d2) is the one diagram source. The draw.io, Structurizr and
+detailed SVG copies were removed because they had drifted apart from it and from the code.
+
 | File | Tool | Renders |
 |---|---|---|
-| [architecture-overview.svg](../architecture-overview.svg) | SVG | Rendered system overview used in the README |
-| [system-overview.svg](system-overview.svg) | SVG | Detailed component and stack map |
-| [workspace.dsl](workspace.dsl) | Structurizr DSL | C4 Context / Container / Component / Deployment |
 | [architecture.d2](architecture.d2) | [D2](https://d2lang.com) | Full system diagram (clusters, flows, CI, monitoring) |
-| [architecture.drawio](architecture.drawio) | draw.io / diagrams.net | Editable, slide-ready diagram |
+| [architecture-overview.svg](../architecture-overview.svg) | SVG | Hand-drawn overview picture in the READMEs; update it with `architecture.d2` |
 | engine & dashboard `*.md` | Mermaid | Inline in the two system-design docs |
 
-**Render tips:** Mermaid renders in GitHub and VS Code (Markdown preview). D2: `d2 architecture.d2
-architecture.svg`. Structurizr: paste into [structurizr.com/dsl](https://structurizr.com/dsl) or run
-Structurizr Lite. draw.io: open directly in [app.diagrams.net](https://app.diagrams.net).
+**Render tips:** Mermaid renders in GitHub and VS Code (Markdown preview). D2:
+`d2 --layout=elk architecture.d2 architecture.svg`.

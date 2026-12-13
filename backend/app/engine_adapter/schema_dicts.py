@@ -28,7 +28,6 @@ logger = logging.getLogger(__name__)
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
 _ALIAS_DIR = _BACKEND_DIR / "data" / "schema" / "aliases"
 _ADMIN_ALIAS = _ALIAS_DIR / "current.alias.csv"
-_MERGED_ALIAS = _ALIAS_DIR / "merged.alias.csv"
 _ENGINE_REF_PATH = _BACKEND_DIR / "vendor" / "ENGINE_REF"
 
 

@@ -21,7 +21,7 @@ agent: "LLM Agent\n(Claude / Cursor)" { shape: person; style.fill: "#4338ca"; st
 
 edge: "Edge" {
   style.fill: "#faf5ff"; style.stroke: "#a21caf"
-  caddy: "Caddy Reverse Proxy\n(SPA static + /api + WS + CSP/TLS)" {
+  caddy: "Caddy Reverse Proxy\n(SPA static + /api + CSP/TLS)" {
     shape: hexagon; style.fill: "#a21caf"; style.font-color: "#ffffff"
   }
   spa: "Web SPA\nReact 18 · Vite · TS · Tailwind · React Query" {
@@ -35,7 +35,7 @@ app: "Application (one image · two commands)" {
   api: "API Service — FastAPI · uvicorn" {
     style.fill: "#dbeafe"; style.stroke: "#1d4ed8"
     mw: "Middleware\nrequest-id · errors · security headers\nPrometheus · rate-limit + idempotency · CORS" { style.fill: "#bfdbfe" }
-    routers: "Routers\nauth · admin · harmonize · mappings\nontology · quality · export · federation · ws" { style.fill: "#bfdbfe" }
+    routers: "Routers\nauth · admin · harmonize · mappings\nontology · quality · export · federation · jobs" { style.fill: "#bfdbfe" }
     services: "Domain Services\nharmonizer · exporter · analytics\nactive_learning · learned_apply · schema_diff" { style.fill: "#bfdbfe" }
     repos: "Repositories (all SQL)" { style.fill: "#bfdbfe" }
     adapter: "Engine Adapter\n(EngineProtocol — only engine importer)" { style.fill: "#ede9fe"; style.stroke: "#6d28d9" }
@@ -63,8 +63,8 @@ mcp: "MCP Server\nharmonize_table/columns/values\nstdio · SSE" { shape: hexagon
 
 data: "State & Storage" {
   style.fill: "#f0fdf4"; style.stroke: "#15803d"
-  pg: "PostgreSQL 16\nstudies · mappings(+versions)\nontology · audit · users · pins · jobs" { shape: cylinder; style.fill: "#15803d"; style.font-color: "#ffffff" }
-  redis: "Redis 7\nqueue · progress pub/sub\nrate-limit · idempotency · WS tickets" { shape: cylinder; style.fill: "#b91c1c"; style.font-color: "#ffffff" }
+  pg: "PostgreSQL 16\nstudies · mappings\nontology · audit · users · pins · jobs" { shape: cylinder; style.fill: "#15803d"; style.font-color: "#ffffff" }
+  redis: "Redis 7\nqueue · job progress · cancel flags\nrate-limit · idempotency" { shape: cylinder; style.fill: "#b91c1c"; style.font-color: "#ffffff" }
   objstore: "Object Store\nuploads / exports (file:// or S3/R2)" { shape: page; style.fill: "#ca8a04"; style.font-color: "#ffffff" }
   kb: "Knowledge Base\nFAISS · MiniLM model · ontology corpora" { shape: page; style.fill: "#ca8a04"; style.font-color: "#ffffff" }
 }
@@ -97,20 +97,20 @@ cicd: "CI/CD — GitHub" {
 # ---- Control + data flow ----
 curator -> edge.spa: uses (HTTPS)
 edge.spa -> edge.caddy: assets + API
-edge.caddy -> app.api.mw: "/api, /healthz, /metrics, WS"
+edge.caddy -> app.api.mw: "/api, /healthz, /metrics"
 agent -> mcp: MCP tools
 
 app.api.repos -> data.pg: SQL (asyncpg)
 app.api.adapter -> engine: harmonize / map values
 app.api -> data.objstore: uploads / exports
 app.api -> data.redis: enqueue (queue mode) { style.stroke-dash: 3 }
-app.api <-> data.redis: rate-limit · idempotency · progress bus
+app.api <-> data.redis: rate-limit · idempotency · job progress
 
 data.redis -> app.worker: dequeue job (arq)
 app.worker.wadapter -> engine: harmonize / map values
 app.worker -> data.pg: persist mappings + pins
 app.worker -> data.objstore: read upload
-app.worker -> data.redis: publish progress
+app.worker -> data.redis: store progress snapshot
 
 engine -> data.kb: vector search + term lookup
 engine -> external.gemini: Stage-4 LLM

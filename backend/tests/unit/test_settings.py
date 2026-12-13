@@ -78,11 +78,6 @@ def test_cookie_secure_stays_off_on_http():
     assert s.cookie_secure is False
 
 
-def test_llm_threshold_out_of_range_rejected():
-    with pytest.raises(ValidationError):
-        Settings(_env_file=None, jwt_secret="x" * 32, llm_threshold=1.5)
-
-
 def test_hard_job_timeout_must_leave_room_for_a_clean_failure():
     with pytest.raises(ValidationError, match="JOB_HARD_TIMEOUT_SEC"):
         Settings(

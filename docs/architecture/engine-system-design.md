@@ -292,5 +292,4 @@ sequenceDiagram
 ---
 
 *Companion documents:* [dashboard-system-design.md](dashboard-system-design.md) ·
-[README.md](README.md) (full discovery, review, ADRs) · C4 [workspace.dsl](workspace.dsl) ·
-[architecture.d2](architecture.d2) · [architecture.drawio](architecture.drawio)
+[README.md](README.md) (full discovery, review, ADRs) · [architecture.d2](architecture.d2)

@@ -49,11 +49,6 @@ async def list_for_user(db: AsyncSession, user_id: int) -> list[Session]:
     return list(await db.scalars(stmt))
 
 
-async def touch(db: AsyncSession, session: Session) -> None:
-    session.last_seen = datetime.now(timezone.utc)
-    await db.flush()
-
-
 async def revoke(db: AsyncSession, *, user_id: int, session_id: int) -> bool:
     """Revoke one session owned by ``user_id``. Returns True if a row changed."""
     stmt = (

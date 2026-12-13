@@ -200,21 +200,6 @@ async def lookup_batch(
     return out
 
 
-async def list_for_owner(db: AsyncSession, owner_id: int) -> list[dict[str, Any]]:
-    """A curator's own personal decisions (most recent first)."""
-    rows = (
-        await db.execute(
-            select(LearnedDecision)
-            .where(
-                LearnedDecision.scope == "personal",
-                LearnedDecision.owner_id == owner_id,
-            )
-            .order_by(LearnedDecision.updated_at.desc())
-        )
-    ).scalars().all()
-    return [_to_dict(r) for r in rows]
-
-
 async def list_shared(db: AsyncSession) -> list[dict[str, Any]]:
     rows = (
         await db.execute(

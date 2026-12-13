@@ -61,7 +61,6 @@ or replicas behind Caddy, then repeat the distinct-user ladder. Before enabling
 multiple API processes:
 
 - cap aggregate SQLAlchemy pools below PostgreSQL `max_connections`;
-- prove WebSocket and Redis-backed notification behavior across replicas;
 - run migrations as a one-shot step rather than concurrently in every replica;
 - measure memory because any API path that loads the engine can duplicate model
   state per process;

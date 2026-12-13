@@ -197,7 +197,8 @@ class Mapping(Base, TimestampMixin, OptimisticVersionMixin):
 
 
 class MappingVersion(Base):
-    """Append-only history of a mapping's states (for rollback + audit)."""
+    """Planned append-only history of a mapping's states. Nothing writes it;
+    the model and table are kept because dropping them needs a migration."""
 
     __tablename__ = "mapping_versions"
 
@@ -466,6 +467,9 @@ class JobFailure(Base):
 
 
 class IdempotencyKey(Base):
+    """Unused: replayed responses live in Redis (``core/limits.py``). The model
+    and table are kept because dropping them needs a migration."""
+
     __tablename__ = "idempotency_keys"
 
     key: Mapped[str] = mapped_column(String(128), primary_key=True)

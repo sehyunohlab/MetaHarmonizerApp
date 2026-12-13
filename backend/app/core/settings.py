@@ -49,16 +49,14 @@ class Settings(BaseSettings):
     )
 
     # ── Engine ──────────────────────────────────────────────────────────────
-    engine_impl: Literal["metaharmonizer", "mock"] = "metaharmonizer"
-    method_model_yaml: str | None = None
-    llm_threshold: float = 0.5
+    # The adapter reads ENGINE_IMPL from the environment itself
+    # (app/engine_adapter/__init__.py).
     # Confidence at/above which a mapping is auto-accepted; below it the mapping
     # is flagged for review ("pending"). Env-tunable per the spec's auto-accept /
     # flag-for-review bands (configurable via env var + restart).
     auto_accept_threshold: float = 0.9
-    # Strict no-egress / offline mode for NCI EVS REST lookups during Stage-2
-    # schema mapping: serves cached local/Redis hits and never makes outbound
-    # HTTP calls to api-evsrest.nci.nih.gov.
+    # Strict no-egress for Stage-2 schema mapping: every run builds the engine
+    # with its NCI EVS matcher off, so it never calls api-evsrest.nci.nih.gov.
     nci_offline_only: bool = False
     gemini_api_key: str | None = None
     umls_api_key: str | None = None
@@ -94,7 +92,6 @@ class Settings(BaseSettings):
     job_max_queue_depth: int = 200
     job_max_active_per_user: int = 3
     max_inline_jobs: int = 8          # inline-mode concurrency cap
-    ws_ticket_ttl_sec: int = 30       # one-time WS auth nonce lifetime
 
     # ── Object storage ──────────────────────────────────────────────────────
     object_store_url: str = "file:///app/data/objects"
@@ -283,13 +280,6 @@ class Settings(BaseSettings):
     def llm_enabled(self) -> bool:
         """LLM (Gemini) features are available only when an API key is configured."""
         return bool(self.gemini_api_key)
-
-    @field_validator("llm_threshold")
-    @classmethod
-    def _threshold_range(cls, v: float) -> float:
-        if not 0.0 <= v <= 1.0:
-            raise ValueError("LLM_THRESHOLD must be between 0.0 and 1.0")
-        return v
 
     @field_validator("auto_accept_threshold")
     @classmethod

@@ -70,5 +70,5 @@ Start-Sleep -Seconds 3
 Write-Host ""
 Write-Host "  Dashboard:  http://127.0.0.1:$FrontendPort" -ForegroundColor Yellow
 Write-Host "  Login:      $AdminEmail / $AdminPassword"
-Write-Host "  Backend:    http://127.0.0.1:$BackendPort/health  (engine pre-warms in the background)"
+Write-Host "  Backend:    http://127.0.0.1:$BackendPort/healthz  (engine pre-warms in the background)"
 Write-Host "  Try:        Upload page -> pick a Target standard -> harmonize a source-table CSV"

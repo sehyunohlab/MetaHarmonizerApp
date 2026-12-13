@@ -61,11 +61,6 @@ async def _ensure_dev_admin(db: AsyncSession) -> User:
     return user
 
 
-# Routes allowed for read-only personal API tokens even though they use POST
-# (WebSocket ticket minting is a read-only progress-stream handshake).
-_READ_TOKEN_POST_ALLOWLIST = frozenset({"/api/v1/ws/ticket"})
-
-
 async def _user_from_api_token(request: Request, db: AsyncSession, token: str) -> User:
     """Resolve a personal API token (Bearer ``mh_...``) to its owner."""
     record = await api_tokens_repo.get_active_by_hash(db, hash_api_token(token))
@@ -74,11 +69,7 @@ async def _user_from_api_token(request: Request, db: AsyncSession, token: str) -
     user = await users_repo.get_by_id(db, record.user_id)
     if not user or not user.is_active:
         raise AuthError("Account not found or disabled.")
-    if (
-        record.scope == "read"
-        and request.method not in ("GET", "HEAD", "OPTIONS")
-        and request.url.path not in _READ_TOKEN_POST_ALLOWLIST
-    ):
+    if record.scope == "read" and request.method not in ("GET", "HEAD", "OPTIONS"):
         raise ForbiddenError("This API token is read-only.")
     request.state.user_id = user.id
     request.state.token_scope = record.scope  # "read" | "write"
@@ -225,19 +216,3 @@ async def owned_study(
 def actor_label(user: User) -> str:
     """Human-readable label for audit rows (the user's name, else email)."""
     return getattr(user, "name", None) or getattr(user, "email", None) or "user"
-
-
-def require_scope(scope: str):
-    """Return a dependency requiring a token scope (``read`` < ``write``).
-
-    Interactive (JWT) sessions always have ``write``; API tokens carry the
-    scope chosen at creation time.
-    """
-
-    async def _checker(request: Request, user: User = Depends(current_user)) -> User:
-        granted = getattr(request.state, "token_scope", "write")
-        if scope == "write" and granted != "write":
-            raise ForbiddenError("This API token is read-only.")
-        return user
-
-    return _checker

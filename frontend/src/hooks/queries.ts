@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { completeStudy, deleteStudy, getExportPreview, getServerConfig, listStudies } from '../api/client';
+import { completeStudy, getExportPreview, getServerConfig, listStudies } from '../api/client';
 import type { ServerConfig } from '../api/client';
 import type { ExportPreview, ExportPreviewQuery, Study } from '../api/types';
 import { DEFAULT_AUTO_ACCEPT_THRESHOLD } from '../lib/confidence';
@@ -31,17 +31,6 @@ export function useStudies() {
   return useQuery<Study[]>({
     queryKey: ['studies'],
     queryFn: listStudies,
-  });
-}
-
-/** Permanently delete a study; refreshes the studies list. */
-export function useDeleteStudy() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => deleteStudy(id),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['studies'] });
-    },
   });
 }
 

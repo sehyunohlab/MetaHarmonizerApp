@@ -581,7 +581,7 @@ async def harmonize_study(
     """Upload a metadata file and enqueue harmonization.
 
     Returns 202 with a ``job_id``; the pipeline runs off the request path and
-    the client follows ``/api/v1/ws/jobs/{study_id}``. ``mode`` is ``both`` /
+    the client polls ``/api/v1/jobs/{study_id}``. ``mode`` is ``both`` /
     ``schema`` / ``ontology``; ``schema_version_id`` pins a target-schema
     version (default: the current version of ``target_schema``; 400 when it
     belongs to another target); ``ontology_columns`` (a JSON array of column
