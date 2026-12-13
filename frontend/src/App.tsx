@@ -64,6 +64,27 @@ function prefetchRoute(path: string) {
   ROUTE_PREFETCH[path]?.();
 }
 
+const ADMIN_ROUTES = new Set(['/admin', '/activity']);
+
+/** Load the code of every tab this user can open once the browser is idle, so
+ *  the first click on a tab doesn't wait for the network (after a release most
+ *  chunk names change, so returning visitors start cold too). One tab at a time,
+ *  in nav order, so on a slow link the next tab doesn't share bandwidth with all
+ *  the others. Skipped on Save-Data or a 2G connection, as Chrome Labs'
+ *  quicklink does; hover and focus still prefetch then. */
+function prefetchRoutesWhenIdle(isAdmin: boolean) {
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } })
+    .connection;
+  if (connection?.saveData || connection?.effectiveType?.includes('2g')) return;
+  const run = async () => {
+    for (const path of Object.keys(ROUTE_PREFETCH)) {
+      if (isAdmin || !ADMIN_ROUTES.has(path)) await ROUTE_PREFETCH[path]().catch(() => undefined);
+    }
+  };
+  if ('requestIdleCallback' in window) window.requestIdleCallback(() => void run(), { timeout: 3000 });
+  else setTimeout(() => void run(), 1500);
+}
+
 const NAV_ITEMS: {
   to: string;
   icon: ComponentType<{ className?: string }>;
@@ -251,9 +272,11 @@ function TopNav({ onLeaveGuest }: { onLeaveGuest: (target: GuestExitTarget) => v
 }
 
 function AppLayout({ children }: { children: ReactNode }) {
-  const { isGuest } = useAuth();
+  const { isGuest, hasRole } = useAuth();
+  const isAdmin = hasRole('admin');
   const guestLifetime = useGuestLifetime();
   const [guestExit, setGuestExit] = useState<GuestExitTarget | null>(null);
+  useEffect(() => prefetchRoutesWhenIdle(isAdmin), [isAdmin]);
   return (
     <div className="relative flex min-h-screen flex-col overflow-x-clip">
       {/* Layered ambient background */}
