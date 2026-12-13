@@ -12,7 +12,8 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import AuditEvent, User
+from app.db.models import AuditEvent
+from app.repositories import users as users_repo
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -56,10 +57,8 @@ async def add_audit_entry(
     permanent append-only ``audit_events`` table so guest uploads and values
     never persist beyond the guest TTL.
     """
-    if actor_id is not None and hasattr(db, "get"):
-        actor = await db.get(User, actor_id)
-        if actor is not None and getattr(actor, "is_anonymous", False):
-            return
+    if await users_repo.is_anonymous(db, actor_id):
+        return
     merged: dict | None = dict(details) if details else None
     if curator:
         merged = {**(merged or {}), "curator": curator}

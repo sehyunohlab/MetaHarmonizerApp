@@ -146,12 +146,7 @@ async def rerun_column_ontology(
                     )
                 )
                 owner_id = study.get("owner_id") if study else None
-                owner = (
-                    await users_repo.get_by_id(db, owner_id)
-                    if owner_id is not None and hasattr(db, "get")
-                    else None
-                )
-                if not (owner and getattr(owner, "is_anonymous", False)):
+                if not await users_repo.is_anonymous(db, owner_id):
                     await proposal_repo.upsert_many(
                         db,
                         scope_key=ontology_scope,

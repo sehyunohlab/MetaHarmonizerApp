@@ -17,6 +17,15 @@ async def get_by_id(db: AsyncSession, user_id: int) -> User | None:
     return await db.get(User, user_id)
 
 
+async def is_anonymous(db: AsyncSession, user_id: int | None) -> bool:
+    """True only for an existing ephemeral guest account. Guests never write to
+    shared, permanent stores (audit log, proposal cache, learned decisions)."""
+    if user_id is None:
+        return False
+    user = await db.get(User, user_id)
+    return bool(user is not None and user.is_anonymous)
+
+
 async def count_users(db: AsyncSession, *, include_anonymous: bool = False) -> int:
     stmt = select(func.count()).select_from(User)
     if not include_anonymous:

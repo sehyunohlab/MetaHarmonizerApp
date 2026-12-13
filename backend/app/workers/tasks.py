@@ -255,14 +255,11 @@ async def run_harmonize(
         raw_df, columns, value_fingerprints = await anyio.to_thread.run_sync(
             _load_study_table, file_path, suffix
         )
-        owner_is_anonymous = False
         async with SessionLocal() as session:
             study = await studies_repo.get_study(session, study_id)
             if study is None:
                 raise RuntimeError(f"study {study_id} disappeared before processing")
-            if owner_id is not None:
-                owner = await users_repo.get_by_id(session, owner_id)
-                owner_is_anonymous = bool(owner and getattr(owner, "is_anonymous", False))
+            owner_is_anonymous = await users_repo.is_anonymous(session, owner_id)
 
             health = get_engine().health()
             schema_scope, ontology_scope = proposal_cache.scopes(

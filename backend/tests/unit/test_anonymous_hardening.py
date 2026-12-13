@@ -25,6 +25,7 @@ from app.core.errors import AuthError
 from app.core.settings import Settings
 from app.repositories import audit as audit_repo
 from app.repositories import ontology_snapshots
+from app.repositories import users as users_repo
 from app.routers import auth as auth_router
 from app.routers import harmonize as harmonize_router
 from app.services import ontology_rerun
@@ -61,6 +62,21 @@ async def test_audit_skips_ephemeral_anonymous_actors_and_records_registered():
         db, study_id="study_1", action="accept", actor_id=11, new_value="sex"
     )
     assert len(db.added) == 1
+
+
+@pytest.mark.asyncio
+async def test_only_existing_guest_accounts_count_as_anonymous():
+    db = _FakeDb(
+        {
+            1: types.SimpleNamespace(id=1, is_anonymous=True),
+            2: types.SimpleNamespace(id=2, is_anonymous=False),
+        }
+    )
+
+    assert await users_repo.is_anonymous(db, 1) is True
+    assert await users_repo.is_anonymous(db, 2) is False
+    assert await users_repo.is_anonymous(db, 3) is False  # purged or unknown
+    assert await users_repo.is_anonymous(db, None) is False
 
 
 @pytest.mark.asyncio
