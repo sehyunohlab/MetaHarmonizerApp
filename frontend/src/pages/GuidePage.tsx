@@ -629,23 +629,34 @@ function AnnotatedScreenshot({
   step,
   activeNum,
   onHoverNum,
+  images = [step],
 }: {
   step: GuideStep;
   activeNum: number | null;
   onHoverNum: (num: number | null) => void;
+  /** Screenshots to keep mounted; only `step`'s is visible. Switching steps then
+   *  shows an already-decoded image instead of a new one that paints late. */
+  images?: GuideStep[];
 }) {
   return (
     <div className="bg-slate-100/80 p-2 dark:bg-slate-800/60">
       <div className="relative select-none rounded-lg shadow-2xs">
-        <img
-          src={step.image}
-          alt={step.imageAlt}
-          width={1280}
-          height={800}
-          decoding="async"
-          fetchPriority={step.id === 'step-upload' ? 'high' : 'auto'}
-          className="block h-auto w-full rounded-lg"
-        />
+        {images.map((s) => (
+          <img
+            key={s.id}
+            src={s.image}
+            alt={s.imageAlt}
+            width={1280}
+            height={800}
+            decoding="sync"
+            fetchPriority={s.id === 'step-upload' ? 'high' : 'auto'}
+            className={
+              s.id === step.id
+                ? 'block h-auto w-full rounded-lg'
+                : 'invisible absolute inset-0 h-full w-full rounded-lg'
+            }
+          />
+        ))}
         {step.annotations.map((ann) => {
           const style = COLOR_STYLES[ann.color];
           const isActive = activeNum === ann.num;
@@ -698,9 +709,9 @@ export default function GuidePage() {
   const autoAccept = useAutoAcceptThreshold();
   const trackRef = useRef<HTMLDivElement>(null);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [direction, setDirection] = useState(1);
   const [hoveredNum, setHoveredNum] = useState<number | null>(null);
   const [zoomedStep, setZoomedStep] = useState<GuideStep | null>(null);
+  const [mountedImageIds, setMountedImageIds] = useState<ReadonlySet<string>>(() => new Set());
   const activeIndexRef = useRef(0);
   // Suppresses intermediate scroll-spy ticks while smooth-scrolling to a clicked step.
   const programmaticScrollUntilRef = useRef<number>(0);
@@ -716,17 +727,16 @@ export default function GuidePage() {
     restDelta: 0.001,
   });
 
-  // Warm only the immediate next screenshot after idle so Step 01 LCP never
-  // competes with 6 off-screen images during initial load.
+  // Screenshots stay mounted once shown. The next one is mounted (hidden) only
+  // after idle so Step 01 LCP never competes with 6 off-screen images during
+  // initial load.
   useEffect(() => {
-    const nextImg = STEPS[activeIndex + 1]?.image || STEPS[activeIndex + 2]?.image;
-    if (!nextImg) return;
-    const warm = () => {
-      const img = new Image();
-      img.decoding = 'async';
-      img.src = nextImg;
-      img.decode?.().catch(() => {});
-    };
+    const keepMounted = (id: string) =>
+      setMountedImageIds((ids) => (ids.has(id) ? ids : new Set(ids).add(id)));
+    if (STEPS[activeIndex].image) keepMounted(STEPS[activeIndex].id);
+    const next = STEPS[activeIndex + 1]?.image ? STEPS[activeIndex + 1] : STEPS[activeIndex + 2];
+    if (!next?.image) return;
+    const warm = () => keepMounted(next.id);
     const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void });
     if (ric.requestIdleCallback) {
       const id = ric.requestIdleCallback(warm, { timeout: 1500 });
@@ -739,7 +749,6 @@ export default function GuidePage() {
   const selectIndex = useCallback((nextIdx: number) => {
     const clamped = Math.max(0, Math.min(STEPS.length - 1, nextIdx));
     if (clamped !== activeIndexRef.current) {
-      setDirection(clamped > activeIndexRef.current ? 1 : -1);
       activeIndexRef.current = clamped;
       setActiveIndex(clamped);
       setHoveredNum(null);
@@ -977,15 +986,9 @@ export default function GuidePage() {
               </div>
             </nav>
 
-            {/* Animated single-step card — zero ghost stacking on rapid scroll */}
+            {/* Single-step card: stays mounted so a step change swaps content without a flash */}
             <div className="relative lg:col-span-10">
-              <motion.div
-                key={step.id}
-                initial={{ opacity: 0.35, y: direction >= 0 ? 10 : -10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                className="will-change-transform"
-              >
+              <div>
                 <Card className="overflow-hidden">
                   <CardBody className="grid grid-cols-1 gap-4 p-3.5 sm:p-4 lg:grid-cols-12 lg:items-center">
                     {/* Narrative & numbered callout legend (5 cols) */}
@@ -1085,18 +1088,20 @@ export default function GuidePage() {
                             </button>
                           )}
                         </div>
-                        {step.kind === 'engine-diagram' ? (
+                        {step.kind === 'engine-diagram' && (
                           <EngineCascadeDiagram
                             activeNum={hoveredNum}
                             onHoverNum={setHoveredNum}
                           />
-                        ) : (
+                        )}
+                        <div hidden={step.kind === 'engine-diagram'}>
                           <AnnotatedScreenshot
                             step={step}
+                            images={STEPS.filter((s) => s.image && (s.id === step.id || mountedImageIds.has(s.id)))}
                             activeNum={hoveredNum}
                             onHoverNum={setHoveredNum}
                           />
-                        )}
+                        </div>
                       </div>
 
                       {/* Subtle scroll / next-step hint */}
@@ -1133,7 +1138,7 @@ export default function GuidePage() {
                     </div>
                   </CardBody>
                 </Card>
-              </motion.div>
+              </div>
             </div>
           </div>
         </div>
