@@ -57,8 +57,7 @@ ACTIVE_USERS_WINDOW_SECONDS = 5 * 60
 RATE_LIMIT_EXEMPT_PREFIXES = (
     "/healthz",
     "/readyz",
-    "/health",
-    "/config",
+    "/health/engine",
     "/api/v1/config",
     "/api/v1/auth/refresh",
     "/api/v1/jobs/",

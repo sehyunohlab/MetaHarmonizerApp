@@ -162,12 +162,6 @@ async def root():
     }
 
 
-@app.get("/health", tags=["health"])
-async def health():
-    return {"status": "ok"}
-
-
-@app.get("/config", tags=["config"])
 @app.get("/api/v1/config", tags=["config"])
 async def config(response: Response):
     """Public feature flags and data-handling metadata the SPA reads."""
