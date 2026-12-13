@@ -22,13 +22,29 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { getServerConfig } from '../api/client';
+import { getReadiness } from '../api/health';
 import Brand from '../components/Brand';
 import ThemeToggle from '../components/ThemeToggle';
 import PageHeader from '../components/ui/PageHeader';
 import { Card, CardBody } from '../components/ui/Card';
 import { useAuth } from '../context/AuthContext';
+import { knowledgeBaseStatus, type ServiceTone } from '../lib/serviceStatus';
 
 const DOCS_BASE = 'https://github.com/sehyunohlab/MetaHarmonizerApp/blob/main';
+
+const KB_ICON_TONE: Record<ServiceTone, string> = {
+  ok: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300',
+  off: 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
+  error: 'bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300',
+  unknown: 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
+};
+
+const KB_BADGE_TONE: Record<ServiceTone, string> = {
+  ok: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
+  off: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
+  error: 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300',
+  unknown: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
+};
 
 export default function AboutPage() {
   const { isAuthenticated } = useAuth();
@@ -36,6 +52,13 @@ export default function AboutPage() {
     queryKey: ['server-config'],
     queryFn: getServerConfig,
   });
+  const readiness = useQuery({
+    queryKey: ['readiness'],
+    queryFn: getReadiness,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const kb = knowledgeBaseStatus(readiness.data?.checks.ontology_kb, readiness.isLoading);
 
   const nciEnabled = Boolean(cfg?.nci_evs_enabled);
   const llmEnabled = Boolean(cfg?.llm_enabled);
@@ -106,11 +129,11 @@ export default function AboutPage() {
   const services = [
     {
       icon: Database,
-      tone: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300',
+      tone: KB_ICON_TONE[kb.tone],
       name: 'Offline Ontology Knowledge Base',
       desc: 'NCIt, UBERON, MONDO & EFO corpora indexed locally with SapBERT + FAISS.',
-      badge: 'Active · Local',
-      badgeClass: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
+      badge: kb.label,
+      badgeClass: KB_BADGE_TONE[kb.tone],
     },
     {
       icon: Globe,
@@ -270,7 +293,7 @@ export default function AboutPage() {
                 <h2 className="text-sm font-semibold">Live service status</h2>
               </div>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Queried directly from this server&apos;s active configuration.
+                Read from this server&apos;s configuration and readiness check.
               </p>
               <div className="mt-2 divide-y divide-slate-100 dark:divide-slate-800">
                 {services.map(({ icon: Icon, tone, name, desc, badge, badgeClass }) => (

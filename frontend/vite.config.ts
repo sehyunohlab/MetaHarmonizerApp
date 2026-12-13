@@ -26,6 +26,11 @@ export default defineConfig({
     server: {
         port: 5173,
         proxy: {
+            // The About page reads the root-level readiness probe.
+            '/readyz': {
+                target: process.env.VITE_API_TARGET || 'http://localhost:8000',
+                changeOrigin: true,
+            },
             '/api': {
                 target: process.env.VITE_API_TARGET || 'http://localhost:8000',
                 changeOrigin: true,
