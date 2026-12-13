@@ -52,8 +52,7 @@ ACTIVE_USERS_WINDOW_SECONDS = 5 * 60
 # not unauthenticated brute-force vectors:
 #   - /auth/refresh fires on every page load and is gated by a valid refresh
 #     cookie; counting it would log legitimate users out on reload.
-#   - /jobs/ is polled while a study is processing (live progress fallback).
-#   - /ws/ticket is requested to open each live-progress WebSocket.
+#   - /jobs/ is polled while a study is processing (live progress).
 # Login/register stay limited.
 RATE_LIMIT_EXEMPT_PREFIXES = (
     "/healthz",
@@ -63,7 +62,6 @@ RATE_LIMIT_EXEMPT_PREFIXES = (
     "/api/v1/config",
     "/api/v1/auth/refresh",
     "/api/v1/jobs/",
-    "/api/v1/ws/ticket",
 )
 
 

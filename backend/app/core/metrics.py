@@ -3,7 +3,7 @@ Prometheus metrics (spec §6.6) — the four golden signals + auth failures.
 
 A lightweight middleware records request latency/traffic/errors. The counters
 are exposed at an admin-scoped ``GET /metrics`` (see app.routers.health). Other
-modules bump ``AUTH_FAILURES`` / ``WS_CONNECTIONS`` / ``QUEUE_DEPTH`` directly.
+modules bump ``AUTH_FAILURES`` / ``QUEUE_DEPTH`` directly.
 """
 
 from __future__ import annotations
@@ -34,7 +34,6 @@ REQUEST_ERRORS = Counter(
 
 # ── Auxiliary signals ─────────────────────────────────────────────────────────
 AUTH_FAILURES = Counter("auth_failures_total", "Failed authentication attempts.")
-WS_CONNECTIONS = Gauge("ws_connections", "Open WebSocket connections.")
 QUEUE_DEPTH = Gauge("job_queue_depth", "Pending jobs in the queue.")
 
 

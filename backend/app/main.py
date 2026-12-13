@@ -23,7 +23,7 @@ from app.core.limits import install_limits
 from app.core.metrics import MetricsMiddleware
 from app.core.sentry import init_sentry
 from app.core.settings import settings
-from app.routers import admin, audit, auth, export, federation, harmonize, health, mappings, ontology, quality, tokens, ws
+from app.routers import admin, audit, auth, export, federation, harmonize, health, jobs, mappings, ontology, quality, tokens
 from app.routers.deps import api_token_owner_id
 from app.services import engine_status
 
@@ -143,7 +143,7 @@ app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(tokens.router)
-app.include_router(ws.router)
+app.include_router(jobs.router)
 app.include_router(audit.router)
 app.include_router(harmonize.router)
 app.include_router(mappings.router)

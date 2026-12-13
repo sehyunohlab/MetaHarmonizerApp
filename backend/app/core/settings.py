@@ -94,7 +94,6 @@ class Settings(BaseSettings):
     job_max_queue_depth: int = 200
     job_max_active_per_user: int = 3
     max_inline_jobs: int = 8          # inline-mode concurrency cap
-    ws_ticket_ttl_sec: int = 30       # one-time WS auth nonce lifetime
 
     # ── Object storage ──────────────────────────────────────────────────────
     object_store_url: str = "file:///app/data/objects"

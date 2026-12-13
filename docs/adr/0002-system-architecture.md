@@ -10,7 +10,9 @@
 > **As built.** The structural decisions below still hold. Two infrastructure
 > choices changed during delivery: the public instance runs Docker Compose on an
 > Oracle Cloud VM rather than Kamal on Hetzner, and study objects stay on a host
-> volume while Cloudflare R2 holds encrypted database backups. See
+> volume while Cloudflare R2 holds encrypted database backups. Job progress
+> reaches the browser by polling, not WebSocket: no client ever opened the
+> socket, so the WebSocket path was removed. See
 > [architecture.md](../architecture.md) for the current system.
 
 ---
@@ -22,10 +24,10 @@
 | **App shape** | **Modular monolith** — one FastAPI app + in-process `arq` workers | Microservices / event-bus — needless ops + cost for a solo-maintained, single-tenant app |
 | **Language/runtime** | Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2.x | — |
 | **Datastore** | **PostgreSQL** (container on the same VM) | Managed DB (extra cost); NoSQL (we need relational audit + versioning + FKs) |
-| **Cache / queue / bus** | **Redis** — `arq` job queue, pub/sub for WebSocket, rate-limit, idempotency cache, WS tickets | Kafka/RabbitMQ — overkill at our volume |
+| **Cache / queue / bus** | **Redis** — `arq` job queue, job progress snapshots and cancel flags, rate-limit, idempotency cache | Kafka/RabbitMQ — overkill at our volume |
 | **Background jobs** | **`arq`** workers, in-process engine, one job per worker process | Celery (heavier); threads (CPU-bound inference needs process isolation) |
 | **Object storage** | **S3-compatible object store** (Cloudflare R2) or **local disk**, selected by configuration | AWS S3 (egress fees on KB restore) |
-| **Realtime** | **WebSocket** (`/ws/jobs/{study}`, `/ws/notify/{user}`) bridged via Redis pub/sub | SSE — no bidirectional headroom for future presence/lock features |
+| **Realtime** | **Polling** — the SPA polls `GET /api/v1/jobs/{study}`, backing off while a job doesn't change *(as built; the original WebSocket + Redis pub/sub path had no client and was removed)* | WebSocket — a second transport to secure and scale for no user-visible gain; SSE — same |
 | **Reverse proxy / TLS** | **Caddy** (auto Let's Encrypt + HSTS) | nginx + manual certbot |
 | **Frontend** | **React + Vite + TypeScript SPA**, `@tanstack/react-query` (server state) + Tailwind | Next.js/SSR — no SEO/SSR need for an authed tool |
 | **ML engine** | Pinned upstream `metaharmonizer` **wheel** behind `engine_adapter/` (ADR 0001); KB pinned as a **bundle** = `(engine_sha, model_registry, kb_snapshot)` | Vendoring source; tracking `main` |
@@ -38,11 +40,11 @@
 
 ```
 [ React SPA ]
-     │ HTTPS + WS
+     │ HTTPS (job status is polled)
      ▼
 [ Caddy (TLS) ] → [ FastAPI app ] → [ Postgres (container) ]
                        │               [ Redis (container)  ]
-                       │ enqueue            │ pub/sub → WS
+                       │ enqueue            │ progress snapshots
                        ▼                    ▼
                  [ arq workers ] ── in-process ── [ engine_adapter / EngineProtocol ]
                        │                                   │

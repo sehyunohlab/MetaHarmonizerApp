@@ -50,7 +50,7 @@ flowchart LR
     Adapter --> Engine[Vendored MetaHarmonizer engine]
 ```
 
-- **Routers** own HTTP/WebSocket transport, authentication dependencies, and
+- **Routers** own HTTP transport, authentication dependencies, and
   response contracts.
 - **Services** own reusable workflows and domain orchestration.
 - **Repositories** are the persistence boundary.

@@ -35,8 +35,8 @@ GSoC engineering showcase.
 **Shape.** A React SPA fronted by Caddy talks to a FastAPI backend that is strictly layered
 (`routers → services → repositories → db`) with a single **engine-adapter boundary** isolating the ML
 package. Long-running harmonization is offloaded to a job pipeline (in-thread in dev, **arq/Redis
-workers** in prod) with **live WebSocket progress** via a Redis pub/sub bus. State lives in
-**PostgreSQL 16**; **Redis 7** backs the queue, progress bus, rate-limiting, and idempotency. The same
+workers** in prod); the SPA polls job progress that the worker stores in Redis. State lives in
+**PostgreSQL 16**; **Redis 7** backs the queue, job progress, rate-limiting, and idempotency. The same
 engine is also exposed to LLM agents through an **MCP server**.
 
 **Standout strengths.** (1) A CI-enforced engine-adapter boundary that makes ML upgrades cheap and
@@ -66,13 +66,13 @@ promote learned decisions, inspect the activity log; (d) agent: call harmonizati
 | Component | Responsibility | Technology | Depends on | Upstream | Downstream | Criticality |
 |---|---|---|---|---|---|---|
 | **SPA** | Curator UI: upload, review, quality, export, admin, activity | React 18, Vite, TypeScript, Tailwind, React Query, React Router, Recharts, framer-motion, Radix | Caddy/API | Curator | API | High |
-| **Caddy** | Reverse proxy: SPA static + `/api/*` + WS; CSP/security headers; gzip; TLS (prod) | Caddy 2 | web_dist, API | SPA | API | High |
+| **Caddy** | Reverse proxy: SPA static + `/api/*`; CSP/security headers; gzip; TLS (prod) | Caddy 2 | web_dist, API | SPA | API | High |
 | **FastAPI API** | HTTP API, authz, orchestration, middleware | FastAPI, uvicorn, Pydantic, SQLAlchemy async | PG, Redis, engine, object store | Caddy/MCP | services→repos→db, engine | Critical |
 | **Worker** | Runs harmonize jobs + cron (retention, guest purge) | arq (Redis) | Redis, PG, engine | API (enqueue) | PG, engine | High |
 | **Engine adapter** | Only importer of `metaharmonizer`; translation, target-schema resolution, perf patches | Python `Protocol` | metaharmonizer wheel | services/workers | engine + KB | Critical |
 | **Engine** | Schema (4-stage) + value→ontology mapping | `metaharmonizer` 0.4.1, SentenceTransformers, FAISS, SQLite | KB bundle, Gemini, vocab APIs | adapter | KB | Critical |
 | **PostgreSQL** | System of record (studies, mappings, audit, users, pins…) | Postgres 16, asyncpg | — | API/worker | — | Critical |
-| **Redis** | Job queue, progress pub/sub, rate-limit, idempotency, WS tickets, cancel flags | Redis 7 | — | API/worker | — | High |
+| **Redis** | Job queue, job progress snapshots, rate-limit, idempotency, cancel flags | Redis 7 | — | API/worker | — | High |
 | **Object store** | Uploaded CSVs + generated exports | file:// volume or S3/R2 | — | API/worker | — | High |
 | **KB bundle** | FAISS indexes + embedding model + ontology corpora | tar bundle → volumes | build_kb / kb-import | engine | — | High |
 | **MCP server** | Harmonization as 3 agent tools | `mcp` FastMCP, stdio/SSE | engine adapter | LLM agents | engine | Medium |
@@ -88,7 +88,7 @@ sessions, aged audit events and stray upload files ([workers/retention.py](../..
 
 **Auth flow.** JWT access (15 m) + refresh cookie (30 d, httpOnly, Secure in HTTPS), email
 verification, password reset, account lockout, HIBP, RBAC (curator/admin), admin approval for
-untrusted domains, personal API tokens, one-time WS tickets; `AUTH_MODE=none` dev bypass.
+untrusted domains, personal API tokens; `AUTH_MODE=none` dev bypass.
 
 **Observability / logging.** Structured logging + request-id + unified error envelope
 ([core/middleware.py](../../backend/app/core/middleware.py)); Prometheus golden-signal metrics at
@@ -113,8 +113,8 @@ Postgres/Redis ([scripts/dev_services.ps1](../../scripts/dev_services.ps1)).
   `learned_apply`, `linkml_gate`, `mapping_evaluation`, `schema_diff`, `federation`.
 - **Data** — PostgreSQL 16 (async SQLAlchemy + Alembic migrations); repositories per aggregate;
   object store (file:// or S3/R2) for uploads/exports; KB volumes for FAISS/models/corpora.
-- **Messaging** — Redis: arq job queue + pub/sub progress bus (+ rate-limit, idempotency, cancel
-  flags, WS tickets). WebSocket carries live progress to browsers.
+- **Messaging** — Redis: arq job queue + job progress snapshots (+ rate-limit, idempotency, cancel
+  flags). The SPA polls `GET /api/v1/jobs/{study_id}` for progress.
 - **Infrastructure** — Docker Compose; one image for API+worker; Caddy reverse proxy; named volumes;
   internal network with only Caddy public in prod.
 - **Observability** — Prometheus metrics, structured logs + request-id, Sentry, health/readiness.
@@ -194,13 +194,13 @@ The repo already curates ADRs under [docs/adr/](../adr); summarized here with tw
 ### ADR-0003 — Inline↔Queue job execution *(inferred; evidence: `JOB_MODE`, `tasks.py`, `arq_worker.py`)*
 - **Context:** harmonization is CPU-heavy and slow; dev must stay one-process, prod must scale.
 - **Decision:** one shared task run inline (thread) or via arq/Redis by `JOB_MODE`; retries + hard
-  timeout + backpressure; progress on a Redis bus for process-agnostic live updates.
+  timeout + backpressure; progress snapshots in Redis so any process can report a job's progress.
 - **Consequences:** laptop-to-cluster with one env var; Redis becomes a key dependency.
 - **Alternatives:** always-async (heavier dev), Celery (heavier than arq for this scope).
 
 ### ADR-0004 — Caddy single-gateway + offline models *(inferred; evidence: Caddyfile, compose offline flags)*
 - **Context:** serve SPA + API same-origin, harden headers, avoid runtime model downloads.
-- **Decision:** Caddy fronts SPA + `/api` + WS with CSP; models load offline from seeded caches
+- **Decision:** Caddy fronts SPA + `/api` with CSP; models load offline from seeded caches
   (`HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`).
 - **Consequences:** simple same-origin security + deterministic, network-independent model loads;
   requires a bundle-seeding step.

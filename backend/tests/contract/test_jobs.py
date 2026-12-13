@@ -1,4 +1,4 @@
-"""Sprint-4 tests: job_runs lifecycle, WS ticket auth, cancel flags, job endpoints.
+"""Sprint-4 tests: job_runs lifecycle, cancel flags, job endpoints.
 
 Avoids importing the harmonize router (pandas) so it runs in the lightweight
 test venv. Skips gracefully if Postgres/Redis are down.
@@ -52,12 +52,12 @@ async def env(database_url, monkeypatch):
 
     from fastapi import FastAPI
     from app.core.middleware import install_observability
-    from app.routers import auth, ws
+    from app.routers import auth, jobs
 
     app = FastAPI()
     install_observability(app)
     app.include_router(auth.router)
-    app.include_router(ws.router)
+    app.include_router(jobs.router)
 
     def make_client() -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
@@ -481,30 +481,8 @@ async def test_cancel_flag_roundtrip(env):
     assert await jobcore.is_cancelled(study_id) is False
 
 
-# ── WS tickets ────────────────────────────────────────────────────────────────
-async def test_ws_ticket_is_one_time(env):
-    from app.core import jobs as jobcore
-
-    ticket = await jobcore.mint_ws_ticket(42)
-    assert await jobcore.redeem_ws_ticket(ticket) == 42
-    # Second redeem fails — one-time use.
-    assert await jobcore.redeem_ws_ticket(ticket) is None
-
-
-async def test_ws_ticket_endpoint_requires_auth(env):
-    make_client, domain = env
-    async with make_client() as c:
-        r = await c.post("/api/v1/ws/ticket")
-        assert r.status_code == 401
-
-        reg = await register_and_login(c, f"wt@{domain}")
-        tok = reg["access_token"]
-        r = await c.post("/api/v1/ws/ticket", headers={"Authorization": f"Bearer {tok}"})
-        assert r.status_code == 200
-        assert len(r.json()["ticket"]) > 20
-
-
 async def test_job_status_endpoint(env):
+    from app.core import jobs as jobcore
     from app.repositories import jobs as jobs_repo
     from app.db.models import Study
 
@@ -520,6 +498,8 @@ async def test_job_status_endpoint(env):
             await s.flush()
             await jobs_repo.create_job(s, study_id=study_id, kind="harmonize")
             await s.commit()
+        await jobcore.publish_progress(study_id, {"stage": "schema", "pct": 30})
         r = await c.get(f"/api/v1/jobs/{study_id}", headers={"Authorization": f"Bearer {tok}"})
         assert r.status_code == 200
         assert r.json()["state"] == "queued"
+        assert r.json()["progress"] == {"study_id": study_id, "stage": "schema", "pct": 30}

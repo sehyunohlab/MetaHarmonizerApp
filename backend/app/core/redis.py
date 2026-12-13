@@ -2,8 +2,8 @@
 Shared async Redis client.
 
 One connection pool per process, created lazily from ``settings.redis_url``.
-Used by the idempotency and rate-limit middleware (and later the WS ticket /
-queue layers). ``get_redis()`` returns the singleton; ``None`` is never returned
+Used by the idempotency and rate-limit middleware, the job state helpers and
+the queue. ``get_redis()`` returns the singleton; ``None`` is never returned
 — callers that must tolerate Redis being down should catch connection errors.
 """
 

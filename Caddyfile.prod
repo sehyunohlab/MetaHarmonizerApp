@@ -27,7 +27,7 @@
 		respond 404
 	}
 
-	# Backend: REST + WebSocket.
+	# Backend: REST.
 	@api path /api/* /healthz /readyz /metrics
 	handle @api {
 		# Refuse oversized bodies at the edge. Keep MAX_REQUEST_BODY above

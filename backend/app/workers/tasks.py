@@ -5,8 +5,8 @@ The single source of truth for *running* a harmonization, shared by both the
 arq worker (``queue`` mode) and the inline executor (``inline`` mode). It:
 
 - drives the job_runs lifecycle (queued -> running -> succeeded/failed/cancelled),
-- publishes stage-by-stage progress on the Redis bus (so every connected user
-  sees live updates regardless of which process runs the work),
+- stores stage-by-stage progress snapshots in Redis (so the jobs endpoint
+  reports live progress regardless of which process runs the work),
 - checks the cancel flag at each stage boundary,
 - runs the CPU-heavy engine pipeline in a worker thread so the API event loop
   stays responsive for other concurrent users.
@@ -27,7 +27,6 @@ from app.core.jobs import (
     JobCancelled,
     clear_cancel,
     is_cancelled,
-    notify_user,
     publish_progress,
 )
 from app.core.settings import JOB_FAILURE_MARGIN_SEC, settings
@@ -451,11 +450,6 @@ async def run_harmonize(
                 "result": result,
             },
         )
-        if owner_id:
-            await notify_user(
-                owner_id,
-                {"type": "job_complete", "study_id": study_id, "result": result},
-            )
 
     except JobCancelled:
         await _set_status(study_id, "cancelled")
