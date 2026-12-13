@@ -5,13 +5,18 @@
 # requests. Rather than end a run red after its real work succeeded, this opens
 # (or updates) an issue with a link that opens the pull request in one click,
 # title and description filled in. A pull request a person opens also runs the
-# required checks, which one opened with the workflow token doesn't.
+# required checks, which one opened with the workflow token doesn't. The issue
+# is assigned to the logins in AUTOMATION_MAINTAINERS (default AhmedOsamaAli)
+# and @mentions them, so GitHub emails them; a rerun mentions them again.
 #
 # Usage: open_automation_pr.sh --base BRANCH --head BRANCH --title TEXT
 #                              --body-file FILE [--supersede PREFIX]
+#                              [--confirm-title TEXT] [--confirm-note FILE]
 #
 # --supersede closes the other open pull requests and fallback issues whose
 # branch starts with PREFIX, such as an older KB checksum or engine bump.
+# --confirm-title titles the issue (the branch follows in parentheses) and
+# --confirm-note adds what happens once the pull request is opened.
 #
 # Prints the pull request URL, or nothing when it fell back to an issue.
 # GH_TOKEN opens the pull request; ISSUE_GH_TOKEN (default: GH_TOKEN) manages
@@ -20,11 +25,12 @@
 set -Eeuo pipefail
 
 usage() {
-  echo "usage: $0 --base BRANCH --head BRANCH --title TEXT --body-file FILE [--supersede PREFIX]" >&2
+  echo "usage: $0 --base BRANCH --head BRANCH --title TEXT --body-file FILE [--supersede PREFIX]" \
+    "[--confirm-title TEXT] [--confirm-note FILE]" >&2
   exit 2
 }
 
-base='' head='' title='' body_file='' supersede=''
+base='' head='' title='' body_file='' supersede='' confirm_title='' confirm_note=''
 while (($#)); do
   (($# >= 2)) || usage
   case $1 in
@@ -33,18 +39,26 @@ while (($#)); do
     --title) title=$2 ;;
     --body-file) body_file=$2 ;;
     --supersede) supersede=$2 ;;
+    --confirm-title) confirm_title=$2 ;;
+    --confirm-note) confirm_note=$2 ;;
     *) usage ;;
   esac
   shift 2
 done
-[[ -n $base && -n $head && -n $title && -f $body_file ]] || usage
+[[ -n $base && -n $head && -n $title && -f $body_file && (-z $confirm_note || -f $confirm_note) ]] || usage
 
 repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}
 server=${GITHUB_SERVER_URL:-https://github.com}
 run_url="$server/$repo/actions/runs/${GITHUB_RUN_ID:-}"
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
-issue_prefix='Open the pull request for '
-issue_title="$issue_prefix$head"
+old_title='Open the pull request for '
+issue_title="$old_title$head"
+[[ -z $confirm_title ]] || issue_title="$confirm_title ($head)"
+note=''
+[[ -z $confirm_note ]] || note=$(<"$confirm_note")
+maintainers=$(bash "$(dirname "${BASH_SOURCE[0]}")/automation_maintainers.sh")
+greeting=''
+[[ -z $maintainers ]] || greeting="@${maintainers// / @}, this waits for you."$'\n\n'
 max_link=6000 # GitHub answers longer compare URLs with 414 URI Too Long
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -68,13 +82,22 @@ urlencode() {
   printf '%s' "$out"
 }
 
-# Open fallback issues as "number<TAB>branch" for branches starting with $1.
+# Open fallback issues as "number<TAB>branch" for branches starting with $1. A
+# title ends with its branch in parentheses, or is the older "Open the pull
+# request for <branch>".
 fallback_issues() {
-  issue_gh issue list --state open --limit 100 --search "in:title \"$issue_prefix\"" \
+  issue_gh issue list --state open --limit 100 --search "in:title \"$1\"" \
     --json number,title --jq '.[] | "\(.number)\t\(.title)"' |
     while IFS=$'\t' read -r number found; do
-      if [[ $found == "$issue_prefix$1"* ]]; then
-        printf '%s\t%s\n' "$number" "${found#"$issue_prefix"}"
+      if [[ $found =~ \(([^()[:space:]]+)\)$ ]]; then
+        found=${BASH_REMATCH[1]}
+      elif [[ $found == "$old_title"* ]]; then
+        found=${found#"$old_title"}
+      else
+        continue
+      fi
+      if [[ $found == "$1"* ]]; then
+        printf '%s\t%s\n' "$number" "$found"
       fi
     done
 }
@@ -123,8 +146,16 @@ while IFS=$'\t' read -r found branch; do
   if [[ $branch == "$head" ]]; then number=$found; fi
 done < <(fallback_issues "$head")
 if [[ -z $number ]]; then
-  issue_url=$(issue_gh issue create --title "$issue_title" \
-    --body "Preparing the link that opens the pull request for \`$head\`.")
+  # GitHub emails the people a new issue assigns and @mentions, so its first
+  # body already says what waits; the link needs the issue number.
+  created="${greeting}GitHub Actions couldn't open the pull request for \`$head\`."
+  created+=" This issue has the link that opens it in one click."
+  if [[ -n $note ]]; then created+=$'\n\n'"$note"; fi
+  if [[ -z $maintainers ]] || ! issue_url=$(issue_gh issue create --title "$issue_title" \
+    --body "$created" --assignee "${maintainers// /,}"); then
+    [[ -z $maintainers ]] || echo "::warning::Could not assign $maintainers; the issue only @mentions them." >&2
+    issue_url=$(issue_gh issue create --title "$issue_title" --body "$created")
+  fi
   number=${issue_url##*/}
 fi
 
@@ -138,9 +169,11 @@ else
   filled='title'
 fi
 {
+  printf '%s' "$greeting"
   printf "GitHub Actions couldn't open the pull request for \`%s\`:\n\n> %s\n\n" "$head" "$reason"
   printf 'The branch is pushed. **[Open the pull request](%s)** with its %s filled in.' "$link" "$filled"
   printf ' Because a person opens it, the required checks run. Merging it closes this issue.\n'
+  if [[ -n $note ]]; then printf '\n%s\n' "$note"; fi
   if [[ $filled == title ]]; then
     printf '\nThe description is too long for the link, so paste it:\n\n````markdown\n%s\n````\n' "$pr_body"
   fi

@@ -7,14 +7,19 @@ name: Real Engine Regression
 # The schema job downloads the MiniLM encoder. The ontology job downloads and
 # checksum-verifies the published ~2.7 GB FAISS/model bundle, probes all required
 # assets offline, and runs a real UBERON mapping.
+#
+# Confirm Automation PR also calls it on an engine upgrade PR, which merges only
+# if both jobs pass. Each ref has its own concurrency group, so that run and the
+# weekly one never cancel each other.
 
 on:
   workflow_dispatch: {}
+  workflow_call: {}
   schedule:
     - cron: "0 4 * * 1" # weekly — Monday 04:00 UTC
 
 concurrency:
-  group: real-engine
+  group: real-engine-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

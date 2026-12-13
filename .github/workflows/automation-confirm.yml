@@ -1,0 +1,110 @@
+name: Confirm Automation PR
+
+# A maintainer confirms an automation update by opening its pull request: from
+# the link in the issue that emails them (scripts/open_automation_pr.sh), or by
+# closing and reopening a pull request the workflow token opened. This workflow
+# then merges it without another click:
+#   - KB checksum PRs (kb-refresh/sha-<hex>) once the required checks pass;
+#   - schema sync PRs (chore/schema-registry-sync) the same way, then it starts
+#     Knowledge Base Refresh;
+#   - engine bump PRs (engine-bump/<hex>) once the real-engine regression has
+#     passed on the PR too, then it starts Knowledge Base Refresh.
+#
+# It acts only on a pull request someone in the AUTOMATION_MAINTAINERS variable
+# (default AhmedOsamaAli) opened from this repository, and only while it changes
+# nothing but what its automation writes (scripts/confirm_automation_pr.sh).
+# No job checks out the pull request's code except the regression, whose token
+# is read-only.
+#
+# Auto-merge turned on with the workflow token merges as github-actions, and
+# that push starts no workflows, so this workflow starts Knowledge Base Refresh
+# itself (compare_to: the commit before the merge). For the same reason it
+# can't bring a branch that is behind main up to date: checks it started on the
+# new commit wouldn't count for branch protection, so it asks a maintainer to
+# click "Update branch" instead.
+
+on:
+  pull_request:
+    types: [opened, reopened]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  gate:
+    name: Check the Confirmation
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository
+      && (startsWith(github.head_ref, 'kb-refresh/sha-')
+          || github.head_ref == 'chore/schema-registry-sync'
+          || startsWith(github.head_ref, 'engine-bump/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      kind: ${{ steps.check.outputs.kind }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Check who opened it and what it changes
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          AUTOMATION_MAINTAINERS: ${{ vars.AUTOMATION_MAINTAINERS }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.base_ref }}
+          SENDER: ${{ github.event.sender.login }}
+          SENDER_TYPE: ${{ github.event.sender.type }}
+        run: |
+          kind=$(bash scripts/confirm_automation_pr.sh check)
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+
+  regression:
+    name: Real-Engine Regression
+    needs: gate
+    if: needs.gate.outputs.kind == 'engine'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/real-engine.yml
+
+  merge:
+    name: Merge When the Checks Pass
+    needs: [gate, regression]
+    if: ${{ !cancelled() && needs.gate.outputs.kind != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    concurrency:
+      group: automation-confirm-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: write # merge the pull request
+      pull-requests: write # turn on auto-merge and comment
+      actions: write # start Knowledge Base Refresh
+      checks: read # see whether a required check failed
+      statuses: read # with the checks, GitHub lists commit statuses
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Merge it, then start what follows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          AUTOMATION_MAINTAINERS: ${{ vars.AUTOMATION_MAINTAINERS }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
+          SENDER: ${{ github.event.sender.login }}
+          SENDER_TYPE: ${{ github.event.sender.type }}
+          REGRESSION: ${{ needs.regression.result }}
+        run: bash scripts/confirm_automation_pr.sh merge

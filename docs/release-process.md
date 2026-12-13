@@ -87,18 +87,22 @@ commit, recorded in `backend/vendor/ENGINE_REF`. **Engine Watch** checks
 upstream `main` daily. When it has moved, **Engine Upgrade** builds the new
 wheel, runs the engine boundary check, the mock contract suite and the
 real-engine smoke, and opens a PR that lists upstream's changes. Each upstream
-commit gets one automatic attempt; a failed attempt opens an issue. Review and
-merge the PR like any other change, then deploy it as application code.
+commit gets one automatic attempt; a failed attempt opens an issue. A
+maintainer opening the PR confirms it: it merges itself once the real-engine
+regression and the required checks pass on it (see
+[Automation pull requests](#automation-pull-requests)). Production runs the new
+engine only after the merged commit is deployed as application code.
 
 ### Knowledge-base releases
 
 The KB has a separate automated lifecycle. A scheduled or manually triggered
 workflow builds and benchmarks a candidate bundle, publishes `kb-latest`, and
-opens its checksum update. It also runs after an engine upgrade merges if
-upstream changed code the KB build depends on. Production installs a refreshed
-bundle only after its checksum update is merged: it checks hourly, stages the
-bundle pinned on `main` in new volumes, probes all indexes, switches API/worker,
-and restores the previous volumes if validation fails.
+opens its checksum update. It also runs after an engine upgrade or a
+target-schema dictionary change merges, if that changed what the KB is built
+from. Production installs a refreshed bundle only after its checksum update is
+merged: it checks hourly, stages the bundle pinned on `main` in new volumes,
+probes all indexes, switches API/worker, and restores the previous volumes if
+validation fails.
 
 ### Automation pull requests
 
@@ -107,15 +111,70 @@ GitHub App when the `AUTOMATION_APP_ID` and `AUTOMATION_APP_PRIVATE_KEY`
 secrets exist, so the required checks run on them. An organization owner
 creates the App with **Contents** and **Pull requests** read/write access and
 installs it on this repository. Without it, the workflow token opens the PR;
-GitHub doesn't start other workflows for such PRs, so close and reopen the PR
-to run its checks.
+GitHub doesn't start other workflows for such PRs, so a maintainer closes and
+reopens the PR.
 
 If GitHub refuses, for example because the organization doesn't let Actions
 create pull requests, the run still succeeds with a warning. It opens an issue
-titled `Open the pull request for <branch>` whose link opens the PR with its
-title and description filled in. The checks run because a person opens it, and
-merging it closes the issue. A newer KB checksum or engine bump closes the PRs
-and issues it supersedes.
+titled like `Confirm the new knowledge base: open its pull request (<branch>)`
+whose link opens the PR with its title and description filled in. The issue is
+assigned to the maintainers and @mentions them, so GitHub emails them, and it
+says what is waiting and what opening the PR does. A rerun comments on the same
+issue and mentions them again. The checks run because a person opens the PR,
+and merging it closes the issue. A newer KB checksum or engine bump closes the
+PRs and issues it supersedes. Schema Registry Sync opens its PR the same way,
+and the issue for a failed engine upgrade also assigns and @mentions them.
+
+#### Confirming an automation pull request
+
+A maintainer opening an automation PR, from the issue link or by closing and
+reopening it, confirms it. The maintainers are the GitHub logins in the
+repository variable `AUTOMATION_MAINTAINERS` (**Settings → Secrets and
+variables → Actions → Variables**), separated by spaces or commas; without the
+variable, `AhmedOsamaAli`. The automation notifies only them, and only they can
+confirm. List organization members with write access: in an organization's
+repository GitHub sends @mention notifications only to its members, and only
+people with write access or organization members can be assigned. If an
+assignment fails, the issue still @mentions them.
+
+**Confirm Automation PR** then checks that the PR comes from this repository's
+automation branch and changes nothing but what that automation writes, and
+turns on squash auto-merge. Nothing else needs a click:
+
+| PR | Merges itself when | After the merge | Production |
+|---|---|---|---|
+| KB checksum: `kb-refresh/sha-<hex>`, only the `KB_BUNDLE_SHA256=` line | the required checks pass | nothing more | switches to the new KB within about an hour, with no deploy; if the bundle fails its checks on the server, it keeps the current KB |
+| Schema sync: `chore/schema-registry-sync`, only `backend/data/schema/registry/` | the required checks pass | Knowledge Base Refresh rebuilds the corpora of changed dictionaries and opens its own checksum PR to confirm | gets the new schemas at the next app deploy |
+| Engine bump: `engine-bump/<hex>`, only `backend/vendor/` and `backend/requirements.txt` | the real-engine regression and the required checks pass | Knowledge Base Refresh rebuilds the KB only if upstream changed code it depends on | runs the new engine after the next app deploy |
+
+Branch protection merges only branches that are up to date with `main`. If
+`main` moved after the branch was pushed, the workflow comments asking you to
+click **Update branch** once. It can't update the branch itself: GitHub starts
+no workflows for the workflow token's pushes, and checks from workflows it
+dispatches don't count for branch protection. For the same reason an
+auto-merge starts no push workflows, so the workflow starts Knowledge Base
+Refresh itself, with `compare_to` set to the commit before the merge; a merge
+by a person starts it through its push trigger.
+
+If the regression or a required check fails, the PR conflicts with `main`,
+auto-merge is turned off, the PR is closed, or it hasn't merged after three
+hours, the workflow stops: it turns auto-merge off if it is on, comments with
+what to do, @mentioning the maintainers, and fails. Closing and reopening the
+PR confirms it again.
+
+#### Making sure the email arrives
+
+Each maintainer checks once, in their own GitHub settings:
+
+- In [notification settings](https://github.com/settings/notifications), the
+  setting for conversations you participate in, which covers @mentions and
+  assignments, has **Email** selected.
+- The default notifications email is a verified address. If **Custom routing**
+  sends the `sehyunohlab` organization's notifications elsewhere, they arrive at
+  that verified address instead. If the organization restricts notification
+  email to a domain, verify an address in it.
+- The repository's **Watch** menu isn't set to **Ignore**, which turns off all
+  of its notifications.
 
 ### Admin changes
 

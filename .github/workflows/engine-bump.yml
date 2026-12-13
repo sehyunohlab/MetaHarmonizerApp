@@ -13,9 +13,12 @@ name: Engine Upgrade
 # The PR is opened with the automation GitHub App's token when the
 # AUTOMATION_APP_ID and AUTOMATION_APP_PRIVATE_KEY secrets exist, so the required
 # checks run on it. Otherwise the workflow token opens it; PRs opened that way
-# don't start other workflows, so close and reopen the PR to run its checks.
-# When GitHub won't let Actions open PRs, an issue links to the pushed branch so
-# a maintainer opens the PR in one click (scripts/open_automation_pr.sh).
+# don't start other workflows, so a maintainer closes and reopens the PR.
+# When GitHub won't let Actions open PRs, an issue that emails the maintainers
+# links to the pushed branch so a maintainer opens the PR in one click
+# (scripts/open_automation_pr.sh). Either way, the maintainer's opening
+# confirms the upgrade: Confirm Automation PR merges it once the real-engine
+# regression and the required checks pass on it.
 
 run-name: Engine Upgrade to ${{ inputs.ref }}
 
@@ -224,8 +227,8 @@ jobs:
               echo "Upstream changed code the KB build depends on:"
               while IFS= read -r file; do echo "- $file"; done <<< "$KB_FILES"
               echo
-              echo "Merging this PR starts the Knowledge Base Refresh workflow, which rebuilds,"
-              echo "benchmarks and republishes the KB with the new engine."
+              echo "Once this PR merges, Knowledge Base Refresh rebuilds, benchmarks and"
+              echo "republishes the KB with the new engine."
             else
               echo "No KB or corpus code changed upstream, so the published KB is unaffected."
             fi
@@ -287,6 +290,7 @@ jobs:
           AUTO_MERGE: ${{ inputs.auto_merge }}
           BASE: ${{ github.event.repository.default_branch }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          AUTOMATION_MAINTAINERS: ${{ vars.AUTOMATION_MAINTAINERS }}
         run: |
           set -euo pipefail
           # The wheel name comes from the job that ran upstream code; keep it a plain file name.
@@ -311,11 +315,17 @@ jobs:
             echo
             echo "Production changes only when an operator deploys the merged commit (docs/release-process.md)."
           } > "$RUNNER_TEMP/pr_body.md"
+          cat > "$RUNNER_TEMP/confirm_note.md" <<'EOF'
+          Opening the pull request confirms the upgrade: it merges itself once the real-engine regression and the required checks pass. If `main` has moved on since, it first asks you to click **Update branch** once. If upstream changed code the knowledge base depends on, Knowledge Base Refresh then rebuilds it and sends you the new knowledge base to confirm the same way. Production runs the new engine only after the next app deploy.
+          EOF
           PR_URL=$(bash scripts/open_automation_pr.sh --base "$BASE" --head "$BR" \
             --title "Bump engine to upstream ${NEW:0:12}" \
-            --body-file "$RUNNER_TEMP/pr_body.md" --supersede engine-bump/)
+            --body-file "$RUNNER_TEMP/pr_body.md" --supersede engine-bump/ \
+            --confirm-title "Confirm the engine upgrade to ${NEW:0:12}: open its pull request" \
+            --confirm-note "$RUNNER_TEMP/confirm_note.md")
           if [ -n "$PR_URL" ] && [ "$HAS_AUTOMATION_APP" != "true" ]; then
-            gh pr comment "$PR_URL" --body "Opened with the workflow token, which doesn't start other workflows. **Close and reopen this PR to run the required checks.**"
+            MAINTAINERS=$(bash scripts/automation_maintainers.sh)
+            gh pr comment "$PR_URL" --body "${MAINTAINERS:+@${MAINTAINERS// / @} }Opened with the workflow token, which doesn't start other workflows. **Close and reopen this PR to confirm it**: the real-engine regression and the required checks then run, and it merges itself when they pass."
           fi
           if [ "$AUTO_MERGE" = "true" ]; then
             if [ -n "$PR_URL" ] && [ "$HAS_AUTOMATION_APP" = "true" ]; then
@@ -333,21 +343,30 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      contents: read # check out scripts/automation_maintainers.sh
       issues: write # report a failed upgrade
     steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.resolve.outputs.base }}
+          persist-credentials: false
+
       - name: Report a failed upgrade
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           NEW: ${{ needs.resolve.outputs.new }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          AUTOMATION_MAINTAINERS: ${{ vars.AUTOMATION_MAINTAINERS }}
         run: |
           set -euo pipefail
+          MAINTAINERS=$(bash scripts/automation_maintainers.sh)
           TITLE="Engine upgrade to ${NEW:0:12} failed"
-          BODY="The upgrade to upstream \`$NEW\` failed: $RUN_URL. The pinned engine is unchanged. Engine Watch tries again when upstream moves; start Engine Upgrade by hand to retry this commit."
+          BODY="${MAINTAINERS:+@${MAINTAINERS// / @} }The upgrade to upstream \`$NEW\` failed: $RUN_URL. The pinned engine is unchanged. Engine Watch tries again when upstream moves; start Engine Upgrade by hand to retry this commit."
           EXISTING=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
           if [ -n "$EXISTING" ]; then
             gh issue comment "$EXISTING" --body "$BODY"
-          else
+          elif [ -z "$MAINTAINERS" ] || ! gh issue create --title "$TITLE" --body "$BODY" --assignee "${MAINTAINERS// /,}"; then
+            [ -z "$MAINTAINERS" ] || echo "::warning::Could not assign $MAINTAINERS; the issue only @mentions them."
             gh issue create --title "$TITLE" --body "$BODY"
           fi
