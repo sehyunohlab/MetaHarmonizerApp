@@ -20,6 +20,10 @@ import type { MappingSortMode } from '../../lib/mappingFilters';
 import { ColumnContextPanel } from './ColumnContextPanel';
 import type { GroupInfo, LlmSuggestion, SortKey } from './types';
 
+// Raw and matched field names can be any length (a curator can type any field):
+// cap and wrap them so no name can push the action column off-screen.
+const CAPPED_NAME = 'block min-w-32 max-w-64 wrap-anywhere';
+
 type MappingTableProps = {
   loading: boolean;
   filteredMappings: Mapping[];
@@ -133,25 +137,25 @@ export function MappingTable({
                   <RawColumnName name={m.raw_column} columns={columnNames} />
                 </td>
                 <td className="px-3 py-2.5 font-mono text-xs text-primary-700 dark:text-primary-300">
-                  {m.curator_field || m.matched_field || (
-                    <span className="text-slate-400 italic">unmapped</span>
-                  )}
-                  {smartOrder && m.status === 'pending' && (groupInfo[m.id]?.size ?? 0) > 1 && (() => {
-                    const gsel = selectedGroups.has(groupInfo[m.id].key);
-                    return (
-                      <button
-                        onClick={(e) => { e.stopPropagation(); onSelectGroup(groupInfo[m.id].key); }}
-                        title={gsel ? 'Deselect this look-alike group' : 'Select all pending look-alikes in this group for a batch decision'}
-                        className={`ml-2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold transition ${
-                          gsel
-                            ? 'bg-primary-600 text-white hover:bg-primary-700'
-                            : 'bg-primary-50 text-primary-600 hover:bg-primary-100 dark:bg-primary-500/15 dark:text-primary-300 dark:hover:bg-primary-500/25'
-                        }`}
-                      >
-                        {gsel ? '✓' : '⌄'} {groupInfo[m.id].size} in group
-                      </button>
-                    );
-                  })()}
+                  <div className={CAPPED_NAME}>
+                    <FieldName name={m.curator_field || m.matched_field} />
+                    {smartOrder && m.status === 'pending' && (groupInfo[m.id]?.size ?? 0) > 1 && (() => {
+                      const gsel = selectedGroups.has(groupInfo[m.id].key);
+                      return (
+                        <button
+                          onClick={(e) => { e.stopPropagation(); onSelectGroup(groupInfo[m.id].key); }}
+                          title={gsel ? 'Deselect this look-alike group' : 'Select all pending look-alikes in this group for a batch decision'}
+                          className={`ml-2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                            gsel
+                              ? 'bg-primary-600 text-white hover:bg-primary-700'
+                              : 'bg-primary-50 text-primary-600 hover:bg-primary-100 dark:bg-primary-500/15 dark:text-primary-300 dark:hover:bg-primary-500/25'
+                          }`}
+                        >
+                          {gsel ? '✓' : '⌄'} {groupInfo[m.id].size} in group
+                        </button>
+                      );
+                    })()}
+                  </div>
                 </td>
                 <td className="px-3 py-2.5">
                   <ConfidenceBadge score={m.confidence_score} size="sm" />
@@ -211,7 +215,8 @@ export function MappingTable({
               {expandedRow === m.id && (
                 <tr>
                   <td colSpan={7} className="bg-slate-50 px-6 py-4 dark:bg-slate-800/40">
-                    <div className="grid grid-cols-1 gap-6 text-xs md:grid-cols-2">
+                    {/* wrap-anywhere: long alternative fields, notes and sample values wrap instead of widening the table */}
+                    <div className="grid grid-cols-1 gap-6 text-xs wrap-anywhere md:grid-cols-2">
                       <div>
                         <h4 className="font-semibold text-slate-700 mb-2 dark:text-slate-300">
                           Top-5 Alternative Matches
@@ -335,17 +340,22 @@ export function MappingTable({
   );
 }
 
-/* Raw column name, labelled like the upload preview labels blank and repeated headers */
+/* Raw column name, labelled like the upload preview labels blank and repeated headers. */
 function RawColumnName({ name, columns }: { name: string; columns: ReadonlySet<string> }) {
   const label = storedColumnLabel(name, columns);
   return (
     <span
       title={label.text === name ? undefined : name}
-      className={label.placeholder ? 'italic text-slate-500 dark:text-slate-400' : undefined}
+      className={`${CAPPED_NAME} ${label.placeholder ? 'italic text-slate-500 dark:text-slate-400' : ''}`}
     >
       {label.text}
     </span>
   );
+}
+
+/* Matched or curator-entered target field */
+function FieldName({ name }: { name: string | null | undefined }) {
+  return name ? <span title={name}>{name}</span> : <span className="text-slate-400 italic">unmapped</span>;
 }
 
 /* Sortable header cell */
