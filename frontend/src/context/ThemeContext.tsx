@@ -27,7 +27,16 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(getInitialTheme);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
+    const root = document.documentElement;
+    const dark = theme === 'dark';
+    if (root.classList.contains('dark') !== dark) {
+      // Controls with colour transitions would otherwise fade for ~150 ms after
+      // the page has switched, leaving light boxes on a dark page.
+      root.classList.add('theme-switching');
+      root.classList.toggle('dark', dark);
+      void root.offsetHeight; // apply the new colours while transitions are off
+      root.classList.remove('theme-switching');
+    }
     try {
       localStorage.setItem('theme', theme);
     } catch {

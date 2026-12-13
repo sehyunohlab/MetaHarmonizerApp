@@ -390,6 +390,13 @@
   }
 }
 
+/* Set by ThemeContext for one style flush, so a theme switch applies at once. */
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
+}
+
 /* Dark-mode retint for the walkthrough's screenshot-style mock previews. The
    mocks use many nested light utilities; retinting them here (unlayered, so it
    beats Tailwind's utility layer) keeps the mock markup theme-agnostic. */
