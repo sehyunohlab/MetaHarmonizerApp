@@ -137,9 +137,9 @@ For each proposed mapping:
   include a note.
 
 **Accept** and **Reject** keep a field you set with **Edit**, from the row
-buttons and from **Accept all** / **Reject all** alike: rejecting an edited
-mapping and accepting it again exports your edited field, not the original
-suggestion.
+buttons and from **Accept selected** / **Reject selected** alike: rejecting an
+edited mapping and accepting it again exports your edited field, not the
+original suggestion.
 
 Decisions are saved immediately. Accepted, rejected, and edited decisions are
 remembered for the curator so repeated columns can be prefilled or rejected on
@@ -159,8 +159,8 @@ look-alike columns together. Clicking a sortable header cycles through
 descending, ascending, and back to smart order. Missing values remain last.
 
 Use the row checkboxes or a look-alike group control to select several pending
-rows, then choose **Accept all** or **Reject all**. Batch actions leave the view
-on **Pending**.
+rows, then choose **Accept selected** or **Reject selected**. Batch actions
+leave the view on **Pending**.
 
 Keyboard shortcuts:
 

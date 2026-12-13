@@ -40,11 +40,11 @@ export function MappingReviewHeader({
               <span className="text-sm font-medium text-slate-600 dark:text-slate-300">{selectedCount} selected</span>
               <button onClick={() => onBatch('accepted')} className="btn bg-emerald-600 text-white btn-sm hover:bg-emerald-700">
                 <Check className="h-3.5 w-3.5" />
-                Accept all
+                Accept selected
               </button>
               <button onClick={() => onBatch('rejected')} className="btn-danger btn-sm">
                 <X className="h-3.5 w-3.5" />
-                Reject all
+                Reject selected
               </button>
             </>
           ) : null}
