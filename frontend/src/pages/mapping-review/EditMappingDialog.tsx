@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 
 type EditMappingDialogProps = {
@@ -19,6 +20,7 @@ export function EditMappingDialog({
   onCancel,
   onSubmit,
 }: EditMappingDialogProps) {
+  const id = useId();
   return (
     <Dialog.Root
       open={editingId !== null}
@@ -35,46 +37,55 @@ export function EditMappingDialog({
           <Dialog.Description className="text-sm text-slate-500 dark:text-slate-400">
             Replace the proposed target field and optionally record why.
           </Dialog.Description>
-          <div>
-            <label className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
-              New field name
-            </label>
-            <input
-              value={editField}
-              onChange={(e) => onEditFieldChange(e.target.value)}
-              className="field"
-              placeholder="e.g. sex, age_years, body_site"
-              autoFocus
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
-              Note (optional)
-            </label>
-            <textarea
-              value={editNote}
-              onChange={(e) => onEditNoteChange(e.target.value)}
-              className="field"
-              rows={2}
-            />
-          </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={onCancel}
-              className="btn-secondary btn-sm"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={onSubmit}
-              disabled={!editField.trim()}
-              className="btn-primary btn-sm"
-            >
-              Save
-            </button>
-          </div>
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (editField.trim()) onSubmit();
+            }}
+          >
+            <div>
+              <label htmlFor={`${id}-field`} className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
+                New field name
+              </label>
+              <input
+                id={`${id}-field`}
+                value={editField}
+                onChange={(e) => onEditFieldChange(e.target.value)}
+                className="field"
+                placeholder="e.g. sex, age_years, body_site"
+                autoFocus
+              />
+            </div>
+            <div>
+              <label htmlFor={`${id}-note`} className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
+                Note (optional)
+              </label>
+              <textarea
+                id={`${id}-note`}
+                value={editNote}
+                onChange={(e) => onEditNoteChange(e.target.value)}
+                className="field"
+                rows={2}
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={onCancel}
+                className="btn-secondary btn-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!editField.trim()}
+                className="btn-primary btn-sm"
+              >
+                Save
+              </button>
+            </div>
+          </form>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

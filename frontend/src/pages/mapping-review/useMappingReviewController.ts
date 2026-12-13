@@ -183,14 +183,19 @@ export function useMappingReviewController() {
       toast.error('Failed to reject mapping');
     }
   };
+  // Enter in the edit form submits it, and a held Enter repeats: save once at a time.
+  const editSaving = useRef(false);
   const handleEditSubmit = async () => {
-    if (editingId === null) return;
+    if (editingId === null || editSaving.current) return;
+    editSaving.current = true;
     try {
       const m = await editMapping(editingId, editField, editNote, remember);
       updateMapping(m);
       closeEdit();
     } catch {
       toast.error('Failed to edit mapping');
+    } finally {
+      editSaving.current = false;
     }
   };
 
