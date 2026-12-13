@@ -10,7 +10,7 @@ import hashlib
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import federation_signing as fed_sig
@@ -258,14 +258,3 @@ async def set_import_status(
     imp.reviewed_at = datetime.now(timezone.utc)
     await db.flush()
     return _import_to_dict(imp)
-
-
-async def count_pending(db: AsyncSession) -> int:
-    return int(
-        await db.scalar(
-            select(func.count())
-            .select_from(FederationImport)
-            .where(FederationImport.status == "pending")
-        )
-        or 0
-    )

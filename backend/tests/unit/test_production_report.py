@@ -293,12 +293,6 @@ def test_reclaim_escalates_when_still_above_threshold(tmp_path: Path, monkeypatc
     assert check["filesystem"]["used_percent"] == 62.0
 
 
-def test_systemd_timestamp_age():
-    now = datetime(2026, 8, 15, 13, 0, tzinfo=timezone.utc)
-    assert production_report.timestamp_age_hours("Fri 2026-08-14 01:00:00 UTC", now=now) == 36
-    assert production_report.timestamp_age_hours("n/a", now=now) is None
-
-
 def test_backup_success_marker_age(tmp_path: Path):
     marker = tmp_path / "last-success"
     assert production_report.file_age_hours(marker) is None

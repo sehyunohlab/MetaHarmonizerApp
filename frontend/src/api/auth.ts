@@ -191,10 +191,6 @@ export async function bootstrapSession(): Promise<User | null> {
     return bootstrapInFlight;
 }
 
-export async function getMe(): Promise<User> {
-    return apiFetch<User>('/auth/me');
-}
-
 export async function logout(): Promise<void> {
     await apiFetch('/auth/logout', { method: 'POST', json: false });
     // Only after the server signed out: until then its refresh cookie (and a

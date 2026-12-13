@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any
 
 
-GIB = 1024**3
 COMPOSE_FILES = ("docker-compose.yml", "docker-compose.prod.yml")
 CORE_SERVICES = ("api", "worker", "postgres", "redis")
 KB_KEYS = ("ENGINE_CACHE_VOLUME", "CORPUS_DATA_VOLUME", "HF_CACHE_VOLUME")
@@ -407,17 +406,6 @@ def assess(check: dict[str, Any], *, require_backup: bool, disk_warning_streak: 
             "minutes; checks resumed.",
         )
     return issues
-
-
-def timestamp_age_hours(value: str, *, now: datetime | None = None) -> float | None:
-    if not value or value == "n/a":
-        return None
-    try:
-        parsed = datetime.strptime(value, "%a %Y-%m-%d %H:%M:%S %Z").replace(tzinfo=timezone.utc)
-    except ValueError:
-        return None
-    current = now or datetime.now(timezone.utc)
-    return max((current - parsed).total_seconds() / 3600, 0.0)
 
 
 def volume_size(volume: str) -> int:

@@ -109,12 +109,6 @@ export interface JobProgress {
     result?: { columns: number; rows: number; ontology_values: number };
 }
 
-export interface HarmonizationResults {
-    study: Study;
-    mappings: Mapping[];
-    total: number;
-}
-
 export interface OntologySearchResult {
     term: string;
     ontology_id: string;

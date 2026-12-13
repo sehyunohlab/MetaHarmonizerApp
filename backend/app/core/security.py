@@ -43,10 +43,6 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
 
 
-def needs_rehash(hashed: str) -> bool:
-    return _ph.check_needs_rehash(hashed)
-
-
 # ── Access tokens ────────────────────────────────────────────────────────────
 def create_access_token(
     *,

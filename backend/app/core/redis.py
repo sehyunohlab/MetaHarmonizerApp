@@ -27,10 +27,3 @@ def get_redis() -> redis.Redis:
             socket_timeout=3,
         )
     return _client
-
-
-async def close_redis() -> None:
-    global _client
-    if _client is not None:
-        await _client.aclose()
-        _client = None

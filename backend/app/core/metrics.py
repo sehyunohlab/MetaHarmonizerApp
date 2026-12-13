@@ -3,14 +3,14 @@ Prometheus metrics (spec §6.6) — the four golden signals + auth failures.
 
 A lightweight middleware records request latency/traffic/errors. The counters
 are exposed at an admin-scoped ``GET /metrics`` (see app.routers.health). Other
-modules bump ``AUTH_FAILURES`` / ``QUEUE_DEPTH`` directly.
+modules bump ``AUTH_FAILURES`` directly.
 """
 
 from __future__ import annotations
 
 import time
 
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
@@ -34,7 +34,6 @@ REQUEST_ERRORS = Counter(
 
 # ── Auxiliary signals ─────────────────────────────────────────────────────────
 AUTH_FAILURES = Counter("auth_failures_total", "Failed authentication attempts.")
-QUEUE_DEPTH = Gauge("job_queue_depth", "Pending jobs in the queue.")
 
 
 def _route_template(request: Request) -> str:

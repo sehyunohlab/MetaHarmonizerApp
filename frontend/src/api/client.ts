@@ -6,7 +6,6 @@ import type {
     AuditEvent,
     ExportPreview,
     ExportPreviewQuery,
-    HarmonizationResults,
     HarmonizeAccepted,
     Mapping,
     OntologyMapping,
@@ -77,14 +76,6 @@ export async function listStudies(): Promise<Study[]> {
     return request<Study[]>(`${BASE}/studies`);
 }
 
-export async function getStudy(id: string): Promise<Study> {
-    return request<Study>(`${BASE}/studies/${id}`);
-}
-
-export async function deleteStudy(id: string): Promise<void> {
-    await request<void>(`${BASE}/studies/${id}`, { method: 'DELETE' });
-}
-
 export async function completeStudy(id: string): Promise<Study> {
     return request<Study>(`${BASE}/studies/${id}/complete`, { method: 'POST' });
 }
@@ -104,19 +95,6 @@ export interface HarmonizeOptions {
     ontologyColumns?: string[];
     /** Disable outbound NCI EVS REST lookups for this run (local cache only). */
     noEgress?: boolean;
-}
-
-export interface TargetSchema {
-    id: number;
-    label: string;
-    is_current: boolean;
-    source_path?: string;
-    created_at?: string | null;
-}
-
-/** Registered target schemas the curator can map an upload against. */
-export async function listTargetSchemas(): Promise<TargetSchema[]> {
-    return request<TargetSchema[]>(`${BASE}/schema-versions`);
 }
 
 export interface EngineTargetSchema {
@@ -148,12 +126,6 @@ export async function uploadAndHarmonize(
         method: 'POST',
         body: form,
     });
-}
-
-export async function getHarmonizationResults(
-    jobId: string,
-): Promise<HarmonizationResults> {
-    return request<HarmonizationResults>(`${BASE}/harmonize/${jobId}`);
 }
 
 /* ---------- Mappings ---------- */
