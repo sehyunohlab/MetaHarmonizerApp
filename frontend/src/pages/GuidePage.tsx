@@ -878,7 +878,7 @@ export default function GuidePage() {
           </div>
 
           {/* Main 12-col pinned single-step canvas */}
-          <div className="grid gap-4 lg:grid-cols-12 lg:items-center">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-center">
             {/* Left vertical step rail with animated timeline progress spine (desktop) */}
             <nav
               aria-label="Guide steps"
@@ -987,7 +987,7 @@ export default function GuidePage() {
                 className="will-change-transform"
               >
                 <Card className="overflow-hidden">
-                  <CardBody className="grid gap-4 p-3.5 sm:p-4 lg:grid-cols-12 lg:items-center">
+                  <CardBody className="grid grid-cols-1 gap-4 p-3.5 sm:p-4 lg:grid-cols-12 lg:items-center">
                     {/* Narrative & numbered callout legend (5 cols) */}
                     <div className="space-y-2.5 lg:col-span-5">
                       <div className="flex items-start gap-2.5">
