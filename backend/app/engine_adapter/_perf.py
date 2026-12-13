@@ -1,5 +1,5 @@
 """
-Performance and no-egress patches for the upstream ``metaharmonizer`` engine.
+Performance patches for the upstream ``metaharmonizer`` engine.
 
 This module lives inside ``engine_adapter/`` — the ONLY place the project is
 allowed to import ``metaharmonizer`` (enforced by
@@ -7,28 +7,24 @@ allowed to import ``metaharmonizer`` (enforced by
 
 Upstream ``metaharmonizer`` (>= 4552be2f) natively caches ``SentenceTransformer``
 instances via ``metaharmonizer.utils.model_loader.load_sentence_transformer_cached``.
-This module handles two additional runtime concerns for ``NCIClientSync``:
+This module adds a **persistent shared NCI EVS cache**: upstream keeps NCI EVS
+lookups in per-instance dicts discarded on engine rebuild. We share
+process-wide dicts backed by Redis (with a local JSON fallback) so common
+clinical values are fetched at most once across studies and restarts.
 
-1. **Persistent shared NCI EVS cache.** Upstream keeps NCI EVS lookups in
-   per-instance dicts discarded on engine rebuild. We share process-wide dicts
-   backed by Redis (with a local JSON fallback) so common clinical values are
-   fetched at most once across studies and restarts.
-
-2. **Strict no-egress / offline mode.** When ``NCI_OFFLINE_ONLY=true`` or a
-   per-run ``nci_offline_context(True)`` is active, cached NCI hits resolve
-   locally, cache misses make zero outbound HTTP calls, and misses are never
-   written as negative entries that would poison later online runs.
+No-egress runs (``NCI_OFFLINE_ONLY=true`` or a per-run ``no_egress``) need no
+patch: the adapter builds the engine with ``nci_ontology=False``, so the pinned
+engine creates no NCI EVS client at all.
 """
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 import json
 import logging
 import os
 import threading
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +45,6 @@ def _settings_optional():
 # ---------------------------------------------------------------------------
 _installed = False
 _install_lock = threading.Lock()
-_thread_state = threading.local()
 
 # Persistent, shared NCI EVS lookup cache.
 # Stored alongside the dashboard's other data assets. Kept separate from the
@@ -199,13 +194,8 @@ def save_nci_cache() -> None:
 
 
 def is_nci_offline() -> bool:
-    """True when outbound HTTP calls to the NCI EVS REST API are disabled.
-
-    Active when either the global setting ``NCI_OFFLINE_ONLY`` is enabled or a
-    per-run ``nci_offline_context(True)`` is active on the current worker thread.
-    """
-    if bool(getattr(_thread_state, "nci_offline", False)):
-        return True
+    """True when the global setting ``NCI_OFFLINE_ONLY`` disables outbound
+    calls to the NCI EVS REST API."""
     env_flag = os.getenv("NCI_OFFLINE_ONLY")
     if env_flag is not None and env_flag.strip().lower() in {"1", "true", "yes", "on"}:
         return True
@@ -213,27 +203,12 @@ def is_nci_offline() -> bool:
     return bool(cfg.nci_offline_only) if cfg is not None else False
 
 
-@contextmanager
-def nci_offline_context(enabled: bool = False) -> Iterator[None]:
-    """Scope per-run no-egress mode to the current thread."""
-    prev = getattr(_thread_state, "nci_offline", False)
-    _thread_state.nci_offline = bool(prev or enabled)
-    try:
-        yield
-    finally:
-        _thread_state.nci_offline = prev
-
-
 def _patch_nci_client() -> None:
-    from collections import defaultdict
-    from metaharmonizer.utils.ncit_match_utils import NCIClientSync, NCIT_DICT
+    from metaharmonizer.utils.ncit_match_utils import NCIClientSync
 
     if getattr(NCIClientSync, "_mh_cache_patched", False):
         return
     orig_init = NCIClientSync.__init__
-    orig_get_json = NCIClientSync._get_json
-    orig_classify_code = NCIClientSync.classify_code
-    orig_map_value_to_schema = NCIClientSync.map_value_to_schema
 
     def patched_init(self, *args, **kwargs):
         orig_init(self, *args, **kwargs)
@@ -242,48 +217,7 @@ def _patch_nci_client() -> None:
         self.term2code = _nci_term2code
         self.code2category = _nci_code2category
 
-    def patched_get_json(self, url: str, params: dict):
-        if is_nci_offline() or getattr(self, "_mh_offline", False):
-            return None
-        return orig_get_json(self, url, params)
-
-    def patched_classify_code(self, code: str):
-        if not (is_nci_offline() or getattr(self, "_mh_offline", False)):
-            return orig_classify_code(self, code)
-        if code in self.code2category:
-            return self.code2category[code] or []
-        hits = [
-            catname
-            for root, catname in NCIT_DICT.items()
-            if code in self.desc_sets.get(root, ())
-        ]
-        if hits:
-            self.code2category[code] = hits
-        return hits
-
-    def patched_map_value_to_schema(self, values):
-        if not (is_nci_offline() or getattr(self, "_mh_offline", False)):
-            return orig_map_value_to_schema(self, values)
-        # Strict offline / no-egress mode: serve local/Redis cache hits only,
-        # never make outbound HTTP requests, and never write negative cache
-        # entries that would poison later online runs.
-        if isinstance(values, str):
-            values = [values]
-        hits: dict[str, list[str]] = defaultdict(list)
-        for value in values:
-            if not value or not isinstance(value, str):
-                continue
-            term_norm = self.normalize(value)
-            code = self.term2code.get(term_norm)
-            if code:
-                for cat in patched_classify_code(self, code):
-                    hits[cat].append(value)
-        return dict(hits)
-
     NCIClientSync.__init__ = patched_init
-    NCIClientSync._get_json = patched_get_json
-    NCIClientSync.classify_code = patched_classify_code
-    NCIClientSync.map_value_to_schema = patched_map_value_to_schema
     NCIClientSync._mh_cache_patched = True  # type: ignore[attr-defined]
 
 
@@ -291,7 +225,7 @@ def _patch_nci_client() -> None:
 # Public entry point
 # ---------------------------------------------------------------------------
 def install_patches() -> None:
-    """Idempotently install all engine performance + no-egress patches."""
+    """Idempotently install the shared NCI EVS cache patch."""
     global _installed
     if _installed:
         return

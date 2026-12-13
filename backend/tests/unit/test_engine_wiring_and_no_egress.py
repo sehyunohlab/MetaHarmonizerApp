@@ -172,33 +172,52 @@ def test_llm_match_suggests_fields_of_the_study_schema_version(tmp_path, monkeyp
     assert suggestions == [{"field": "custom_sex", "confidence": 0.9, "reasoning": "llm"}]
 
 
-def test_nci_offline_mode_serves_cache_without_egress_or_negative_poisoning(monkeypatch):
-    """In strict no-egress mode, cached NCI EVS hits resolve locally, misses
-    make zero outbound HTTP calls, and misses are NOT written as None entries."""
+def test_offline_runs_build_the_pinned_engine_without_its_nci_client(tmp_path, monkeypatch):
+    """No-egress needs no NCI client patch: offline runs pass
+    ``nci_ontology=False``, and with it off the pinned engine never creates the
+    NCI EVS client. If an engine bump breaks this, re-check no-egress."""
+    import inspect
+
+    import app.engine_adapter.metaharmonizer_impl as impl_mod
+    from app.engine_adapter import _schema_registry
+    from metaharmonizer.models.schema_mapper.engine import SchemaMapEngine
+
+    assert impl_mod._supports_nci_ontology_kwarg(SchemaMapEngine)
+    init_src = " ".join(inspect.getsource(SchemaMapEngine.__init__).split())
+    assert (
+        "self.nci_client = (NCIClientSync(root_fields=self.ontology_roots)"
+        " if self.nci_ontology else None)"
+    ) in init_src
+
+    monkeypatch.setattr(impl_mod, "__file__", str(tmp_path / "app" / "engine_adapter" / "x.py"))
+    monkeypatch.setattr(_schema_registry, "resolve", lambda _k: None)
+    monkeypatch.setattr(_perf, "install_patches", lambda: None)
+    built: list[object] = []
+
+    class FakeEngine:
+        def __init__(self, _csv_path, *_args, nci_ontology=None, **_kwargs):
+            built.append(nci_ontology)
+
+    monkeypatch.setattr(
+        impl_mod, "_require_pkg", lambda: types.SimpleNamespace(SchemaMapEngine=FakeEngine)
+    )
+    adapter = MetaHarmonizerAdapter(mode="manual")
+    adapter._engine_for("study.csv", "cbio", nci_offline=True)
+    adapter._engine_for("study.csv", "cbio", nci_offline=False)
+
+    assert built == [False, None]
+
+
+def test_nci_clients_share_the_process_wide_cache(monkeypatch):
     from metaharmonizer.utils.ncit_match_utils import NCIClientSync
 
+    monkeypatch.setattr(NCIClientSync, "__init__", NCIClientSync.__init__)
+    monkeypatch.setattr(NCIClientSync, "_mh_cache_patched", False, raising=False)
     _perf._patch_nci_client()
-    monkeypatch.setattr(_perf, "_nci_term2code", {"melanoma": "C3224"})
-    monkeypatch.setattr(_perf, "_nci_code2category", {})
 
     client = NCIClientSync()
-    called_http = []
-
-    def fail_http(*_args, **_kwargs):
-        called_http.append(True)
-        raise AssertionError("Outbound HTTP call must not occur in no-egress mode")
-
-    monkeypatch.setattr(client.session, "get", fail_http)
-
-    with _perf.nci_offline_context(True):
-        assert _perf.is_nci_offline() is True
-        assert client._get_json("https://api-evsrest.nci.nih.gov/api/v1/concept/search", {}) is None
-        hits = client.map_value_to_schema(["Melanoma", "BrandNewUncachedDisease"])
-
-    assert called_http == []
-    assert any("Melanoma" in vals for vals in hits.values())
-    # Cache miss must NOT have poisoned term2code with a permanent None entry.
-    assert "brandnewuncacheddisease" not in client.term2code
+    assert client.term2code is _perf._nci_term2code
+    assert client.code2category is _perf._nci_code2category
 
 
 def test_warm_model_uses_upstream_cached_loader(monkeypatch):

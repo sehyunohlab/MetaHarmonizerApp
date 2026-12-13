@@ -56,9 +56,8 @@ class Settings(BaseSettings):
     # is flagged for review ("pending"). Env-tunable per the spec's auto-accept /
     # flag-for-review bands (configurable via env var + restart).
     auto_accept_threshold: float = 0.9
-    # Strict no-egress / offline mode for NCI EVS REST lookups during Stage-2
-    # schema mapping: serves cached local/Redis hits and never makes outbound
-    # HTTP calls to api-evsrest.nci.nih.gov.
+    # Strict no-egress for Stage-2 schema mapping: every run builds the engine
+    # with its NCI EVS matcher off, so it never calls api-evsrest.nci.nih.gov.
     nci_offline_only: bool = False
     gemini_api_key: str | None = None
     umls_api_key: str | None = None

@@ -373,8 +373,7 @@ class MetaHarmonizerAdapter:
                 schema_version_path=schema_version_path,
                 nci_offline=effective_offline,
             )
-            with _perf.nci_offline_context(effective_offline):
-                raw = engine.run_schema_mapping()
+            raw = engine.run_schema_mapping()
         # Persist new NCI EVS lookups so later studies reuse them (skipped when
         # offline since no remote calls were made).
         if not effective_offline:

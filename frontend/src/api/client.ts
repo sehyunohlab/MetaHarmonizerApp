@@ -93,7 +93,7 @@ export interface HarmonizeOptions {
     targetSchema?: string;
     /** Column allow-list that scopes the ontology pass (required for 'ontology'). */
     ontologyColumns?: string[];
-    /** Disable outbound NCI EVS REST lookups for this run (local cache only). */
+    /** Turn the NCI EVS matcher off for this run (no outbound NCI EVS lookups). */
     noEgress?: boolean;
 }
 

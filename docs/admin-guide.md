@@ -151,10 +151,10 @@ FAISS/SQLite knowledge base. During Stage-2 schema mapping, live lookups against
 the public NCI EVS REST API (`api-evsrest.nci.nih.gov`) are disabled by default
 in the latest engine (`def79159`) and can be strictly blocked at two levels:
 
-- **Instance-wide (`NCI_OFFLINE_ONLY=true`)**: serves local/Redis cached NCI
-  EVS hits only and prevents any outbound HTTP requests to NCI EVS across every
-  run (and skips startup NCI cache warming). The Upload UI reflects this status
-  automatically.
+- **Instance-wide (`NCI_OFFLINE_ONLY=true`)**: turns the engine's NCI EVS
+  matcher off for every run, so no request reaches NCI EVS (cached NCI hits
+  are not used either), and skips startup NCI cache warming. The Upload UI
+  reflects this status automatically.
 - **Per-run (`no_egress=true` / Upload UI toggle)**: curators can opt into
   strict no-egress mode per study even on instances where global offline mode is
   not enforced.
