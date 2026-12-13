@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 /**
- * Smoothly counts from 0 to `value` once it mounts (and on value change),
- * using a requestAnimationFrame ease-out. Respects reduced-motion settings.
+ * Smoothly counts to `value` using a requestAnimationFrame ease-out: from 0 on
+ * mount, then from the number currently shown whenever `value` changes, so a
+ * refetch continues the count instead of restarting it. Respects reduced-motion
+ * settings.
  */
 export default function AnimatedNumber({
   value,
@@ -17,25 +22,26 @@ export default function AnimatedNumber({
   suffix?: string;
   prefix?: string;
 }) {
-  const [display, setDisplay] = useState(0);
+  const [display, setDisplay] = useState(() => (prefersReducedMotion() ? value : 0));
+  const shown = useRef(display);
   const frame = useRef<number>();
 
   useEffect(() => {
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) {
+    if (prefersReducedMotion()) {
+      shown.current = value;
       setDisplay(value);
       return;
     }
 
     const start = performance.now();
-    const from = 0;
+    // A non-finite value (e.g. a missing metric) must not poison later counts.
+    const from = Number.isFinite(shown.current) ? shown.current : 0;
 
     const tick = (now: number) => {
       const t = Math.min((now - start) / duration, 1);
       const eased = 1 - Math.pow(1 - t, 3); // ease-out cubic
-      setDisplay(from + (value - from) * eased);
+      shown.current = from + (value - from) * eased;
+      setDisplay(shown.current);
       if (t < 1) frame.current = requestAnimationFrame(tick);
     };
 

@@ -87,20 +87,22 @@
 
   --background-size-grid: 28px 28px;
 
-  --animate-fade-in: fade-in 0.3s ease-out both;
+  --animate-fade-in: fade-in 0.18s cubic-bezier(0.23, 1, 0.32, 1) backwards;
   --animate-fade-in-fast: fade-in-fast 0.2s ease-out both;
   --animate-float: float 6s ease-in-out infinite;
   --animate-pop-in: pop-in 0.2s ease-out both;
   --animate-slide-in-x: slide-in-x 0.18s ease-out both;
 
+  /* Entrance for menus, tooltips and the auth card. It grows from the
+     element's transform-origin (menus set theirs to the trigger corner). */
   @keyframes fade-in {
     from {
       opacity: 0;
-      transform: translateY(6px);
+      transform: scale(0.97);
     }
     to {
       opacity: 1;
-      transform: translateY(0);
+      transform: scale(1);
     }
   }
   @keyframes fade-in-fast {
@@ -133,7 +135,7 @@
   @keyframes slide-in-x {
     from {
       opacity: 0;
-      transform: translateX(12px);
+      transform: translateX(var(--slide-in-from, 12px));
     }
     to {
       opacity: 1;
@@ -307,6 +309,9 @@
       rgb(255 255 255 / 0) 100%
     );
     animation: skeleton-shimmer 1.4s ease-in-out infinite;
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
   }
   html.dark &::after {
     --skeleton-shimmer-opacity: 0.08;
@@ -359,9 +364,11 @@
 }
 
 @layer components {
+  /* Animates `translate`, the property -translate-x-full sets in Tailwind v4,
+     so the band sweeps from -100% to 100% instead of the two composing. */
   @keyframes skeleton-shimmer {
     100% {
-      transform: translateX(100%);
+      translate: 100% 0;
     }
   }
   @keyframes job-progress-indeterminate {
@@ -372,6 +379,22 @@
       transform: translateX(300%);
     }
   }
+}
+
+/* Reduced motion keeps the entrance fades but drops their movement. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --animate-fade-in: var(--animate-fade-in-fast);
+    --animate-pop-in: var(--animate-fade-in-fast);
+    --animate-slide-in-x: var(--animate-fade-in-fast);
+  }
+}
+
+/* Set by ThemeContext for one style flush, so a theme switch applies at once. */
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
 }
 
 /* Dark-mode retint for the walkthrough's screenshot-style mock previews. The

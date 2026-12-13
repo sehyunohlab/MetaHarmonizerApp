@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
-import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
-import { motion, useScroll, useSpring } from 'framer-motion';
+import * as Dialog from '@radix-ui/react-dialog';
+import { motion, useReducedMotion, useScroll, useSpring } from 'framer-motion';
 import {
   ArrowDown,
   ArrowLeft,
@@ -37,6 +37,7 @@ import { useTour } from '../components/Walkthrough';
 import { TARGET_SCHEMA_GUIDES } from '../components/SchemaGuideData';
 import { useAutoAcceptThreshold } from '../hooks/queries';
 import { withAutoAccept } from '../lib/confidence';
+import { scrollLockHolds, stepForProgress, type ScrollLock } from '../lib/guideScroll';
 import stepUploadImg from '../assets/guide/step-upload.webp';
 import stepConfigureImg from '../assets/guide/step-configure.webp';
 import stepSchemaImg from '../assets/guide/step-schema.webp';
@@ -629,23 +630,34 @@ function AnnotatedScreenshot({
   step,
   activeNum,
   onHoverNum,
+  images = [step],
 }: {
   step: GuideStep;
   activeNum: number | null;
   onHoverNum: (num: number | null) => void;
+  /** Screenshots to keep mounted; only `step`'s is visible. Switching steps then
+   *  shows an already-decoded image instead of a new one that paints late. */
+  images?: GuideStep[];
 }) {
   return (
     <div className="bg-slate-100/80 p-2 dark:bg-slate-800/60">
       <div className="relative select-none rounded-lg shadow-2xs">
-        <img
-          src={step.image}
-          alt={step.imageAlt}
-          width={1280}
-          height={800}
-          decoding="async"
-          fetchPriority={step.id === 'step-upload' ? 'high' : 'auto'}
-          className="block h-auto w-full rounded-lg"
-        />
+        {images.map((s) => (
+          <img
+            key={s.id}
+            src={s.image}
+            alt={s.imageAlt}
+            width={1280}
+            height={800}
+            decoding="sync"
+            fetchPriority={s.id === 'step-upload' ? 'high' : 'auto'}
+            className={
+              s.id === step.id
+                ? 'block h-auto w-full rounded-lg'
+                : 'invisible absolute inset-0 h-full w-full rounded-lg'
+            }
+          />
+        ))}
         {step.annotations.map((ann) => {
           const style = COLOR_STYLES[ann.color];
           const isActive = activeNum === ann.num;
@@ -696,14 +708,16 @@ export default function GuidePage() {
   const { data: serverConfig } = useServerConfig();
   const tour = useTour();
   const autoAccept = useAutoAcceptThreshold();
+  const reduceMotion = useReducedMotion();
   const trackRef = useRef<HTMLDivElement>(null);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [direction, setDirection] = useState(1);
   const [hoveredNum, setHoveredNum] = useState<number | null>(null);
   const [zoomedStep, setZoomedStep] = useState<GuideStep | null>(null);
+  const [mountedImageIds, setMountedImageIds] = useState<ReadonlySet<string>>(() => new Set());
   const activeIndexRef = useRef(0);
-  // Suppresses intermediate scroll-spy ticks while smooth-scrolling to a clicked step.
-  const programmaticScrollUntilRef = useRef<number>(0);
+  const zoomButtonRef = useRef<HTMLButtonElement>(null);
+  // Set while smooth-scrolling to a clicked step, so the spy skips the steps it passes.
+  const scrollLockRef = useRef<ScrollLock | null>(null);
 
   // GPU-driven scroll progress (zero React re-renders per scroll pixel).
   const { scrollYProgress } = useScroll({
@@ -716,17 +730,16 @@ export default function GuidePage() {
     restDelta: 0.001,
   });
 
-  // Warm only the immediate next screenshot after idle so Step 01 LCP never
-  // competes with 6 off-screen images during initial load.
+  // Screenshots stay mounted once shown. The next one is mounted (hidden) only
+  // after idle so Step 01 LCP never competes with 6 off-screen images during
+  // initial load.
   useEffect(() => {
-    const nextImg = STEPS[activeIndex + 1]?.image || STEPS[activeIndex + 2]?.image;
-    if (!nextImg) return;
-    const warm = () => {
-      const img = new Image();
-      img.decoding = 'async';
-      img.src = nextImg;
-      img.decode?.().catch(() => {});
-    };
+    const keepMounted = (id: string) =>
+      setMountedImageIds((ids) => (ids.has(id) ? ids : new Set(ids).add(id)));
+    if (STEPS[activeIndex].image) keepMounted(STEPS[activeIndex].id);
+    const next = STEPS[activeIndex + 1]?.image ? STEPS[activeIndex + 1] : STEPS[activeIndex + 2];
+    if (!next?.image) return;
+    const warm = () => keepMounted(next.id);
     const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void });
     if (ric.requestIdleCallback) {
       const id = ric.requestIdleCallback(warm, { timeout: 1500 });
@@ -739,31 +752,37 @@ export default function GuidePage() {
   const selectIndex = useCallback((nextIdx: number) => {
     const clamped = Math.max(0, Math.min(STEPS.length - 1, nextIdx));
     if (clamped !== activeIndexRef.current) {
-      setDirection(clamped > activeIndexRef.current ? 1 : -1);
       activeIndexRef.current = clamped;
       setActiveIndex(clamped);
       setHoveredNum(null);
     }
   }, []);
 
-  // Only triggers a React state update when crossing into a different step (max 8 times total).
+  // Only triggers a React state update when crossing into a different step.
   useEffect(() => {
-    const cancelLock = () => {
-      programmaticScrollUntilRef.current = 0;
+    const releaseLock = () => {
+      scrollLockRef.current = null;
     };
-    window.addEventListener('wheel', cancelLock, { passive: true });
-    window.addEventListener('touchstart', cancelLock, { passive: true });
-
-    const unsub = scrollYProgress.on('change', (latest) => {
+    const syncStep = () => {
       if (window.innerWidth < 1024) return;
-      if (Date.now() < programmaticScrollUntilRef.current) return;
-      const idx = Math.round(latest * (STEPS.length - 1));
-      selectIndex(idx);
-    });
+      if (scrollLockHolds(scrollLockRef.current, window.scrollY, Date.now())) return;
+      scrollLockRef.current = null;
+      selectIndex(stepForProgress(scrollYProgress.get(), STEPS.length, activeIndexRef.current));
+    };
+    const onScrollEnd = () => {
+      releaseLock();
+      syncStep();
+    };
+    window.addEventListener('wheel', releaseLock, { passive: true });
+    window.addEventListener('touchstart', releaseLock, { passive: true });
+    window.addEventListener('scrollend', onScrollEnd);
+
+    const unsub = scrollYProgress.on('change', syncStep);
     return () => {
       unsub();
-      window.removeEventListener('wheel', cancelLock);
-      window.removeEventListener('touchstart', cancelLock);
+      window.removeEventListener('wheel', releaseLock);
+      window.removeEventListener('touchstart', releaseLock);
+      window.removeEventListener('scrollend', onScrollEnd);
     };
   }, [scrollYProgress, selectIndex]);
 
@@ -776,20 +795,20 @@ export default function GuidePage() {
         const trackTop = window.scrollY + rect.top;
         const scrollable = Math.max(1, rect.height - window.innerHeight);
         const targetY = trackTop + (clamped / Math.max(1, STEPS.length - 1)) * scrollable;
-        programmaticScrollUntilRef.current = Date.now() + 650;
-        window.scrollTo({ top: targetY, behavior: 'smooth' });
+        // Smooth-scroll length varies by browser, so the lock lasts until the
+        // target or scrollend; the timeout only covers browsers without scrollend.
+        scrollLockRef.current = { targetY, until: Date.now() + 2000 };
+        window.scrollTo({ top: targetY, behavior: reduceMotion ? 'auto' : 'smooth' });
       }
     },
-    [selectIndex],
+    [selectIndex, reduceMotion],
   );
 
   // Keyboard step navigation (ArrowLeft/ArrowRight when no modal is open).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (zoomedStep) {
-        if (e.key === 'Escape') setZoomedStep(null);
-        return;
-      }
+      // Open overlays own the keyboard; Alt+Arrow is browser Back/Forward.
+      if (zoomedStep || tour.open || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'ArrowRight') {
         e.preventDefault();
@@ -801,7 +820,7 @@ export default function GuidePage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [zoomedStep, goToStep]);
+  }, [zoomedStep, tour.open, goToStep]);
 
   const step = STEPS[activeIndex];
   const StepIcon = step.icon;
@@ -878,7 +897,7 @@ export default function GuidePage() {
           </div>
 
           {/* Main 12-col pinned single-step canvas */}
-          <div className="grid gap-4 lg:grid-cols-12 lg:items-center">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-center">
             {/* Left vertical step rail with animated timeline progress spine (desktop) */}
             <nav
               aria-label="Guide steps"
@@ -977,17 +996,11 @@ export default function GuidePage() {
               </div>
             </nav>
 
-            {/* Animated single-step card — zero ghost stacking on rapid scroll */}
+            {/* Single-step card: stays mounted so a step change swaps content without a flash */}
             <div className="relative lg:col-span-10">
-              <motion.div
-                key={step.id}
-                initial={{ opacity: 0.35, y: direction >= 0 ? 10 : -10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                className="will-change-transform"
-              >
+              <div>
                 <Card className="overflow-hidden">
-                  <CardBody className="grid gap-4 p-3.5 sm:p-4 lg:grid-cols-12 lg:items-center">
+                  <CardBody className="grid grid-cols-1 gap-4 p-3.5 sm:p-4 lg:grid-cols-12 lg:items-center">
                     {/* Narrative & numbered callout legend (5 cols) */}
                     <div className="space-y-2.5 lg:col-span-5">
                       <div className="flex items-start gap-2.5">
@@ -1075,6 +1088,7 @@ export default function GuidePage() {
                           </div>
                           {step.kind !== 'engine-diagram' && (
                             <button
+                              ref={zoomButtonRef}
                               type="button"
                               onClick={() => setZoomedStep(step)}
                               className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium text-slate-500 transition hover:bg-slate-200/70 hover:text-primary-700 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-primary-300"
@@ -1085,18 +1099,20 @@ export default function GuidePage() {
                             </button>
                           )}
                         </div>
-                        {step.kind === 'engine-diagram' ? (
+                        {step.kind === 'engine-diagram' && (
                           <EngineCascadeDiagram
                             activeNum={hoveredNum}
                             onHoverNum={setHoveredNum}
                           />
-                        ) : (
+                        )}
+                        <div hidden={step.kind === 'engine-diagram'}>
                           <AnnotatedScreenshot
                             step={step}
+                            images={STEPS.filter((s) => s.image && (s.id === step.id || mountedImageIds.has(s.id)))}
                             activeNum={hoveredNum}
                             onHoverNum={setHoveredNum}
                           />
-                        )}
+                        </div>
                       </div>
 
                       {/* Subtle scroll / next-step hint */}
@@ -1104,7 +1120,7 @@ export default function GuidePage() {
                         <span className="hidden items-center gap-1 lg:inline-flex">
                           {activeIndex < STEPS.length - 1 ? (
                             <>
-                              <ArrowDown className="h-3 w-3 animate-bounce" />
+                              <ArrowDown className="h-3 w-3 animate-bounce motion-reduce:animate-none" />
                               Scroll down for Step {STEPS[activeIndex + 1].number} ({STEPS[activeIndex + 1].tabName})
                             </>
                           ) : (
@@ -1133,7 +1149,7 @@ export default function GuidePage() {
                     </div>
                   </CardBody>
                 </Card>
-              </motion.div>
+              </div>
             </div>
           </div>
         </div>
@@ -1278,61 +1294,63 @@ export default function GuidePage() {
       </div>
 
       {/* Lightbox zoom modal with interactive numbered highlights */}
-      {zoomedStep &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs animate-fade-in"
-            onClick={() => setZoomedStep(null)}
-          >
-            <div
-              className="w-full max-w-6xl overflow-hidden rounded-2xl border border-slate-700 bg-white shadow-2xl dark:bg-slate-900"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-2.5 dark:border-slate-800">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Step {zoomedStep.number} ({zoomedStep.tabName} tab) — {zoomedStep.caption}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setZoomedStep(null)}
-                  aria-label="Close zoomed screenshot"
-                  className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <div className="max-h-[82vh] overflow-auto bg-slate-50 p-3 dark:bg-slate-950">
-                <AnnotatedScreenshot
-                  step={zoomedStep}
-                  activeNum={hoveredNum}
-                  onHoverNum={setHoveredNum}
-                />
-                <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                  {zoomedStep.annotations.map((ann) => {
-                    const style = COLOR_STYLES[ann.color];
-                    return (
-                      <div
-                        key={ann.num}
-                        onMouseEnter={() => setHoveredNum(ann.num)}
-                        onMouseLeave={() => setHoveredNum(null)}
-                        className="flex cursor-pointer items-start gap-2 rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
-                      >
-                        <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-bold ${style.badge}`}>
-                          {ann.num}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="font-semibold text-slate-900 dark:text-slate-100">{ann.label}</p>
-                          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">{ann.detail}</p>
-                        </div>
-                      </div>
-                    );
-                  })}
+      {zoomedStep && (
+        <Dialog.Root open onOpenChange={(open) => !open && setZoomedStep(null)}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs animate-fade-in-fast">
+              <Dialog.Content
+                onCloseAutoFocus={(e) => {
+                  e.preventDefault();
+                  zoomButtonRef.current?.focus();
+                }}
+                className="w-full max-w-6xl animate-pop-in overflow-hidden rounded-2xl border border-slate-700 bg-white shadow-2xl focus:outline-hidden dark:bg-slate-900"
+              >
+                <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-2.5 dark:border-slate-800">
+                  <Dialog.Title className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Step {zoomedStep.number} ({zoomedStep.tabName} tab) — {zoomedStep.caption}
+                  </Dialog.Title>
+                  <button
+                    type="button"
+                    onClick={() => setZoomedStep(null)}
+                    aria-label="Close zoomed screenshot"
+                    className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
                 </div>
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
+                <div className="max-h-[82vh] overflow-auto bg-slate-50 p-3 dark:bg-slate-950">
+                  <AnnotatedScreenshot
+                    step={zoomedStep}
+                    activeNum={hoveredNum}
+                    onHoverNum={setHoveredNum}
+                  />
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    {zoomedStep.annotations.map((ann) => {
+                      const style = COLOR_STYLES[ann.color];
+                      return (
+                        <div
+                          key={ann.num}
+                          onMouseEnter={() => setHoveredNum(ann.num)}
+                          onMouseLeave={() => setHoveredNum(null)}
+                          className="flex cursor-pointer items-start gap-2 rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                        >
+                          <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-bold ${style.badge}`}>
+                            {ann.num}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-900 dark:text-slate-100">{ann.label}</p>
+                            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">{ann.detail}</p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </Dialog.Content>
+            </Dialog.Overlay>
+          </Dialog.Portal>
+        </Dialog.Root>
+      )}
     </div>
   );
 

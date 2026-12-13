@@ -1,4 +1,5 @@
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
 import {
   ArrowLeft,
   ArrowRight,
@@ -28,7 +29,7 @@ import type { Role } from '../api/types';
 
 function Frame({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-700 dark:bg-slate-900 dark:shadow-none">
+    <div className="h-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-700 dark:bg-slate-900 dark:shadow-none">
       <div className="flex items-center gap-1.5 border-b border-slate-100 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/60">
         <span className="h-2 w-2 rounded-full bg-rose-300" />
         <span className="h-2 w-2 rounded-full bg-amber-300" />
@@ -428,102 +429,138 @@ export default function WalkthroughModal({
   }, [isGuest, userRole, guestLifetime]);
 
   const slides = useMemo(() => [...FEATURE_SLIDES, closingSlide], [closingSlide]);
+  // The showcase opens from several places without a Dialog.Trigger, so return
+  // focus to whatever opened it.
+  const [opener] = useState(() => document.activeElement);
+  const [direction, setDirection] = useState<1 | -1>(1);
+  const move = useCallback(
+    (delta: 1 | -1) => {
+      setDirection(delta);
+      setIdx((i) => Math.min(slides.length - 1, Math.max(0, i + delta)));
+    },
+    [slides.length, setIdx],
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       if (e.key === 'ArrowRight') {
         e.preventDefault();
-        setIdx((i) => Math.min(slides.length - 1, i + 1));
+        move(1);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        setIdx((i) => Math.max(0, i - 1));
-      } else if (e.key === 'Escape') {
-        finish();
+        move(-1);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [slides.length, finish, setIdx]);
+  }, [move]);
 
   const safeIdx = Math.min(idx, slides.length - 1);
   const slide = slides[safeIdx];
   const isLast = safeIdx === slides.length - 1;
-  const next = () => setIdx((i) => Math.min(slides.length - 1, i + 1));
-  const back = () => setIdx((i) => Math.max(0, i - 1));
+  const next = () => move(1);
+  const back = () => move(-1);
 
   return (
-    <div className="fixed inset-0 z-70 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-      <div className="w-[min(34rem,100%)] animate-pop-in rounded-3xl border border-slate-200 bg-white p-6 shadow-pop motion-reduce:animate-none dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className={`tour-icon grid h-10 w-10 shrink-0 place-items-center rounded-xl ${slide.tone}`}>
-              {slide.icon}
-            </span>
-            <div>
-              <h2 className="text-base font-bold leading-tight text-slate-900 dark:text-slate-100">{slide.title}</h2>
-              <p className="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">{slide.action}</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={finish}
-            aria-label="Close showcase"
-            className="-mr-1 -mt-1 shrink-0 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-300"
+    <Dialog.Root open onOpenChange={(open) => !open && finish()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-70 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <Dialog.Content
+            onPointerDownOutside={(e) => e.preventDefault()}
+            onCloseAutoFocus={(e) => {
+              e.preventDefault();
+              if (opener instanceof HTMLElement) opener.focus();
+            }}
+            className="max-h-full w-[min(34rem,100%)] animate-pop-in overflow-y-auto rounded-3xl border border-slate-200 bg-white p-6 shadow-pop focus:outline-hidden motion-reduce:animate-none dark:border-slate-800 dark:bg-slate-900 dark:shadow-none"
           >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div key={safeIdx} className="tour-visual mt-4 animate-slide-in-x motion-reduce:animate-none">
-          {slide.visual}
-        </div>
-
-        <div className="mt-5 flex items-center justify-between">
-          <div className="flex items-center gap-1">
-            {slides.map((_, i) => (
-              <button
-                key={i}
-                type="button"
-                aria-label={`Go to slide ${i + 1}`}
-                onClick={() => setIdx(i)}
-                className={`h-1.5 rounded-full transition-all ${
-                  i === safeIdx ? 'w-6 bg-primary-600' : 'w-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600'
-                }`}
-              />
-            ))}
-          </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={back}
-              disabled={safeIdx === 0}
-              className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-500 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back
-            </button>
-            {isLast ? (
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className={`tour-icon grid h-10 w-10 shrink-0 place-items-center rounded-xl ${slide.tone}`}>
+                  {slide.icon}
+                </span>
+                <div>
+                  <Dialog.Title className="text-base font-bold leading-tight text-slate-900 dark:text-slate-100">{slide.title}</Dialog.Title>
+                  <Dialog.Description className="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">{slide.action}</Dialog.Description>
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={finish}
-                className="flex items-center gap-1 rounded-lg bg-primary-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-primary-700"
+                aria-label="Close showcase"
+                className="-mr-1 -mt-1 shrink-0 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-300"
               >
-                Done
-                <ArrowRight className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" />
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={next}
-                className="flex items-center gap-1 rounded-lg bg-primary-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-primary-700"
-              >
-                Next
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
+            </div>
+
+            {/* Every visual shares one grid cell, so the card keeps the tallest
+                slide's height and Back/Next stay under the pointer. */}
+            <div className="mt-4 grid">
+              {slides.map((s, i) => (
+                <div
+                  key={i}
+                  style={i === safeIdx ? ({ '--slide-in-from': `${12 * direction}px` } as CSSProperties) : undefined}
+                  className={`tour-visual col-start-1 row-start-1 ${
+                    i === safeIdx ? 'animate-slide-in-x motion-reduce:animate-none' : 'invisible'
+                  }`}
+                >
+                  {s.visual}
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-5 flex items-center justify-between">
+              <div className="flex items-center gap-1">
+                {slides.map((_, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    aria-label={`Go to slide ${i + 1}`}
+                    onClick={() => {
+                      setDirection(i < safeIdx ? -1 : 1);
+                      setIdx(i);
+                    }}
+                    className={`h-1.5 rounded-full transition-all ${
+                      i === safeIdx ? 'w-6 bg-primary-600' : 'w-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600'
+                    }`}
+                  />
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={back}
+                  disabled={safeIdx === 0}
+                  className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-500 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Back
+                </button>
+                {isLast ? (
+                  <button
+                    type="button"
+                    onClick={finish}
+                    className="flex items-center gap-1 rounded-lg bg-primary-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-primary-700"
+                  >
+                    Done
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={next}
+                    className="flex items-center gap-1 rounded-lg bg-primary-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-primary-700"
+                  >
+                    Next
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </Dialog.Content>
+        </Dialog.Overlay>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
