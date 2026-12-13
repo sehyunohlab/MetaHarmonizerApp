@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { useReducedMotion } from 'framer-motion';
 import {
   BarChart,
   Bar,
@@ -49,6 +50,7 @@ export default function QualityDashboard() {
   const { studyId } = useParams<{ studyId: string }>();
   const navigate = useNavigate();
   const { theme } = useTheme();
+  const reduceMotion = useReducedMotion();
 
   const { data: metrics, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['quality', studyId],
@@ -138,7 +140,7 @@ export default function QualityDashboard() {
               <XAxis dataKey="bucket" tick={{ fontSize: 11 }} tickLine={false} axisLine={false} />
               <YAxis allowDecimals={false} tick={{ fontSize: 11 }} tickLine={false} axisLine={false} />
               <Tooltip cursor={{ fill: 'rgba(41,134,226,0.06)' }} content={<ChartTooltip />} />
-              <Bar dataKey="count" radius={[4, 4, 0, 0]}>
+              <Bar dataKey="count" radius={[4, 4, 0, 0]} isAnimationActive={!reduceMotion}>
                 {metrics.confidence_distribution.map((b, i) => (
                   <Cell key={i} fill={confColor(b.min_val)} />
                 ))}
@@ -151,7 +153,7 @@ export default function QualityDashboard() {
           <div className="flex items-center gap-4 text-white dark:text-slate-900">
             <ResponsiveContainer width="55%" height={200}>
               <PieChart>
-                <Pie data={stagePie} cx="50%" cy="50%" innerRadius={48} outerRadius={80} paddingAngle={2} dataKey="value">
+                <Pie data={stagePie} cx="50%" cy="50%" innerRadius={48} outerRadius={80} paddingAngle={2} dataKey="value" isAnimationActive={!reduceMotion}>
                   {stagePie.map((s, i) => (
                     <PieCell key={i} fill={s.color} stroke="currentColor" strokeWidth={2} />
                   ))}

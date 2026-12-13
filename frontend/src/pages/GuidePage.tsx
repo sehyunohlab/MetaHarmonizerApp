@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import { Link } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
-import { motion, useScroll, useSpring } from 'framer-motion';
+import { motion, useReducedMotion, useScroll, useSpring } from 'framer-motion';
 import {
   ArrowDown,
   ArrowLeft,
@@ -708,6 +708,7 @@ export default function GuidePage() {
   const { data: serverConfig } = useServerConfig();
   const tour = useTour();
   const autoAccept = useAutoAcceptThreshold();
+  const reduceMotion = useReducedMotion();
   const trackRef = useRef<HTMLDivElement>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [hoveredNum, setHoveredNum] = useState<number | null>(null);
@@ -797,10 +798,10 @@ export default function GuidePage() {
         // Smooth-scroll length varies by browser, so the lock lasts until the
         // target or scrollend; the timeout only covers browsers without scrollend.
         scrollLockRef.current = { targetY, until: Date.now() + 2000 };
-        window.scrollTo({ top: targetY, behavior: 'smooth' });
+        window.scrollTo({ top: targetY, behavior: reduceMotion ? 'auto' : 'smooth' });
       }
     },
-    [selectIndex],
+    [selectIndex, reduceMotion],
   );
 
   // Keyboard step navigation (ArrowLeft/ArrowRight when no modal is open).
@@ -1119,7 +1120,7 @@ export default function GuidePage() {
                         <span className="hidden items-center gap-1 lg:inline-flex">
                           {activeIndex < STEPS.length - 1 ? (
                             <>
-                              <ArrowDown className="h-3 w-3 animate-bounce" />
+                              <ArrowDown className="h-3 w-3 animate-bounce motion-reduce:animate-none" />
                               Scroll down for Step {STEPS[activeIndex + 1].number} ({STEPS[activeIndex + 1].tabName})
                             </>
                           ) : (
