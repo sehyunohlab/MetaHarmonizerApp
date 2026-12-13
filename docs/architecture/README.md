@@ -18,9 +18,7 @@
 
 - 🔧 [engine-system-design.md](engine-system-design.md) — the ML engine + adapter boundary (headline).
 - 🖥️ [dashboard-system-design.md](dashboard-system-design.md) — the dashboard services (headline).
-- 🧭 [workspace.dsl](workspace.dsl) — C4 model (Structurizr DSL: context, container, component, deployment).
-- 🔷 [architecture.d2](architecture.d2) — full D2 system diagram.
-- 📐 [architecture.drawio](architecture.drawio) — editable draw.io diagram for slides.
+- 🔷 [architecture.d2](architecture.d2) — full D2 system diagram, the one diagram source.
 
 ---
 
@@ -216,15 +214,14 @@ originally locked decisions still hold.
 
 ## 7. Diagram assets
 
+[architecture.d2](architecture.d2) is the one diagram source. The draw.io, Structurizr and
+detailed SVG copies were removed because they had drifted apart from it and from the code.
+
 | File | Tool | Renders |
 |---|---|---|
-| [architecture-overview.svg](../architecture-overview.svg) | SVG | Rendered system overview used in the README |
-| [system-overview.svg](system-overview.svg) | SVG | Detailed component and stack map |
-| [workspace.dsl](workspace.dsl) | Structurizr DSL | C4 Context / Container / Component / Deployment |
 | [architecture.d2](architecture.d2) | [D2](https://d2lang.com) | Full system diagram (clusters, flows, CI, monitoring) |
-| [architecture.drawio](architecture.drawio) | draw.io / diagrams.net | Editable, slide-ready diagram |
+| [architecture-overview.svg](../architecture-overview.svg) | SVG | Hand-drawn overview picture in the READMEs; update it with `architecture.d2` |
 | engine & dashboard `*.md` | Mermaid | Inline in the two system-design docs |
 
-**Render tips:** Mermaid renders in GitHub and VS Code (Markdown preview). D2: `d2 architecture.d2
-architecture.svg`. Structurizr: paste into [structurizr.com/dsl](https://structurizr.com/dsl) or run
-Structurizr Lite. draw.io: open directly in [app.diagrams.net](https://app.diagrams.net).
+**Render tips:** Mermaid renders in GitHub and VS Code (Markdown preview). D2:
+`d2 --layout=elk architecture.d2 architecture.svg`.

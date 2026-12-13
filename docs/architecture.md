@@ -228,8 +228,5 @@ an option, this document and the deployment guide are authoritative.
 
 | File | Format |
 |---|---|
-| [architecture-overview.svg](architecture-overview.svg) | Rendered system overview used above and in the README |
-| [system-overview.svg](architecture/system-overview.svg) | Detailed component and stack map |
-| [architecture.d2](architecture/architecture.d2) | D2 source for the full system diagram |
-| [architecture.drawio](architecture/architecture.drawio) | Editable draw.io diagram |
-| [workspace.dsl](architecture/workspace.dsl) | Structurizr C4 model |
+| [architecture.d2](architecture/architecture.d2) | D2 source for the full system diagram (the one diagram source) |
+| [architecture-overview.svg](architecture-overview.svg) | Overview picture used above and in the README; update it with the D2 source |

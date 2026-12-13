@@ -220,7 +220,7 @@ sequenceDiagram
     participant EA as EngineAdapter
     participant DB as Postgres
 
-    C->>CA: POST /api/v1/harmonize (CSV, Idempotency-Key)
+    C->>CA: POST /api/v1/harmonize (CSV)
     CA->>API: proxy
     API->>API: authz + size/row guard + backpressure check
     alt queue depth ≥ JOB_MAX_QUEUE_DEPTH
@@ -250,7 +250,8 @@ sequenceDiagram
     API-->>C: cBioPortal TSV / ZIP / report / labeled CSV
 ```
 
-**Resilience:** idempotency keys de-dupe retried uploads; backpressure returns `503 + Retry-After`
+**Resilience:** API clients can send `Idempotency-Key` to de-dupe retried uploads (the SPA does
+not); backpressure returns `503 + Retry-After`
 past `JOB_MAX_QUEUE_DEPTH`; rate limiting and idempotency **fail open** if Redis is unavailable;
 engine work runs off the event loop; job progress is process-agnostic (the worker stores a snapshot
 in Redis that any API process serves). Evidence: [core/settings.py](../../backend/app/core/settings.py),
@@ -352,4 +353,4 @@ flowchart TB
 
 *Companion documents:* [engine-system-design.md](engine-system-design.md) ·
 [README.md](README.md) (full discovery, model, review, ADRs, exec summary) ·
-C4 [workspace.dsl](workspace.dsl) · [architecture.d2](architecture.d2) · [architecture.drawio](architecture.drawio)
+[architecture.d2](architecture.d2)
