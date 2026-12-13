@@ -49,9 +49,8 @@ class Settings(BaseSettings):
     )
 
     # ── Engine ──────────────────────────────────────────────────────────────
-    engine_impl: Literal["metaharmonizer", "mock"] = "metaharmonizer"
-    method_model_yaml: str | None = None
-    llm_threshold: float = 0.5
+    # The adapter reads ENGINE_IMPL from the environment itself
+    # (app/engine_adapter/__init__.py).
     # Confidence at/above which a mapping is auto-accepted; below it the mapping
     # is flagged for review ("pending"). Env-tunable per the spec's auto-accept /
     # flag-for-review bands (configurable via env var + restart).
@@ -281,13 +280,6 @@ class Settings(BaseSettings):
     def llm_enabled(self) -> bool:
         """LLM (Gemini) features are available only when an API key is configured."""
         return bool(self.gemini_api_key)
-
-    @field_validator("llm_threshold")
-    @classmethod
-    def _threshold_range(cls, v: float) -> float:
-        if not 0.0 <= v <= 1.0:
-            raise ValueError("LLM_THRESHOLD must be between 0.0 and 1.0")
-        return v
 
     @field_validator("auto_accept_threshold")
     @classmethod
