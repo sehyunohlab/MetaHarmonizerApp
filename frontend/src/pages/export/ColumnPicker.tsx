@@ -95,15 +95,20 @@ export function ColumnPicker({
       }
     };
     const onViewportChange = () => updatePosition();
+    // Scrolling the column list doesn't move the panel; re-rendering every row
+    // on each list scroll event made long lists stutter.
+    const onScroll = (event: Event) => {
+      if (!panelRef.current?.contains(event.target as Node)) updatePosition();
+    };
     document.addEventListener('pointerdown', closeOnOutsidePointer);
     document.addEventListener('keydown', onKeyDown);
     window.addEventListener('resize', onViewportChange);
-    window.addEventListener('scroll', onViewportChange, true);
+    window.addEventListener('scroll', onScroll, true);
     return () => {
       document.removeEventListener('pointerdown', closeOnOutsidePointer);
       document.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onViewportChange);
-      window.removeEventListener('scroll', onViewportChange, true);
+      window.removeEventListener('scroll', onScroll, true);
     };
   }, [open, updatePosition]);
 
@@ -186,9 +191,13 @@ export function ColumnPicker({
               </button>
             </div>
 
-            {/* flex-1 + min-h-0 keeps search/actions/footer pinned while only the list scrolls */}
-            <fieldset className="mt-1 flex min-h-0 flex-1 flex-col min-w-0 border-t border-slate-100 pt-1 dark:border-slate-800">
-              <legend className="sr-only">Columns to show</legend>
+            {/* flex-1 + min-h-0 keeps search/actions/footer pinned while only the list scrolls.
+                A div, not a fieldset: Chrome doesn't pass a fieldset's height down, so the list never scrolled. */}
+            <div
+              role="group"
+              aria-label="Columns to show"
+              className="mt-1 flex min-h-0 min-w-0 flex-1 flex-col border-t border-slate-100 pt-1 dark:border-slate-800"
+            >
               {shown.length === 0 ? (
                 <p className="px-2 py-6 text-center text-xs text-slate-500 dark:text-slate-400">No columns match.</p>
               ) : (
@@ -231,7 +240,7 @@ export function ColumnPicker({
                   })}
                 </ul>
               )}
-            </fieldset>
+            </div>
 
             <p className="mt-1 shrink-0 border-t border-slate-100 px-2 pt-2 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
               {`${chosen.size.toLocaleString()} of ${columns.length.toLocaleString()} columns shown`}
