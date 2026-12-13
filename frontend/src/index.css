@@ -364,9 +364,11 @@
 }
 
 @layer components {
+  /* Animates `translate`, the property -translate-x-full sets in Tailwind v4,
+     so the band sweeps from -100% to 100% instead of the two composing. */
   @keyframes skeleton-shimmer {
     100% {
-      transform: translateX(100%);
+      translate: 100% 0;
     }
   }
   @keyframes job-progress-indeterminate {
