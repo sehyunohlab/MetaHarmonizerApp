@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
   ArrowLeft,
@@ -29,7 +29,7 @@ import type { Role } from '../api/types';
 
 function Frame({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-700 dark:bg-slate-900 dark:shadow-none">
+    <div className="h-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-700 dark:bg-slate-900 dark:shadow-none">
       <div className="flex items-center gap-1.5 border-b border-slate-100 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/60">
         <span className="h-2 w-2 rounded-full bg-rose-300" />
         <span className="h-2 w-2 rounded-full bg-amber-300" />
@@ -432,27 +432,35 @@ export default function WalkthroughModal({
   // The showcase opens from several places without a Dialog.Trigger, so return
   // focus to whatever opened it.
   const [opener] = useState(() => document.activeElement);
+  const [direction, setDirection] = useState<1 | -1>(1);
+  const move = useCallback(
+    (delta: 1 | -1) => {
+      setDirection(delta);
+      setIdx((i) => Math.min(slides.length - 1, Math.max(0, i + delta)));
+    },
+    [slides.length, setIdx],
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       if (e.key === 'ArrowRight') {
         e.preventDefault();
-        setIdx((i) => Math.min(slides.length - 1, i + 1));
+        move(1);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        setIdx((i) => Math.max(0, i - 1));
+        move(-1);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [slides.length, setIdx]);
+  }, [move]);
 
   const safeIdx = Math.min(idx, slides.length - 1);
   const slide = slides[safeIdx];
   const isLast = safeIdx === slides.length - 1;
-  const next = () => setIdx((i) => Math.min(slides.length - 1, i + 1));
-  const back = () => setIdx((i) => Math.max(0, i - 1));
+  const next = () => move(1);
+  const back = () => move(-1);
 
   return (
     <Dialog.Root open onOpenChange={(open) => !open && finish()}>
@@ -464,7 +472,7 @@ export default function WalkthroughModal({
               e.preventDefault();
               if (opener instanceof HTMLElement) opener.focus();
             }}
-            className="w-[min(34rem,100%)] animate-pop-in rounded-3xl border border-slate-200 bg-white p-6 shadow-pop focus:outline-hidden motion-reduce:animate-none dark:border-slate-800 dark:bg-slate-900 dark:shadow-none"
+            className="max-h-full w-[min(34rem,100%)] animate-pop-in overflow-y-auto rounded-3xl border border-slate-200 bg-white p-6 shadow-pop focus:outline-hidden motion-reduce:animate-none dark:border-slate-800 dark:bg-slate-900 dark:shadow-none"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
@@ -486,8 +494,20 @@ export default function WalkthroughModal({
               </button>
             </div>
 
-            <div key={safeIdx} className="tour-visual mt-4 animate-slide-in-x motion-reduce:animate-none">
-              {slide.visual}
+            {/* Every visual shares one grid cell, so the card keeps the tallest
+                slide's height and Back/Next stay under the pointer. */}
+            <div className="mt-4 grid">
+              {slides.map((s, i) => (
+                <div
+                  key={i}
+                  style={i === safeIdx ? ({ '--slide-in-from': `${12 * direction}px` } as CSSProperties) : undefined}
+                  className={`tour-visual col-start-1 row-start-1 ${
+                    i === safeIdx ? 'animate-slide-in-x motion-reduce:animate-none' : 'invisible'
+                  }`}
+                >
+                  {s.visual}
+                </div>
+              ))}
             </div>
 
             <div className="mt-5 flex items-center justify-between">
@@ -497,7 +517,10 @@ export default function WalkthroughModal({
                     key={i}
                     type="button"
                     aria-label={`Go to slide ${i + 1}`}
-                    onClick={() => setIdx(i)}
+                    onClick={() => {
+                      setDirection(i < safeIdx ? -1 : 1);
+                      setIdx(i);
+                    }}
                     className={`h-1.5 rounded-full transition-all ${
                       i === safeIdx ? 'w-6 bg-primary-600' : 'w-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600'
                     }`}

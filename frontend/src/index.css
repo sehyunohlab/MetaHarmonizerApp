@@ -135,7 +135,7 @@
   @keyframes slide-in-x {
     from {
       opacity: 0;
-      transform: translateX(12px);
+      transform: translateX(var(--slide-in-from, 12px));
     }
     to {
       opacity: 1;
