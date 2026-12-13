@@ -10,11 +10,13 @@
  *  cancelled upload simply disappears).
  */
 
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CheckCircle2, AlertCircle, Loader2, X, ArrowRight, Ban } from 'lucide-react';
 import { useJobs, type TrackedJob } from '../context/JobsContext';
 import { activeJobMessage } from '../lib/jobPresentation';
 import { Card } from './ui/Card';
+import ConfirmActionDialog from './ConfirmActionDialog';
 
 function relTime(ms: number): string {
     const s = Math.max(1, Math.round((Date.now() - ms) / 1000));
@@ -28,12 +30,18 @@ function relTime(ms: number): string {
 export default function JobsPanel() {
     const { jobs, cancel, dismiss, activeCount } = useJobs();
     const navigate = useNavigate();
+    const [cancelId, setCancelId] = useState<string | null>(null);
 
     // In-progress + failed runs only. Done runs are shown by the page's
     // "complete" card; cancelled runs are hidden.
     const visible = jobs.filter(
         (j) => j.phase === 'queued' || j.phase === 'processing' || j.phase === 'failed',
     );
+    // The confirmation closes by itself if the run finishes first.
+    const cancelTarget = visible.find((j) => j.studyId === cancelId && j.phase !== 'failed');
+    useEffect(() => {
+        if (cancelId && !cancelTarget) setCancelId(null);
+    }, [cancelId, cancelTarget]);
     if (visible.length === 0) return null;
 
     return (
@@ -55,12 +63,30 @@ export default function JobsPanel() {
                     <JobRow
                         key={job.studyId}
                         job={job}
-                        onCancel={() => cancel(job.studyId)}
+                        onCancel={() => setCancelId(job.studyId)}
                         onDismiss={() => dismiss(job.studyId)}
                         onReview={() => navigate(`/review/${job.studyId}`)}
                     />
                 ))}
             </ul>
+            <ConfirmActionDialog
+                open={cancelTarget !== undefined}
+                onOpenChange={(open) => !open && setCancelId(null)}
+                title="Cancel this harmonization?"
+                description={
+                    <p>
+                        <span className="font-semibold">{cancelTarget?.studyName}</span> stops processing and is
+                        marked cancelled. To harmonize it later, upload the file again.
+                    </p>
+                }
+                cancelLabel="Keep running"
+                confirmLabel="Cancel run"
+                destructive
+                onConfirm={() => {
+                    if (cancelTarget) void cancel(cancelTarget.studyId);
+                    setCancelId(null);
+                }}
+            />
         </Card>
     );
 }
@@ -98,6 +124,7 @@ function JobRow({
                         type="button"
                         onClick={onCancel}
                         title="Cancel"
+                        aria-label={`Cancel harmonization of ${job.studyName}`}
                         className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15 dark:hover:text-rose-400"
                     >
                         <Ban className="h-4 w-4" />
