@@ -21,6 +21,7 @@ import pandas as pd
 import pytest
 from fastapi import HTTPException
 
+from app.core import limits
 from app.core.errors import AuthError
 from app.core.settings import Settings
 from app.repositories import audit as audit_repo
@@ -265,12 +266,12 @@ async def test_anonymous_creation_cap_returns_429_when_ip_exceeds_hourly_limit(m
         client=types.SimpleNamespace(host="127.0.0.1"),
     )
     monkeypatch.setattr(
-        auth_router, "get_redis", lambda: FakeRedis(auth_router.settings.anonymous_sessions_per_ip_per_hour)
+        limits, "get_redis", lambda: FakeRedis(auth_router.settings.anonymous_sessions_per_ip_per_hour)
     )
     await auth_router._enforce_anonymous_creation_cap(req)
 
     monkeypatch.setattr(
-        auth_router, "get_redis", lambda: FakeRedis(auth_router.settings.anonymous_sessions_per_ip_per_hour + 1)
+        limits, "get_redis", lambda: FakeRedis(auth_router.settings.anonymous_sessions_per_ip_per_hour + 1)
     )
     with pytest.raises(HTTPException) as exc:
         await auth_router._enforce_anonymous_creation_cap(req)

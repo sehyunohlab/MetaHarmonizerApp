@@ -126,6 +126,31 @@ async def _client_id(
     return f"ip:{ip}", "anon"
 
 
+def _add_window_hit(pipe, key: str, window: int, now: float) -> None:
+    """Queue one hit on ``key``'s sliding window; the pipeline's third result
+    is then the number of hits inside the window."""
+    pipe.zremrangebyscore(key, 0, now - window)
+    # Member must be globally unique per request. Using id(request)
+    # is unsafe: CPython reuses the address of a freed Request across
+    # sequential calls and time.time() has coarse resolution on some
+    # platforms, so {now}:{id(request)} can collide and make zadd
+    # overwrite an existing member — under-counting the window and
+    # letting callers exceed the limit (fails open). A uuid4 token
+    # guarantees each request adds a distinct member.
+    pipe.zadd(key, {f"{now}:{uuid.uuid4().hex}": now})
+    pipe.zcard(key)
+    pipe.expire(key, window)
+
+
+async def sliding_window_count(key: str, window: int) -> int:
+    """Record one hit on ``key``'s sliding window and return the hits in it.
+    Raises if Redis is unavailable; callers decide to fail open."""
+    async with get_redis().pipeline(transaction=True) as pipe:
+        _add_window_hit(pipe, key, window, time.time())
+        results = await pipe.execute()
+    return int(results[2])
+
+
 class RateLimitMiddleware(BaseHTTPMiddleware):
     def __init__(self, app, api_token_owner: ApiTokenOwner | None = None) -> None:
         super().__init__(app)
@@ -163,17 +188,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         try:
             r = get_redis()
             async with r.pipeline(transaction=True) as pipe:
-                pipe.zremrangebyscore(key, 0, now - window)
-                # Member must be globally unique per request. Using id(request)
-                # is unsafe: CPython reuses the address of a freed Request across
-                # sequential calls and time.time() has coarse resolution on some
-                # platforms, so {now}:{id(request)} can collide and make zadd
-                # overwrite an existing member — under-counting the window and
-                # letting callers exceed the limit (fails open). A uuid4 token
-                # guarantees each request adds a distinct member.
-                pipe.zadd(key, {f"{now}:{uuid.uuid4().hex}": now})
-                pipe.zcard(key)
-                pipe.expire(key, window)
+                _add_window_hit(pipe, key, window, now)
                 if is_auth:
                     pipe.zremrangebyscore(
                         ACTIVE_USERS_KEY, 0, now - ACTIVE_USERS_WINDOW_SECONDS
