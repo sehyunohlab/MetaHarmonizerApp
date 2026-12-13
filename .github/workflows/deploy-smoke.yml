@@ -28,6 +28,8 @@ on:
       - "scripts/automation_maintainers.sh"
       - "scripts/confirm_automation_pr.sh"
       - "scripts/test_confirm_automation_pr.sh"
+      - "scripts/sweep_repository.sh"
+      - "scripts/test_sweep_repository.sh"
       - "deploy/systemd/metaharmonizer-kb-update.service"
       - ".github/workflows/deploy-smoke.yml"
   pull_request:
@@ -60,6 +62,9 @@ jobs:
           bash -n scripts/confirm_automation_pr.sh
           bash -n scripts/test_confirm_automation_pr.sh
           bash scripts/test_confirm_automation_pr.sh
+          bash -n scripts/sweep_repository.sh
+          bash -n scripts/test_sweep_repository.sh
+          bash scripts/test_sweep_repository.sh
 
       # Minimal env the api/worker/seed services read via `env_file: .env`.
       - name: Write .env

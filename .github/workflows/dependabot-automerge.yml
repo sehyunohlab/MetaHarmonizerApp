@@ -4,10 +4,15 @@ name: Dependency Auto-Merge
 # `automerge` label (configured in .github/dependabot.yml).
 #
 # Uses `workflow_run` (not `pull_request_target`, which GitHub restricts on
-# public repositories and fails at startup) plus a daily sweep that nudges
-# behind Dependabot PRs via `@dependabot rebase` so strict branch protection
-# never leaves them stalled behind `main`. Untrusted PR code is never checked
-# out or executed.
+# public repositories and fails at startup) plus a daily sweep
+# (scripts/sweep_repository.sh) that:
+#   - emails the AUTOMATION_MAINTAINERS when a labeled Dependabot PR has been
+#     behind `main` for more than a day: strict branch protection merges only
+#     up-to-date branches, and Dependabot ignores `@dependabot rebase` from the
+#     workflow token, so one click on "Update branch" is needed;
+#   - deletes the branches of merged and closed PRs, which auto-merges done for
+#     the workflow token leave behind.
+# Untrusted PR code is never checked out or executed.
 
 on:
   workflow_run:
@@ -18,9 +23,9 @@ on:
   workflow_dispatch: {}
 
 permissions:
-  contents: write
+  contents: write # delete branches of merged and closed PRs
   pull-requests: write
-  issues: write # post `@dependabot rebase` when a PR falls behind main
+  issues: write # assign and mention the maintainers on a stuck PR
 
 concurrency:
   group: dependabot-automerge
@@ -39,24 +44,21 @@ jobs:
       - name: Queue auto-merge on labeled Dependabot PRs
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           prs=$(gh pr list --repo "$REPO" --state open --author "app/dependabot" --label automerge \
-            --json number,url,isDraft,mergeStateStatus,autoMergeRequest,headRefOid)
+            --json number,url,isDraft,autoMergeRequest,headRefOid)
           count=$(jq 'length' <<< "$prs")
           echo "Found $count open labeled Dependabot PR(s)." >> "$GITHUB_STEP_SUMMARY"
           if [ "$count" = "0" ]; then
             exit 0
           fi
 
-          rebased=0
           while IFS= read -r pr; do
             num=$(jq -r '.number' <<< "$pr")
             url=$(jq -r '.url' <<< "$pr")
             draft=$(jq -r '.isDraft' <<< "$pr")
-            state=$(jq -r '.mergeStateStatus' <<< "$pr")
             has_auto=$(jq -r '.autoMergeRequest != null' <<< "$pr")
             if [ "$draft" = "true" ]; then
               continue
@@ -66,14 +68,24 @@ jobs:
                 echo "::warning::Could not enable auto-merge on #$num"
               echo "- Enabled auto-merge on #$num" >> "$GITHUB_STEP_SUMMARY"
             fi
-            # On scheduled/manual sweeps, rebase at most one behind PR at a time
-            # so Dependabot refreshes against main and triggers required checks.
-            if [ "$EVENT_NAME" != "workflow_run" ] && [ "$state" = "BEHIND" ] && [ "$rebased" = "0" ]; then
-              last_comment=$(gh pr view "$num" --repo "$REPO" --json comments --jq '.comments[-1].body // ""')
-              if [ "$last_comment" != "@dependabot rebase" ]; then
-                gh pr comment "$num" --repo "$REPO" --body "@dependabot rebase"
-                echo "- Requested \`@dependabot rebase\` on #$num (BEHIND main)" >> "$GITHUB_STEP_SUMMARY"
-                rebased=1
-              fi
-            fi
           done < <(jq -c '.[]' <<< "$prs")
+
+      - uses: actions/checkout@v5
+        if: github.event_name != 'workflow_run'
+        with:
+          persist-credentials: false
+
+      - name: Email the maintainers about dependency PRs stuck behind main
+        if: github.event_name != 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          AUTOMATION_MAINTAINERS: ${{ vars.AUTOMATION_MAINTAINERS }}
+        run: bash scripts/sweep_repository.sh behind-dependency-prs
+
+      - name: Delete branches of merged and closed PRs
+        if: github.event_name != 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash scripts/sweep_repository.sh merged-branches

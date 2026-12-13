@@ -162,6 +162,22 @@ hours, the workflow stops: it turns auto-merge off if it is on, comments with
 what to do, @mentioning the maintainers, and fails. Closing and reopening the
 PR confirms it again.
 
+#### Dependency updates and leftover branches
+
+Dependency Auto-Merge turns on squash auto-merge for Dependabot's labeled minor
+and patch updates. Branch protection merges only up-to-date branches, and
+Dependabot ignores `@dependabot rebase` from the workflow token, so its daily
+sweep (06:17 UTC) assigns and @mentions the maintainers on a PR that has been
+behind `main` for more than a day, once per head commit: click **Update
+branch** once, and it merges itself when the checks pass.
+
+A merge that auto-merge makes for the workflow token doesn't delete the head
+branch, unlike a merge by a person. The same sweep deletes the branches whose
+PRs are all merged or closed and that still point at one of those PRs' heads.
+It keeps `main`, protected branches, branches an open PR uses, and branches
+without a PR, such as an automation branch waiting for its PR to be opened.
+**Restore branch** on a closed PR's page brings its deleted branch back.
+
 #### Making sure the email arrives
 
 Each maintainer checks once, in their own GitHub settings:
