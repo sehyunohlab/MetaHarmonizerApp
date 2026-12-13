@@ -32,7 +32,7 @@ opening a pull request:
 ```bash
 # Python
 ruff check backend scripts mcp
-cd backend && pytest -q
+cd backend && pip install -r requirements-dev.txt && pytest -q
 
 # Frontend
 cd frontend && npm ci && npm run build && npm test -- --coverage

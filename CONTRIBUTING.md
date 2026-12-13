@@ -32,7 +32,7 @@ production. Merging a pull request does not deploy it automatically.
 ## Validation
 
 ```bash
-cd backend && pytest
+cd backend && pip install -r requirements-dev.txt && pytest
 cd frontend && npm ci && npm run build && npm test
 cd e2e && npm ci && npm test
 python scripts/check_engine_boundary.py

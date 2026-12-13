@@ -54,7 +54,8 @@ jobs:
           python -m pip install --disable-pip-version-check pip-audit==2.10.1
           python -m pip_audit \
             --vulnerability-service osv \
-            --requirement .audit-requirements.txt
+            --requirement .audit-requirements.txt \
+            --requirement backend/requirements-dev.txt
 
   node-dependencies:
     name: Node Dependency Audit

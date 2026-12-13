@@ -121,7 +121,7 @@ cp ../.env.example .env          # the backend loads ./.env; its localhost DSNs 
 #   then set AUTH_MODE=none in backend/.env for local dev (or a real JWT_SECRET)
 python3.12 -m venv .venv
 source .venv/bin/activate         # Windows PowerShell:  .venv\Scripts\Activate.ps1
-pip install -r requirements.txt   # installs the vendored engine wheel + torch
+pip install -r requirements.txt -r requirements-dev.txt   # vendored engine wheel + torch, plus test tools
 python -m scripts.seed_kb ../kb/kb_offline_bundle.tar.gz   # one-time; downloads the bundle if absent
 alembic upgrade head
 uvicorn app.main:app --reload --port 8000

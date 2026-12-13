@@ -61,7 +61,9 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
       - name: Install dependencies (CPU-only PyTorch)
-        run: bash scripts/install_backend_cpu.sh
+        run: |
+          bash scripts/install_backend_cpu.sh
+          pip install -r backend/requirements-dev.txt
       - name: Run migrations
         working-directory: backend
         run: alembic upgrade head
