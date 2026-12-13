@@ -16,7 +16,7 @@ import { CheckCircle2, AlertCircle, Loader2, X, ArrowRight, Ban } from 'lucide-r
 import { useJobs, type TrackedJob } from '../context/JobsContext';
 import { activeJobMessage } from '../lib/jobPresentation';
 import { Card } from './ui/Card';
-import ConfirmActionDialog from './ConfirmActionDialog';
+import ConfirmDialog from './ConfirmDialog';
 
 function relTime(ms: number): string {
     const s = Math.max(1, Math.round((Date.now() - ms) / 1000));
@@ -69,9 +69,9 @@ export default function JobsPanel() {
                     />
                 ))}
             </ul>
-            <ConfirmActionDialog
+            <ConfirmDialog
                 open={cancelTarget !== undefined}
-                onOpenChange={(open) => !open && setCancelId(null)}
+                onCancel={() => setCancelId(null)}
                 title="Cancel this harmonization?"
                 description={
                     <p>
@@ -81,7 +81,7 @@ export default function JobsPanel() {
                 }
                 cancelLabel="Keep running"
                 confirmLabel="Cancel run"
-                destructive
+                tone="danger"
                 onConfirm={() => {
                     if (cancelTarget) void cancel(cancelTarget.studyId);
                     setCancelId(null);

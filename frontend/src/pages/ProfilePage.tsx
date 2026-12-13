@@ -19,7 +19,7 @@ import { Card, CardHeader, CardBody } from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
 import { LoadingBlock, EmptyState, ErrorState } from '../components/ui/Feedback';
-import ConfirmActionDialog from '../components/ConfirmActionDialog';
+import ConfirmDialog from '../components/ConfirmDialog';
 import { useAuth } from '../context/AuthContext';
 import { useGuestLifetime } from '../hooks/queries';
 import {
@@ -311,9 +311,9 @@ export default function ProfilePage() {
               </div>
             ))
           )}
-          <ConfirmActionDialog
+          <ConfirmDialog
             open={revokeTokenId !== null}
-            onOpenChange={(open) => !open && setRevokeTokenId(null)}
+            onCancel={() => setRevokeTokenId(null)}
             title="Revoke this API token?"
             description={
               <p>
@@ -323,7 +323,7 @@ export default function ProfilePage() {
             }
             cancelLabel="Keep token"
             confirmLabel="Revoke token"
-            destructive
+            tone="danger"
             pending={revokeTokenM.isPending}
             onConfirm={() => {
               if (revokeTokenId !== null) {

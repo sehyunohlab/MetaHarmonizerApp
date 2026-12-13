@@ -6,7 +6,7 @@ import { ApiError } from '../api/http';
 import { useCompleteStudy } from '../hooks/queries';
 import { useJobs } from '../context/JobsContext';
 import { safeInternalPath } from '../lib/navigation';
-import ConfirmActionDialog from './ConfirmActionDialog';
+import ConfirmDialog from './ConfirmDialog';
 
 interface Props {
   studyId: string;
@@ -34,9 +34,9 @@ export function CompleteStudyDialog({
   onConfirm: () => void;
 }) {
   return (
-    <ConfirmActionDialog
+    <ConfirmDialog
       open={open}
-      onOpenChange={onOpenChange}
+      onCancel={() => onOpenChange(false)}
       title="Complete this study?"
       description={
         <>
