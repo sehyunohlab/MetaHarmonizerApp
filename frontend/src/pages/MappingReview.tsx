@@ -82,6 +82,7 @@ export default function MappingReview() {
       <MappingTable
         loading={review.loading}
         filteredMappings={review.filteredMappings}
+        columnNames={review.columnNames}
         selected={review.selected}
         cursor={review.cursor}
         sortKey={review.sortKey}

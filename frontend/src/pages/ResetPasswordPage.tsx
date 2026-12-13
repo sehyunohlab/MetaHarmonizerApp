@@ -24,10 +24,7 @@ export default function ResetPasswordPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!token) {
-      setError('This reset link is missing its token.');
-      return;
-    }
+    if (!token) return;
     setSubmitting(true);
     try {
       await resetPassword(token, password);
@@ -44,6 +41,32 @@ export default function ResetPasswordPage() {
       setSubmitting(false);
     }
   };
+
+  if (!token) {
+    return (
+      <AuthLayout
+        title="This reset link is invalid"
+        subtitle="It is missing its reset token."
+        footer={
+          <>
+            Back to{' '}
+            <Link to="/login" className="font-semibold text-primary-600 hover:text-primary-700">
+              sign in
+            </Link>
+          </>
+        }
+      >
+        <div className="space-y-4 text-center">
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            Open the link from your email again, or request a new one.
+          </p>
+          <Button className="w-full" onClick={() => navigate('/forgot')}>
+            Request a new link
+          </Button>
+        </div>
+      </AuthLayout>
+    );
+  }
 
   if (done) {
     return (
@@ -103,7 +126,7 @@ export default function ResetPasswordPage() {
         />
 
         {error && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700">
+          <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700">
             {error}
           </div>
         )}

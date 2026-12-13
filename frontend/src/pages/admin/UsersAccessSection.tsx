@@ -1,9 +1,12 @@
+import { useState } from 'react';
 import { Ban, CheckCircle2, LogOut, MailWarning, ShieldCheck, Users, X } from 'lucide-react';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, ErrorState, LoadingBlock } from '../../components/ui/Feedback';
 import type { Role, User } from '../../api/types';
+import { initials } from '../../lib/initials';
 import type { AdminUserStats } from './utils';
 
 const ROLES: Role[] = ['curator', 'admin'];
@@ -17,7 +20,6 @@ type UsersAccessSectionProps = {
   loadError: unknown;
   onRetry: () => void;
   currentUserId?: number;
-  rolePending: boolean;
   activePendingId?: number;
   logoutPendingId?: number;
   approveAdminPendingId?: number;
@@ -42,7 +44,6 @@ export function UsersAccessSection({
   loadError,
   onRetry,
   currentUserId,
-  rolePending,
   activePendingId,
   logoutPendingId,
   approveAdminPendingId,
@@ -57,6 +58,10 @@ export function UsersAccessSection({
   onApproveAccount,
   onRejectAccount,
 }: UsersAccessSectionProps) {
+  // A role change waits for confirmation: on Windows, arrow keys on a closed
+  // select fire onChange, so one stray key would otherwise change a role.
+  const [roleChange, setRoleChange] = useState<{ user: User; role: Role } | null>(null);
+  const toAdmin = roleChange?.role === 'admin';
   return (
     <>
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -184,23 +189,25 @@ export function UsersAccessSection({
                     <tr key={u.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
                       <td className="px-5 py-3">
                         <div className="flex items-center gap-3">
-                          <span className="grid h-9 w-9 place-items-center rounded-xl bg-slate-100 text-xs font-bold text-slate-600 dark:bg-slate-700/60 dark:text-slate-300">
-                            {(u.name || u.email).slice(0, 2).toUpperCase()}
+                          <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-slate-100 text-xs font-bold text-slate-600 dark:bg-slate-700/60 dark:text-slate-300">
+                            {initials(u.name || '') || initials(u.email)}
                           </span>
-                          <div className="min-w-0">
-                            <p className="truncate font-medium text-slate-800 dark:text-slate-200">
-                              {u.name || '—'}
-                              {isSelf && <span className="ml-1.5 text-xs text-slate-400">(you)</span>}
+                          {/* Capped so a long name can't push Role and the actions out of the card. */}
+                          <div className="min-w-0 max-w-64">
+                            <p className="flex items-baseline gap-1.5 font-medium text-slate-800 dark:text-slate-200">
+                              <span className="truncate" title={u.name || undefined}>{u.name || '—'}</span>
+                              {isSelf && <span className="shrink-0 text-xs text-slate-400">(you)</span>}
                             </p>
-                            <p className="truncate text-xs text-slate-500">{u.email}</p>
+                            <p className="truncate text-xs text-slate-500" title={u.email}>{u.email}</p>
                           </div>
                         </div>
                       </td>
                       <td className="px-5 py-3">
                         <select
+                          aria-label={`Role for ${u.name || u.email}`}
                           value={u.role}
-                          disabled={isSelf || rolePending}
-                          onChange={(e) => onSetRole(u.id, e.target.value as Role)}
+                          disabled={isSelf}
+                          onChange={(e) => setRoleChange({ user: u, role: e.target.value as Role })}
                           className="field w-auto! py-1.5! text-xs disabled:opacity-60"
                         >
                           {ROLES.map((r) => (
@@ -261,6 +268,22 @@ export function UsersAccessSection({
           </div>
         )}
       </Card>
+
+      <ConfirmDialog
+        open={roleChange !== null}
+        title={`Make ${roleChange?.user.name || roleChange?.user.email} ${toAdmin ? 'an admin' : 'a curator'}?`}
+        description={
+          toAdmin
+            ? 'Admins can use this console to manage users, roles, schema versions, aliases and shared rules.'
+            : 'They will lose access to this admin console.'
+        }
+        confirmLabel={toAdmin ? 'Make admin' : 'Make curator'}
+        onConfirm={() => {
+          if (roleChange) onSetRole(roleChange.user.id, roleChange.role);
+          setRoleChange(null);
+        }}
+        onCancel={() => setRoleChange(null)}
+      />
     </>
   );
 }

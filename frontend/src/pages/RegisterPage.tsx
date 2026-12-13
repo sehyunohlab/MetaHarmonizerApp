@@ -6,25 +6,7 @@ import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import { useAuth } from '../context/AuthContext';
 import { ApiError } from '../api/http';
-
-/** Lightweight password strength meter (length + character variety). */
-function strength(pw: string): { score: number; label: string; tone: string } {
-  let score = 0;
-  if (pw.length >= 8) score++;
-  if (pw.length >= 12) score++;
-  if (/[A-Z]/.test(pw) && /[a-z]/.test(pw)) score++;
-  if (/\d/.test(pw)) score++;
-  if (/[^A-Za-z0-9]/.test(pw)) score++;
-  const levels = [
-    { label: 'Too short', tone: 'bg-rose-500' },
-    { label: 'Weak', tone: 'bg-rose-500' },
-    { label: 'Fair', tone: 'bg-amber-500' },
-    { label: 'Good', tone: 'bg-accent-500' },
-    { label: 'Strong', tone: 'bg-emerald-500' },
-    { label: 'Excellent', tone: 'bg-emerald-600' },
-  ];
-  return { score, ...levels[Math.min(score, levels.length - 1)] };
-}
+import { passwordStrength } from '../lib/passwordStrength';
 
 export default function RegisterPage() {
   const { register } = useAuth();
@@ -38,8 +20,8 @@ export default function RegisterPage() {
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState<string | null>(null);
 
-  const pwStrength = useMemo(() => strength(password), [password]);
-  const canSubmit = email && password.length >= 8;
+  const pwStrength = useMemo(() => passwordStrength(password), [password]);
+  const canSubmit = email && pwStrength.score > 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

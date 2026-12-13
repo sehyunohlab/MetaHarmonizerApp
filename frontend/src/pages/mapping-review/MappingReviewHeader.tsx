@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import { Check, Table2, X } from 'lucide-react';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import PageHeader from '../../components/ui/PageHeader';
 import RadialProgress from '../../components/ui/RadialProgress';
 
@@ -15,6 +17,12 @@ export function MappingReviewHeader({
   selectedCount,
   onBatch,
 }: MappingReviewHeaderProps) {
+  const [confirmReject, setConfirmReject] = useState(false);
+  // A batch that finishes while the dialog is open clears the selection; don't
+  // let the stale confirmation pop up again on the next selection.
+  useEffect(() => {
+    if (selectedCount === 0) setConfirmReject(false);
+  }, [selectedCount]);
   return (
     <PageHeader
       title="Schema mapping review"
@@ -40,12 +48,24 @@ export function MappingReviewHeader({
               <span className="text-sm font-medium text-slate-600 dark:text-slate-300">{selectedCount} selected</span>
               <button onClick={() => onBatch('accepted')} className="btn bg-emerald-600 text-white btn-sm hover:bg-emerald-700">
                 <Check className="h-3.5 w-3.5" />
-                Accept all
+                Accept selected
               </button>
-              <button onClick={() => onBatch('rejected')} className="btn-danger btn-sm">
+              <button onClick={() => setConfirmReject(true)} className="btn-danger btn-sm">
                 <X className="h-3.5 w-3.5" />
-                Reject all
+                Reject selected
               </button>
+              <ConfirmDialog
+                open={confirmReject}
+                title={`Reject ${selectedCount} selected ${selectedCount === 1 ? 'mapping' : 'mappings'}?`}
+                description="This rejects the proposed field of every selected column. You can still accept or edit a column afterwards."
+                confirmLabel="Reject selected"
+                tone="danger"
+                onConfirm={() => {
+                  setConfirmReject(false);
+                  onBatch('rejected');
+                }}
+                onCancel={() => setConfirmReject(false)}
+              />
             </>
           ) : null}
         </div>

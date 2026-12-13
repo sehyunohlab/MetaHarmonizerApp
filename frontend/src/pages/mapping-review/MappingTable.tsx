@@ -15,13 +15,20 @@ import StageBadge from '../../components/StageBadge';
 import StatusBadge from '../../components/StatusBadge';
 import { TableFrame } from '../../components/ui/Table';
 import type { Mapping } from '../../api/types';
+import { storedColumnLabel } from '../../lib/columnLabels';
 import type { MappingSortMode } from '../../lib/mappingFilters';
 import { ColumnContextPanel } from './ColumnContextPanel';
 import type { GroupInfo, LlmSuggestion, SortKey } from './types';
 
+// Raw and matched field names can be any length (a curator can type any field):
+// cap and wrap them so no name can push the action column off-screen.
+const CAPPED_NAME = 'block min-w-32 max-w-64 wrap-anywhere';
+
 type MappingTableProps = {
   loading: boolean;
   filteredMappings: Mapping[];
+  /** Every raw column of the study, to tell duplicate headers apart. */
+  columnNames: ReadonlySet<string>;
   selected: Set<number>;
   cursor: number;
   sortKey: SortKey;
@@ -50,6 +57,7 @@ type MappingTableProps = {
 export function MappingTable({
   loading,
   filteredMappings,
+  columnNames,
   selected,
   cursor,
   sortKey,
@@ -82,6 +90,8 @@ export function MappingTable({
     );
   }
 
+  const nameOf = (m: Mapping) => storedColumnLabel(m.raw_column, columnNames).text;
+
   return (
     <TableFrame>
       <table className="w-full text-sm">
@@ -90,6 +100,7 @@ export function MappingTable({
             <th className="px-3 py-3 text-left">
               <input
                 type="checkbox"
+                aria-label="Select all shown mappings"
                 checked={selected.size === filteredMappings.length && filteredMappings.length > 0}
                 onChange={onToggleSelectAll}
                 className="checkbox"
@@ -120,34 +131,35 @@ export function MappingTable({
                 <td className="px-3 py-2.5">
                   <input
                     type="checkbox"
+                    aria-label={`Select ${nameOf(m)}`}
                     checked={selected.has(m.id)}
                     onChange={() => onToggleSelect(m.id)}
                     className="checkbox"
                   />
                 </td>
                 <td className="px-3 py-2.5 font-mono text-xs font-medium text-slate-900 dark:text-slate-100">
-                  {m.raw_column}
+                  <RawColumnName name={m.raw_column} columns={columnNames} />
                 </td>
                 <td className="px-3 py-2.5 font-mono text-xs text-primary-700 dark:text-primary-300">
-                  {m.curator_field || m.matched_field || (
-                    <span className="text-slate-400 italic">unmapped</span>
-                  )}
-                  {smartOrder && m.status === 'pending' && (groupInfo[m.id]?.size ?? 0) > 1 && (() => {
-                    const gsel = selectedGroups.has(groupInfo[m.id].key);
-                    return (
-                      <button
-                        onClick={(e) => { e.stopPropagation(); onSelectGroup(groupInfo[m.id].key); }}
-                        title={gsel ? 'Deselect this look-alike group' : 'Select all pending look-alikes in this group for a batch decision'}
-                        className={`ml-2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold transition ${
-                          gsel
-                            ? 'bg-primary-600 text-white hover:bg-primary-700'
-                            : 'bg-primary-50 text-primary-600 hover:bg-primary-100 dark:bg-primary-500/15 dark:text-primary-300 dark:hover:bg-primary-500/25'
-                        }`}
-                      >
-                        {gsel ? '✓' : '⌄'} {groupInfo[m.id].size} in group
-                      </button>
-                    );
-                  })()}
+                  <div className={CAPPED_NAME}>
+                    <FieldName name={m.curator_field || m.matched_field} />
+                    {smartOrder && m.status === 'pending' && (groupInfo[m.id]?.size ?? 0) > 1 && (() => {
+                      const gsel = selectedGroups.has(groupInfo[m.id].key);
+                      return (
+                        <button
+                          onClick={(e) => { e.stopPropagation(); onSelectGroup(groupInfo[m.id].key); }}
+                          title={gsel ? 'Deselect this look-alike group' : 'Select all pending look-alikes in this group for a batch decision'}
+                          className={`ml-2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                            gsel
+                              ? 'bg-primary-600 text-white hover:bg-primary-700'
+                              : 'bg-primary-50 text-primary-600 hover:bg-primary-100 dark:bg-primary-500/15 dark:text-primary-300 dark:hover:bg-primary-500/25'
+                          }`}
+                        >
+                          {gsel ? '✓' : '⌄'} {groupInfo[m.id].size} in group
+                        </button>
+                      );
+                    })()}
+                  </div>
                 </td>
                 <td className="px-3 py-2.5">
                   <ConfidenceBadge score={m.confidence_score} size="sm" />
@@ -168,6 +180,7 @@ export function MappingTable({
                         onClick={() => onAccept(m.id)}
                         className="p-1 rounded-sm text-green-600 hover:bg-green-100 dark:text-green-400 dark:hover:bg-green-500/15"
                         title="Accept"
+                        aria-label={`Accept ${nameOf(m)}`}
                       >
                         <Check className="w-4 h-4" />
                       </button>
@@ -177,6 +190,7 @@ export function MappingTable({
                         onClick={() => onReject(m.id)}
                         className="p-1 rounded-sm text-red-600 hover:bg-red-100 dark:text-red-400 dark:hover:bg-red-500/15"
                         title="Reject"
+                        aria-label={`Reject ${nameOf(m)}`}
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -185,6 +199,7 @@ export function MappingTable({
                       onClick={() => onOpenEdit(m)}
                       className="p-1 rounded-sm text-blue-600 hover:bg-blue-100 dark:text-blue-400 dark:hover:bg-blue-500/15"
                       title="Edit"
+                      aria-label={`Edit ${nameOf(m)}`}
                     >
                       <Pencil className="w-4 h-4" />
                     </button>
@@ -192,6 +207,8 @@ export function MappingTable({
                       onClick={() => onExpandedRowChange(expandedRow === m.id ? null : m.id)}
                       className="p-1 rounded-sm text-slate-500 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-700"
                       title="Details"
+                      aria-label={`Details for ${nameOf(m)}`}
+                      aria-expanded={expandedRow === m.id}
                     >
                       {expandedRow === m.id ? (
                         <ChevronUp className="w-4 h-4" />
@@ -207,7 +224,8 @@ export function MappingTable({
               {expandedRow === m.id && (
                 <tr>
                   <td colSpan={7} className="bg-slate-50 px-6 py-4 dark:bg-slate-800/40">
-                    <div className="grid grid-cols-1 gap-6 text-xs md:grid-cols-2">
+                    {/* wrap-anywhere: long alternative fields, notes and sample values wrap instead of widening the table */}
+                    <div className="grid grid-cols-1 gap-6 text-xs wrap-anywhere md:grid-cols-2">
                       <div>
                         <h4 className="font-semibold text-slate-700 mb-2 dark:text-slate-300">
                           Top-5 Alternative Matches
@@ -331,6 +349,24 @@ export function MappingTable({
   );
 }
 
+/* Raw column name, labelled like the upload preview labels blank and repeated headers. */
+function RawColumnName({ name, columns }: { name: string; columns: ReadonlySet<string> }) {
+  const label = storedColumnLabel(name, columns);
+  return (
+    <span
+      title={label.text === name ? undefined : name}
+      className={`${CAPPED_NAME} ${label.placeholder ? 'italic text-slate-500 dark:text-slate-400' : ''}`}
+    >
+      {label.text}
+    </span>
+  );
+}
+
+/* Matched or curator-entered target field */
+function FieldName({ name }: { name: string | null | undefined }) {
+  return name ? <span title={name}>{name}</span> : <span className="text-slate-400 italic">unmapped</span>;
+}
+
 /* Sortable header cell */
 function SortableHeader({
   label,
@@ -345,19 +381,24 @@ function SortableHeader({
   mode: MappingSortMode;
   onSort: (k: SortKey) => void;
 }) {
+  const active = mode !== 'smart' && current === sortKey;
   return (
     <th
-      className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase cursor-pointer select-none hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
-      onClick={() => onSort(sortKey)}
-      title={mode === 'smart' ? `Smart review order active. Sort ${label} descending` : `Sort ${label}`}
+      aria-sort={active ? (mode === 'ascending' ? 'ascending' : 'descending') : undefined}
+      className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase dark:text-slate-400"
     >
-      <span className="flex items-center gap-1">
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        title={mode === 'smart' ? `Smart review order active. Sort ${label} descending` : `Sort ${label}`}
+        className="flex items-center gap-1 rounded-sm uppercase select-none hover:text-slate-700 dark:hover:text-slate-200"
+      >
         {label}
-        <ArrowUpDown className="w-3 h-3" />
-        {mode !== 'smart' && current === sortKey && (
-          <span className="text-primary-600 dark:text-primary-300">{mode === 'ascending' ? '↑' : '↓'}</span>
+        <ArrowUpDown className="w-3 h-3" aria-hidden="true" />
+        {active && (
+          <span className="text-primary-600 dark:text-primary-300" aria-hidden="true">{mode === 'ascending' ? '↑' : '↓'}</span>
         )}
-      </span>
+      </button>
     </th>
   );
 }

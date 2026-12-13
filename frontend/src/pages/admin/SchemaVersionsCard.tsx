@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { CheckCheck, GitCompare, Layers, Upload } from 'lucide-react';
 import { toast } from 'sonner';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import { Card, CardBody, CardHeader } from '../../components/ui/Card';
@@ -60,6 +61,17 @@ export function SchemaVersionsCard() {
     onError: (e: any) => toast.error(e?.message ?? 'Could not promote version'),
   });
 
+  // The version about to become current, waiting for the admin's confirmation:
+  // the uploaded file (no id yet) or an existing version.
+  const [pendingPromotion, setPendingPromotion] = useState<{ label: string; id?: number } | null>(null);
+  const targetLabel = engineSchemas.data?.find((s) => s.key === activeTarget)?.label ?? activeTarget;
+  const confirmPromotion = () => {
+    if (!pendingPromotion) return;
+    if (pendingPromotion.id === undefined) uploadM.mutate();
+    else promoteM.mutate(pendingPromotion.id);
+    setPendingPromotion(null);
+  };
+
   return (
     <Card>
       <CardHeader
@@ -95,7 +107,7 @@ export function SchemaVersionsCard() {
           className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-100 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40"
           onSubmit={(e) => {
             e.preventDefault();
-            if (label.trim() && file && activeTarget) uploadM.mutate();
+            if (label.trim() && file && activeTarget) setPendingPromotion({ label: label.trim() });
           }}
         >
           <div>
@@ -161,7 +173,7 @@ export function SchemaVersionsCard() {
                     variant="secondary"
                     size="sm"
                     loading={promoteM.isPending && promoteM.variables === v.id}
-                    onClick={() => promoteM.mutate(v.id)}
+                    onClick={() => setPendingPromotion({ label: v.label, id: v.id })}
                   >
                     Make current
                   </Button>
@@ -270,6 +282,15 @@ export function SchemaVersionsCard() {
           </div>
         )}
       </CardBody>
+
+      <ConfirmDialog
+        open={pendingPromotion !== null}
+        title={`Make ${pendingPromotion?.label} the current ${targetLabel} schema?`}
+        description="New studies mapped to this target will use it. Existing studies keep the version they were mapped with."
+        confirmLabel={pendingPromotion?.id === undefined ? 'Upload & promote' : 'Make current'}
+        onConfirm={confirmPromotion}
+        onCancel={() => setPendingPromotion(null)}
+      />
     </Card>
   );
 }

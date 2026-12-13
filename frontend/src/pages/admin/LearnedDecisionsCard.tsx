@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { BrainCircuit, CheckCheck, CheckCircle2, CircleX, Globe2, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { toast } from 'sonner';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import { Card, CardBody, CardHeader } from '../../components/ui/Card';
@@ -24,6 +25,8 @@ export function LearnedDecisionsCard() {
   const qc = useQueryClient();
   const [decisionTab, setDecisionTab] = useState<'accept' | 'reject' | 'promoted'>('accept');
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Promoting changes results for every curator, so it waits for confirmation.
+  const [promoteItems, setPromoteItems] = useState<LearnedCandidate[] | null>(null);
   const candidates = useQuery({
     queryKey: ['admin', 'learned-candidates'],
     queryFn: () => adminListLearnedCandidates(1),
@@ -83,7 +86,9 @@ export function LearnedDecisionsCard() {
   };
 
   const review = (action: 'promote' | 'dismiss', items: LearnedCandidate[]) => {
-    if (items.length) reviewM.mutate({ action, items });
+    if (!items.length) return;
+    if (action === 'promote') setPromoteItems(items);
+    else reviewM.mutate({ action, items });
   };
 
   return (
@@ -338,6 +343,22 @@ export function LearnedDecisionsCard() {
           </div>
         )}
       </CardBody>
+
+      <ConfirmDialog
+        open={promoteItems !== null}
+        title={
+          promoteItems?.length === 1
+            ? 'Promote this rule for everyone?'
+            : `Promote ${promoteItems?.length} rules for everyone?`
+        }
+        description="Promoted rules apply to every curator's future studies. You can stop sharing them later under Promoted globally."
+        confirmLabel="Promote"
+        onConfirm={() => {
+          if (promoteItems) reviewM.mutate({ action: 'promote', items: promoteItems });
+          setPromoteItems(null);
+        }}
+        onCancel={() => setPromoteItems(null)}
+      />
     </Card>
   );
 }

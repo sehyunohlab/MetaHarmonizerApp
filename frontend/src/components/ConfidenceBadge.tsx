@@ -16,7 +16,7 @@ interface Props {
 export default function ConfidenceBadge({ score, size = 'md' }: Props) {
   const autoAccept = useAutoAcceptThreshold();
   if (score === null || score === undefined) {
-    return <span className="text-xs text-slate-400">—</span>;
+    return <span className="text-xs text-slate-500 dark:text-slate-400">—</span>;
   }
 
   const band = confidenceBand(score, autoAccept);
@@ -43,7 +43,7 @@ export default function ConfidenceBadge({ score, size = 'md' }: Props) {
       title={`Confidence: ${(score * 100).toFixed(1)}%`}
     >
       {(score * 100).toFixed(0)}%
-      <span className="text-[10px] opacity-70">{text}</span>
+      <span className="text-[10px]">{text}</span>
     </span>
   );
 }
