@@ -55,7 +55,7 @@ const Input = forwardRef<HTMLInputElement, Props>(
         {error ? (
           <p className="text-xs text-rose-600">{error}</p>
         ) : hint ? (
-          <p className="text-xs text-slate-400">{hint}</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">{hint}</p>
         ) : null}
       </div>
     );
