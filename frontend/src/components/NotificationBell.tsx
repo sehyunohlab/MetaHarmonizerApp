@@ -78,21 +78,13 @@ export default function NotificationBell() {
                     sideOffset={8}
                     className="z-50 w-80 origin-top-right animate-fade-in rounded-2xl border border-slate-200 bg-white p-1.5 shadow-pop dark:border-slate-700 dark:bg-slate-900"
                 >
-                    <div className="flex items-center justify-between px-2.5 py-2">
+                    <div className="px-2.5 py-2">
                         <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Notifications</p>
-                        {notifications.length > 0 && (
-                            <button
-                                onClick={clear}
-                                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                            >
-                                <Trash2 className="h-3.5 w-3.5" />
-                                Clear all
-                            </button>
-                        )}
                     </div>
 
                     <DropdownMenu.Separator className="my-1 h-px bg-slate-100 dark:bg-slate-800" />
 
+                    {/* Everything actionable is a menu item, so arrow keys reach it (a menu traps Tab). */}
                     <div className="max-h-80 overflow-y-auto">
                         {notifications.length === 0 ? (
                             <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
@@ -101,37 +93,55 @@ export default function NotificationBell() {
                             </div>
                         ) : (
                             notifications.map((n) => (
-                                <div
-                                    key={n.id}
-                                    className={`group flex items-start gap-2.5 rounded-xl px-2.5 py-2 transition hover:bg-slate-50 dark:hover:bg-slate-800 ${
-                                        n.href ? 'cursor-pointer' : ''
-                                    }`}
-                                    onClick={() => openNotification(n)}
-                                >
-                                    <span className="mt-0.5 shrink-0">{KIND_ICON[n.kind]}</span>
-                                    <div className="min-w-0 flex-1">
-                                        <p className="truncate text-sm font-medium text-slate-800 dark:text-slate-200">
-                                            {n.title}
-                                        </p>
-                                        <p className="text-xs text-slate-500 dark:text-slate-400">{n.body}</p>
-                                        <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
-                                            {timeAgo(n.createdAt)}
-                                        </p>
-                                    </div>
-                                    <button
-                                        aria-label="Dismiss"
-                                        onClick={(e) => {
-                                            e.stopPropagation();
+                                <div key={n.id} className="group flex items-start gap-1">
+                                    <DropdownMenu.Item
+                                        onSelect={(e) => {
+                                            if (n.href) openNotification(n);
+                                            else e.preventDefault();
+                                        }}
+                                        className={`flex min-w-0 flex-1 items-start gap-2.5 rounded-xl px-2.5 py-2 outline-hidden transition hover:bg-slate-50 data-highlighted:bg-slate-50 dark:hover:bg-slate-800 dark:data-highlighted:bg-slate-800 ${
+                                            n.href ? 'cursor-pointer' : ''
+                                        }`}
+                                    >
+                                        <span className="mt-0.5 shrink-0">{KIND_ICON[n.kind]}</span>
+                                        <div className="min-w-0 flex-1">
+                                            <p className="truncate text-sm font-medium text-slate-800 dark:text-slate-200">
+                                                {n.title}
+                                            </p>
+                                            <p className="text-xs text-slate-500 dark:text-slate-400">{n.body}</p>
+                                            <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
+                                                {timeAgo(n.createdAt)}
+                                            </p>
+                                        </div>
+                                    </DropdownMenu.Item>
+                                    <DropdownMenu.Item
+                                        aria-label={`Dismiss: ${n.title}`}
+                                        onSelect={(e) => {
+                                            e.preventDefault();
                                             dismiss(n.id);
                                         }}
-                                        className="shrink-0 rounded-md p-1 text-slate-300 opacity-0 transition hover:bg-slate-200 hover:text-slate-600 group-hover:opacity-100 dark:text-slate-600 dark:hover:bg-slate-700 dark:hover:text-slate-300"
+                                        className="mt-2 shrink-0 cursor-pointer rounded-md p-1 text-slate-300 opacity-0 outline-hidden transition hover:bg-slate-200 hover:text-slate-600 group-hover:opacity-100 group-focus-within:opacity-100 data-highlighted:bg-slate-200 data-highlighted:text-slate-600 pointer-coarse:opacity-100 dark:text-slate-600 dark:hover:bg-slate-700 dark:hover:text-slate-300 dark:data-highlighted:bg-slate-700 dark:data-highlighted:text-slate-300"
                                     >
                                         <X className="h-3.5 w-3.5" />
-                                    </button>
+                                    </DropdownMenu.Item>
                                 </div>
                             ))
                         )}
                     </div>
+
+                    {/* Last, so opening the menu from the keyboard doesn't focus it first. */}
+                    {notifications.length > 0 && (
+                        <>
+                            <DropdownMenu.Separator className="my-1 h-px bg-slate-100 dark:bg-slate-800" />
+                            <DropdownMenu.Item
+                                onSelect={clear}
+                                className="flex cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-500 outline-hidden transition hover:bg-slate-100 hover:text-slate-700 data-highlighted:bg-slate-100 data-highlighted:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200 dark:data-highlighted:bg-slate-800 dark:data-highlighted:text-slate-200"
+                            >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                Clear all
+                            </DropdownMenu.Item>
+                        </>
+                    )}
                 </DropdownMenu.Content>
             </DropdownMenu.Portal>
         </DropdownMenu.Root>
