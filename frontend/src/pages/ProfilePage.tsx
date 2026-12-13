@@ -29,6 +29,9 @@ import {
   revokeSession,
 } from '../api/auth';
 import type { ApiTokenCreated } from '../api/types';
+import { handleRovingKey } from '../lib/rovingFocus';
+
+const SCOPES = ['read', 'write'] as const;
 
 function timeAgo(iso: string | null): string {
   if (!iso) return '—';
@@ -199,7 +202,9 @@ export default function ProfilePage() {
                   type="button"
                   role="radio"
                   aria-checked={scope === 'read'}
+                  tabIndex={scope === 'read' ? 0 : -1}
                   onClick={() => setScope('read')}
+                  onKeyDown={(e) => handleRovingKey(e, 0, SCOPES.length, (i) => setScope(SCOPES[i]))}
                   className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition ${
                     scope === 'read'
                       ? 'bg-white text-slate-800 shadow-xs ring-1 ring-slate-200 dark:bg-slate-950 dark:text-slate-100 dark:shadow-none dark:ring-slate-700'
@@ -213,7 +218,9 @@ export default function ProfilePage() {
                   type="button"
                   role="radio"
                   aria-checked={scope === 'write'}
+                  tabIndex={scope === 'write' ? 0 : -1}
                   onClick={() => setScope('write')}
+                  onKeyDown={(e) => handleRovingKey(e, 1, SCOPES.length, (i) => setScope(SCOPES[i]))}
                   className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition ${
                     scope === 'write'
                       ? 'bg-white text-accent-700 shadow-xs ring-1 ring-accent-200 dark:bg-slate-950 dark:text-accent-300 dark:shadow-none dark:ring-accent-500/30'

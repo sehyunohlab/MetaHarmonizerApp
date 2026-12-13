@@ -48,6 +48,7 @@ import { ApiError } from '../api/http';
 import { COMPACT_PREVIEW_ROWS, compactPreviewRows } from '../lib/previewRows';
 import PhiUploadConsentDialog from '../components/PhiUploadConsentDialog';
 import { hasRememberedPhiConsent, rememberPhiConsent } from '../lib/uploadConsent';
+import { handleRovingKey } from '../lib/rovingFocus';
 import type { PublicSample } from '../api/types';
 
 type UploadState = 'idle' | 'uploading' | 'error';
@@ -113,6 +114,7 @@ export default function UploadPage() {
     return filtered.slice(0, 8);
   }, [studies, studySearch]);
   const selectedSchemaKey = targetSchema ?? engineSchemas?.[0]?.key ?? '';
+  const schemaFocusIndex = Math.max(0, engineSchemas?.findIndex((s) => s.key === selectedSchemaKey) ?? 0);
 
   const acceptFile = (f: File) => {
     setFile(f);
@@ -324,20 +326,27 @@ export default function UploadPage() {
             <Card className={preview ? 'h-full lg:col-span-5' : 'h-full'}>
               <CardBody className="space-y-3.5 p-4">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Run mode</p>
-                  <div className="mt-2 grid grid-cols-3 gap-2">
-                    {MODES.map((m) => (
+                  <p id="run-mode-label" className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Run mode</p>
+                  <div role="radiogroup" aria-labelledby="run-mode-label" className="mt-2 grid grid-cols-3 gap-2">
+                    {MODES.map((m, i) => (
                       <button
                         key={m.value}
                         type="button"
+                        role="radio"
+                        aria-checked={mode === m.value}
+                        tabIndex={mode === m.value ? 0 : -1}
                         onClick={() => setMode(m.value)}
+                        onKeyDown={(e) => handleRovingKey(e, i, MODES.length, (next) => setMode(MODES[next].value))}
                         className={`rounded-xl border px-2.5 py-2 text-left transition ${
                           mode === m.value
                             ? 'border-primary-400 bg-primary-50 ring-1 ring-primary-200 dark:border-primary-500/60 dark:bg-primary-500/15 dark:ring-primary-500/30'
                             : 'border-slate-200 hover:border-slate-300 dark:border-slate-700 dark:hover:border-slate-600'
                         }`}
                       >
-                        <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100">{m.label}</span>
+                        <span className="flex items-center justify-between gap-1 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {m.label}
+                          {mode === m.value && <CheckCircle2 aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary-600 dark:text-primary-400" />}
+                        </span>
                         <span className="mt-0.5 block truncate text-[11px] text-slate-500 dark:text-slate-400">{m.desc}</span>
                       </button>
                     ))}
@@ -473,13 +482,16 @@ export default function UploadPage() {
                   >
                     {engineSchemas.map((schema, idx) => {
                       const active = selectedSchemaKey === schema.key;
+                      const pick = (i: number) => setTargetSchema(i === 0 ? undefined : engineSchemas[i].key);
                       return (
                         <button
                           key={schema.key}
                           type="button"
                           role="radio"
                           aria-checked={active}
-                          onClick={() => setTargetSchema(idx === 0 ? undefined : schema.key)}
+                          tabIndex={idx === schemaFocusIndex ? 0 : -1}
+                          onClick={() => pick(idx)}
+                          onKeyDown={(e) => handleRovingKey(e, idx, engineSchemas.length, pick)}
                           className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-medium transition ${
                             active
                               ? 'border-primary-300 bg-primary-50 text-primary-800 ring-1 ring-inset ring-primary-200 dark:border-primary-500/50 dark:bg-primary-500/15 dark:text-primary-200 dark:ring-primary-500/30'
