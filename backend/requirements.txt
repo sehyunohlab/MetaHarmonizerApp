@@ -44,10 +44,8 @@ cryptography==50.0.2
 # Only used when OBJECT_STORE_URL is s3://… ; the file:// backend needs nothing.
 boto3>=1.44.18
 
-# --- Test ----------------------------------------------------------------
-pytest==9.2.0
-pytest-asyncio==1.5.0
-pytest-cov==7.1.0
+# --- HTTP client (email, breach check, ops scripts) ------------------------
+# Test tools live in requirements-dev.txt.
 httpx==0.29.0
 
 # --- ML engine ------------------------------------------------------------

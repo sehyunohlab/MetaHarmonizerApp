@@ -19,7 +19,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import logging
-import time
 import uuid
 
 import jwt
@@ -33,7 +32,7 @@ from app.core.email import (
 )
 from app.core.errors import AppError, AuthError, ForbiddenError
 from app.core.hibp import password_breach_count
-from app.core.limits import client_ip
+from app.core.limits import client_ip, sliding_window_count
 from app.core.metrics import AUTH_FAILURES
 from app.core.redis import get_redis
 from app.core.security import (
@@ -429,19 +428,9 @@ async def _enforce_anonymous_creation_cap(request: Request) -> None:
     limit = settings.anonymous_sessions_per_ip_per_hour
     if limit <= 0:
         return
-    ip = client_ip(request)
     window = 3600
-    now = time.time()
-    key = f"anon:create:{ip}"
     try:
-        r = get_redis()
-        async with r.pipeline(transaction=True) as pipe:
-            pipe.zremrangebyscore(key, 0, now - window)
-            pipe.zadd(key, {f"{now}:{uuid.uuid4().hex}": now})
-            pipe.zcard(key)
-            pipe.expire(key, window)
-            results = await pipe.execute()
-            count = int(results[2])
+        count = await sliding_window_count(f"anon:create:{client_ip(request)}", window)
     except Exception:  # noqa: BLE001 — fail open on Redis hiccup
         logger.warning("anonymous creation cap check skipped (redis unavailable)")
         return

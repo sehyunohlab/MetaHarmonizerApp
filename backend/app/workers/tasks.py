@@ -31,6 +31,7 @@ from app.core.jobs import (
 )
 from app.core.settings import JOB_FAILURE_MARGIN_SEC, settings
 from app.core.storage import get_storage
+from app.core.uploads import read_study_frame
 from app.db.session import SessionLocal
 from app.engine_adapter import get_engine
 from app.repositories import audit as audit_repo
@@ -89,7 +90,6 @@ async def _set_status(study_id: str, status: str) -> None:
 
 def _load_study_table(file_path: str, suffix: str) -> tuple[pd.DataFrame, list[str], dict[str, str]]:
     """Download, validate, and parse the uploaded table once per harmonize job."""
-    sep = "\t" if suffix in (".tsv", ".txt") else ","
     with get_storage().local(file_path) as local_csv:
         max_bytes = settings.max_upload_mb * 1024 * 1024
         size = local_csv.stat().st_size
@@ -97,13 +97,13 @@ def _load_study_table(file_path: str, suffix: str) -> tuple[pd.DataFrame, list[s
             raise PermanentJobError(
                 f"Stored upload is {size} bytes, exceeding the {max_bytes}-byte limit."
             )
-        raw_df = pd.read_csv(local_csv, sep=sep, low_memory=False)
+        raw_df = read_study_frame(local_csv, suffix)
         if settings.max_upload_rows and len(raw_df) > settings.max_upload_rows:
             raise PermanentJobError(
                 f"Stored upload has {len(raw_df)} rows, exceeding the "
                 f"{settings.max_upload_rows}-row limit."
             )
-        str_df = pd.read_csv(local_csv, sep=sep, dtype=str, keep_default_na=True)
+        str_df = read_study_frame(local_csv, suffix, text=True)
     columns, value_fingerprints = proposal_cache.column_signatures_from_df(str_df)
     return raw_df, columns, value_fingerprints
 
@@ -120,7 +120,7 @@ def _run_pipeline(
     no_egress: bool = False,
     cached_schema: list[dict] | None = None,
     cached_ontology: list[dict] | None = None,
-    raw_df: pd.DataFrame | None = None,
+    raw_df: pd.DataFrame,
 ) -> dict:
     """Synchronous, CPU-heavy engine work — executed in a worker thread.
 
@@ -144,7 +144,6 @@ def _run_pipeline(
 
     Returns the raw engine results; persistence happens back on the event loop
     via async repositories (a worker thread can't use the async session)."""
-    sep = "\t" if suffix in (".tsv", ".txt") else ","
     scope = {c.strip() for c in (ontology_columns or []) if c and c.strip()}
     need_schema_run = cached_schema is None and mode in ("both", "schema", "ontology")
 
@@ -152,31 +151,17 @@ def _run_pipeline(
     onto_results: list[dict] = []
     schema_all: list[dict] = cached_schema if cached_schema is not None else []
 
-    if raw_df is None or need_schema_run:
+    if need_schema_run:
         with get_storage().local(file_path) as local_csv:
-            if raw_df is None:
-                max_bytes = settings.max_upload_mb * 1024 * 1024
-                size = local_csv.stat().st_size
-                if size > max_bytes:
-                    raise PermanentJobError(
-                        f"Stored upload is {size} bytes, exceeding the {max_bytes}-byte limit."
-                    )
-                raw_df = pd.read_csv(local_csv, sep=sep, low_memory=False)
-                if settings.max_upload_rows and len(raw_df) > settings.max_upload_rows:
-                    raise PermanentJobError(
-                        f"Stored upload has {len(raw_df)} rows, exceeding the "
-                        f"{settings.max_upload_rows}-row limit."
-                    )
-            if need_schema_run:
-                curated_df = pd.read_csv(curated_path, low_memory=False)
-                schema_all = get_engine().harmonize_schema(
-                    raw_df,
-                    curated_df,
-                    csv_path=str(local_csv),
-                    target_schema=target_schema,
-                    schema_version_path=curated_path,
-                    no_egress=bool(no_egress or settings.nci_offline_only),
-                )
+            curated_df = pd.read_csv(curated_path, low_memory=False)
+            schema_all = get_engine().harmonize_schema(
+                raw_df,
+                curated_df,
+                csv_path=str(local_csv),
+                target_schema=target_schema,
+                schema_version_path=curated_path,
+                no_egress=bool(no_egress or settings.nci_offline_only),
+            )
 
     # Only "both" and "schema" expose the schema mappings to the curator.
     if mode in ("both", "schema"):
@@ -270,14 +255,11 @@ async def run_harmonize(
         raw_df, columns, value_fingerprints = await anyio.to_thread.run_sync(
             _load_study_table, file_path, suffix
         )
-        owner_is_anonymous = False
         async with SessionLocal() as session:
             study = await studies_repo.get_study(session, study_id)
             if study is None:
                 raise RuntimeError(f"study {study_id} disappeared before processing")
-            if owner_id is not None:
-                owner = await users_repo.get_by_id(session, owner_id)
-                owner_is_anonymous = bool(owner and getattr(owner, "is_anonymous", False))
+            owner_is_anonymous = await users_repo.is_anonymous(session, owner_id)
 
             health = get_engine().health()
             schema_scope, ontology_scope = proposal_cache.scopes(

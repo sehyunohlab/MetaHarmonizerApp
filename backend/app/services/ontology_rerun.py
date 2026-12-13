@@ -23,6 +23,7 @@ import anyio
 import pandas as pd
 
 from app.core.storage import get_storage
+from app.core.uploads import read_study_frame
 from app.engine_adapter import get_engine
 from app.repositories import engine_proposals as proposal_repo
 from app.repositories import learned_decisions as learned_repo
@@ -45,11 +46,10 @@ def _value_forms(file_key: str, columns: list[str]) -> dict[str, dict[str, str]]
     (``1.0``, ``True``); a re-map keys it by the uploaded text (``1``, ``TRUE``),
     as the curator sees it. Columns missing from the file are left out.
     """
-    sep = "\t" if str(file_key).lower().endswith((".tsv", ".txt")) else ","
     wanted = set(columns).__contains__
     with get_storage().local(file_key) as local_csv:
-        text = pd.read_csv(local_csv, sep=sep, usecols=wanted, dtype=str)
-        typed = pd.read_csv(local_csv, sep=sep, usecols=wanted, low_memory=False)
+        text = read_study_frame(local_csv, file_key, text=True, usecols=wanted)
+        typed = read_study_frame(local_csv, file_key, usecols=wanted)
     forms: dict[str, dict[str, str]] = {}
     for column in text.columns:
         pairs: dict[str, str] = {}
@@ -146,12 +146,7 @@ async def rerun_column_ontology(
                     )
                 )
                 owner_id = study.get("owner_id") if study else None
-                owner = (
-                    await users_repo.get_by_id(db, owner_id)
-                    if owner_id is not None and hasattr(db, "get")
-                    else None
-                )
-                if not (owner and getattr(owner, "is_anonymous", False)):
+                if not await users_repo.is_anonymous(db, owner_id):
                     await proposal_repo.upsert_many(
                         db,
                         scope_key=ontology_scope,

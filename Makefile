@@ -44,5 +44,6 @@ db-shell: ## psql into Postgres
 migrate: ## Run Alembic migrations (available from Sprint 2)
 	$(COMPOSE) exec api alembic upgrade head
 
-test: ## Run backend tests against the mock engine
-	$(COMPOSE) exec -e ENGINE_IMPL=mock api pytest -q
+test: ## Run backend tests against the mock engine (test tools are not in the image)
+	$(COMPOSE) exec api pip install --user -q -r requirements-dev.txt
+	$(COMPOSE) exec -e ENGINE_IMPL=mock api python -m pytest -q

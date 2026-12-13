@@ -434,23 +434,21 @@ async def get_column_context(
 ):
     """Return sample distinct values (with counts) for one raw column, capped so
     a huge column can't blow up the response — helps a curator disambiguate."""
-    import pandas as pd
-
     study = await studies_repo.get_study(db, study_id)
     ensure_study_visible(study, user, detail="Study not found")
     if not study or not study.get("file_path"):
         raise HTTPException(status_code=404, detail="Study CSV not found")
 
     from app.core.storage import get_storage
+    from app.core.uploads import read_study_frame
 
     key = study["file_path"]
-    sep = "\t" if str(key).lower().endswith((".tsv", ".txt")) else ","
     capped_limit = max(1, min(limit, 100))
 
     def _read_column_summary() -> dict:
         with get_storage().local(key) as local_csv:
             # Only the requested column is read into memory (offloaded off event loop).
-            series = pd.read_csv(local_csv, sep=sep, usecols=[column], dtype=str)[column]
+            series = read_study_frame(local_csv, key, text=True, usecols=[column])[column]
         total = int(len(series))
         non_null = series.dropna()
         null_count = total - int(len(non_null))

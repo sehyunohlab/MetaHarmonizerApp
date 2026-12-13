@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AuthError, ServiceUnavailableError
 from app.core.settings import settings
 from app.core.storage import get_storage
-from app.core.uploads import check_upload_size
+from app.core.uploads import check_upload_size, read_study_frame
 from app.db.models import User
 from app.db.session import get_db
 from app.repositories import audit as audit_repo
@@ -196,9 +196,8 @@ def _unreadable_file_message(exc: Exception) -> str:
 
 
 def _read_shape(save_path: Path, suffix: str) -> pd.DataFrame:
-    sep = "\t" if suffix in (".tsv", ".txt") else ","
     try:
-        shape_df = pd.read_csv(save_path, sep=sep, low_memory=False)
+        shape_df = read_study_frame(save_path, suffix)
     except Exception as exc:
         raise HTTPException(422, _unreadable_file_message(exc)) from exc
     if shape_df.empty:

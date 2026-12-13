@@ -67,7 +67,9 @@ jobs:
 
       - name: Install backend dependencies (CPU-only PyTorch) for verification
         if: steps.check.outputs.changed == 'true'
-        run: bash scripts/install_backend_cpu.sh
+        run: |
+          bash scripts/install_backend_cpu.sh
+          pip install -r backend/requirements-dev.txt
 
       - name: Sync target schemas from upstream registry
         if: steps.check.outputs.changed == 'true'

@@ -60,8 +60,7 @@ async def apply_learned_decisions(
     if owner_id is None:
         return 0
 
-    owner = await users_repo.get_by_id(db, owner_id)
-    if owner is not None and getattr(owner, "is_anonymous", False):
+    if await users_repo.is_anonymous(db, owner_id):
         return 0
 
     study = await studies_repo.get_study(db, study_id)

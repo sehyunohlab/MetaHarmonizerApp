@@ -1465,16 +1465,16 @@ async def _load_study_raw_df(study: dict[str, Any]) -> pd.DataFrame:
     """Best-effort load of a study's uploaded file; empty frame if it's gone
     (sample-value context is then omitted, but the confirmed labels still ship)."""
     from app.core.storage import get_storage
+    from app.core.uploads import read_study_frame
 
     key = study.get("file_path")
     storage = get_storage()
     if not key or not storage.exists(key):
         return pd.DataFrame()
-    sep = "\t" if Path(key).suffix.lower() in (".tsv", ".txt") else ","
 
     def read() -> pd.DataFrame:
         with storage.local(key) as local_csv:
-            return pd.read_csv(local_csv, sep=sep, low_memory=False)
+            return read_study_frame(local_csv, Path(key).suffix)
 
     try:
         return await anyio.to_thread.run_sync(read)

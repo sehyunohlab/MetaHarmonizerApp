@@ -100,6 +100,7 @@ email configuration, reset procedures, and troubleshooting.
 ```bash
 # Backend
 cd backend
+pip install -r requirements-dev.txt   # test tools, on top of requirements.txt
 pytest
 
 # Frontend
