@@ -198,10 +198,11 @@ function TopNav({ onLeaveGuest }: { onLeaveGuest: (target: GuestExitTarget) => v
         </div>
       </div>
 
-      {/* Tablet / mobile secondary tab strip (includes Admin & Activity when applicable) */}
+      {/* Tablet / mobile secondary tab strip (includes Admin & Activity when applicable).
+          The sticky end fade shows that more tabs scroll in from the right. */}
       <nav
         aria-label="Mobile navigation"
-        className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 px-3 py-1.5 lg:hidden dark:border-slate-800"
+        className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 px-3 py-1.5 after:pointer-events-none after:sticky after:right-0 after:w-8 after:shrink-0 after:self-stretch after:bg-linear-to-l after:from-white lg:hidden dark:border-slate-800 dark:after:from-slate-900"
       >
         {visibleNav.map(({ to, icon: Icon, label, end }) => (
           <NavLink
@@ -302,7 +303,7 @@ function AppLayout({ children }: { children: ReactNode }) {
           {children}
         </Suspense>
       </main>
-      <footer className="sticky bottom-0 z-30 border-t border-slate-200/80 bg-white/90 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/90">
+      <footer className="z-30 border-t border-slate-200/80 bg-white/90 backdrop-blur-md sm:sticky sm:bottom-0 dark:border-slate-800/80 dark:bg-slate-900/90">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2 text-xs text-slate-500 sm:px-6 lg:px-8 dark:text-slate-400">
           <span className="truncate">MetaHarmonizer · De-identified metadata only · Local server processing</span>
           <nav className="flex shrink-0 items-center gap-x-4">
