@@ -68,7 +68,7 @@ promote learned decisions, inspect the activity log; (d) agent: call harmonizati
 | **SPA** | Curator UI: upload, review, quality, export, admin, activity | React 18, Vite, TypeScript, Tailwind, React Query, React Router, Recharts, framer-motion, Radix | Caddy/API | Curator | API | High |
 | **Caddy** | Reverse proxy: SPA static + `/api/*` + WS; CSP/security headers; gzip; TLS (prod) | Caddy 2 | web_dist, API | SPA | API | High |
 | **FastAPI API** | HTTP API, authz, orchestration, middleware | FastAPI, uvicorn, Pydantic, SQLAlchemy async | PG, Redis, engine, object store | Caddy/MCP | services→repos→db, engine | Critical |
-| **Worker** | Runs harmonize jobs + cron (retention, nightly labeled export) | arq (Redis) | Redis, PG, engine | API (enqueue) | PG, engine | High |
+| **Worker** | Runs harmonize jobs + cron (retention, guest purge) | arq (Redis) | Redis, PG, engine | API (enqueue) | PG, engine | High |
 | **Engine adapter** | Only importer of `metaharmonizer`; translation, target-schema resolution, perf patches | Python `Protocol` | metaharmonizer wheel | services/workers | engine + KB | Critical |
 | **Engine** | Schema (4-stage) + value→ontology mapping | `metaharmonizer` 0.4.1, SentenceTransformers, FAISS, SQLite | KB bundle, Gemini, vocab APIs | adapter | KB | Critical |
 | **PostgreSQL** | System of record (studies, mappings, audit, users, pins…) | Postgres 16, asyncpg | — | API/worker | — | Critical |
@@ -81,9 +81,9 @@ promote learned decisions, inspect the activity log; (d) agent: call harmonizati
 cached), Resend (email verify/reset; dev logs links), HaveIBeenPwned (breach check, fail-open), Sentry
 (errors, optional), HuggingFace Hub (model source; offline in prod).
 
-**Background / scheduled.** arq `harmonize_job`; cron **nightly labeled-dataset export** at 02:30
-([arq_worker.py](../../backend/app/workers/arq_worker.py)); **retention** sweeps for uploads/exports/
-revoked sessions ([workers/retention.py](../../backend/app/workers/retention.py),
+**Background / scheduled.** arq `harmonize_job`; cron **retention** at 03:30 and an hourly expired-guest
+purge ([arq_worker.py](../../backend/app/workers/arq_worker.py)); retention purges idle studies, revoked
+sessions, aged audit events and stray upload files ([workers/retention.py](../../backend/app/workers/retention.py),
 [settings.py](../../backend/app/core/settings.py) `RETENTION_*`).
 
 **Auth flow.** JWT access (15 m) + refresh cookie (30 d, httpOnly, Secure in HTTPS), email

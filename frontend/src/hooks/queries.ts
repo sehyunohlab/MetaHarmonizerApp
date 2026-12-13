@@ -2,6 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { completeStudy, deleteStudy, getExportPreview, getServerConfig, listStudies } from '../api/client';
 import type { ServerConfig } from '../api/client';
 import type { ExportPreview, ExportPreviewQuery, Study } from '../api/types';
+import { DEFAULT_AUTO_ACCEPT_THRESHOLD } from '../lib/confidence';
 
 /** Server feature flags (e.g. whether LLM matching is configured). Fetched once
  *  and cached for the session; on error callers treat features as disabled. */
@@ -12,6 +13,17 @@ export function useServerConfig() {
     staleTime: Infinity,
     retry: false,
   });
+}
+
+/** When guest studies are deleted, from the server's guest TTL: "after 24 hours". */
+export function useGuestLifetime(): string {
+  const ttl = useServerConfig().data?.anonymous_session_ttl_hours;
+  return ttl ? `after ${ttl} ${ttl === 1 ? 'hour' : 'hours'}` : 'when the guest session expires';
+}
+
+/** The confidence at/above which the server auto-accepts a mapping. */
+export function useAutoAcceptThreshold(): number {
+  return useServerConfig().data?.auto_accept_threshold ?? DEFAULT_AUTO_ACCEPT_THRESHOLD;
 }
 
 /** Shared, cached studies list — used by every review/quality/export page. */

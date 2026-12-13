@@ -142,6 +142,11 @@ The adapter converts each engine row into the dashboard shape and assigns a stat
 
 Scores are clamped to `[0,1]`; the top match plus up to 4 alternatives are returned.
 
+The threshold has one owner, [`app/core/auto_accept.py`](../../backend/app/core/auto_accept.py):
+both adapters, the dictionary value mapper, cached engine proposals (re-banded when
+read), the review queue's risk count and the SSSOM `skos:exactMatch` predicate band
+with it, and the SPA's confidence badge and Guide read it from `/config`.
+
 ---
 
 ## 4. The adapter package (translation + performance)
@@ -264,8 +269,11 @@ sequenceDiagram
 - The ontology pass is wrapped so **any** engine error falls back to the curated dictionary — a KB
   problem degrades quality, it never fails the job.
 - CPU-heavy engine work runs in a **worker thread** (`anyio`) so the API event loop stays responsive.
-- In queue mode, arq enforces **3 retries with backoff** and a **hard timeout** (job killed) —
-  [arq_worker.py](../../backend/app/workers/arq_worker.py).
+- In queue mode, arq enforces **3 retries with backoff** and a **hard timeout** —
+  [arq_worker.py](../../backend/app/workers/arq_worker.py). The timeout cancels the job task, but
+  Python threads cannot be killed, so the engine thread runs on in the background. The job stops
+  waiting for the engine and fails cleanly a minute before that, and a reaper cron fails jobs that a
+  killed or timed-out worker left running, or that arq dropped before they started.
 - Stage-by-stage progress is published on a Redis bus for live UI updates; a cancel flag is checked at
   each stage boundary.
 

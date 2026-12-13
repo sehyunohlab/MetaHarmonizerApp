@@ -25,6 +25,12 @@ Usage (from backend/)::
       --tables-dir ..\\sehyun-input\\source-tables\\source-tables \\
       --cmd-file ..\\sehyun-input\\_cmd_tables\\AsnicarF_2017.csv \\
       --out-dir benchmarks/application_note
+
+Analysis A scores accuracy (precision/recall/F1, wrong-target error rate) and
+conflict overrides only against curator ground truth given with
+``--ground-truth`` (CSV columns ``table,raw_column,correct_field``). Without it
+they are written as ``null`` (not measured): the fallback consensus oracle is
+the engine's own top answer, so agreement with it is not accuracy.
 """
 
 from __future__ import annotations
@@ -181,19 +187,74 @@ def quantify_grouped_triage(table_name: str, mappings: list[dict[str, Any]]) -> 
 # ---------------------------------------------------------------------------
 # Analysis A helper: cross-study decision-reuse ablation (Study 1 -> N)
 # ---------------------------------------------------------------------------
+# Fields scored against the oracle; without external ground truth they would
+# only score the engine against its own consensus, so they are not measured.
+_ORACLE_SCORED_REGIME_FIELDS = (
+    "conflict_overrides",
+    "micro_precision",
+    "micro_recall",
+    "micro_f1",
+    "wrong_target_count",
+    "wrong_target_error_rate",
+)
+_ORACLE_SCORED_STUDY_FIELDS = (
+    "conflict_overrides",
+    "precision",
+    "recall",
+    "f1",
+    "accuracy",
+    "wrong_target",
+)
+
+
+def load_ground_truth(path: Path) -> dict[str, dict[str, str]]:
+    """Read curator ground truth as ``{table: {raw_column: correct_field}}``.
+
+    The CSV needs ``table`` (file name in ``--tables-dir``), ``raw_column`` and
+    ``correct_field`` columns; an empty ``correct_field`` means the column has
+    no correct target field.
+    """
+    with path.open(newline="", encoding="utf-8-sig") as fh:
+        reader = csv.DictReader(fh)
+        missing = {"table", "raw_column", "correct_field"} - set(reader.fieldnames or ())
+        if missing:
+            raise ValueError(f"{path}: missing column(s) {', '.join(sorted(missing))}")
+        truth: dict[str, dict[str, str]] = defaultdict(dict)
+        for row in reader:
+            truth[row["table"]][row["raw_column"]] = (row["correct_field"] or "").strip()
+    if not truth:
+        raise ValueError(f"{path}: no ground-truth rows")
+    return dict(truth)
+
+
 def _build_consensus_oracle(
     studies: list[tuple[str, list[dict[str, Any]], list[dict[str, Any]]]],
     external_gt: dict[str, dict[str, str]] | None = None,
 ) -> tuple[dict[str, dict[str, str]], str]:
     """Return ``({table_name: {raw_column: ref_target}}, oracle_label)``.
 
-    Uses external manual ground truth if supplied; otherwise builds a frozen,
-    deterministic consensus oracle across the study series (for each normalized
-    raw column, the highest-confidence engine target observed across the corpus,
-    with ties broken deterministically) so cross-study reuse precision, recall,
-    and conflict-override rates can be measured transparently.
+    Uses external manual ground truth if supplied (it must cover every study
+    and name only existing columns); otherwise builds a frozen, deterministic
+    consensus oracle across the study series (for each normalized raw column,
+    the highest-confidence engine target observed across the corpus, with ties
+    broken deterministically). The consensus only drives the simulated
+    curator's decisions: it is the engine's own answer, so nothing is scored
+    against it.
     """
     if external_gt:
+        columns = {name: {m["raw_column"] for m in rows} for name, rows, _onto in studies}
+        unknown = sorted(
+            f"{table}/{col}"
+            for table, truth in external_gt.items()
+            for col in truth
+            if col not in columns.get(table, set())
+        )
+        missing = sorted(set(columns) - set(external_gt))
+        if unknown or missing:
+            raise ValueError(
+                f"ground truth does not match the evaluated tables: {len(unknown)} unknown "
+                f"table/column entries {unknown[:10]}, tables without ground truth {missing}"
+            )
         return external_gt, "external_manual_ground_truth"
 
     best_by_key: dict[str, tuple[float, str]] = {}
@@ -227,7 +288,11 @@ def run_reuse_ablation(
     external_gt: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Simulate Memory OFF vs Personal (1->N) vs Shared (Curator A 1..5 -> Curator B 6..N)
-    using the exact ``learned_decisions`` normalization & target_schema scoping."""
+    using the exact ``learned_decisions`` normalization & target_schema scoping.
+
+    Accuracy and conflict overrides are measured only against ``external_gt``;
+    without it they are ``None`` (not measured).
+    """
     oracle, oracle_label = _build_consensus_oracle(studies, external_gt)
     ts = ld_repo.normalize_target_schema(target_schema)
 
@@ -245,7 +310,7 @@ def run_reuse_ablation(
         per_study: list[dict[str, Any]] = []
         tot_cols = tot_auto = tot_pending_raw = tot_reused_schema = tot_manual_schema = 0
         tot_conflicts = tot_onto_pending = tot_reused_onto = 0
-        tot_tp = tot_fp = tot_fn = tot_tn = tot_wrong_target = 0
+        tot_tp = tot_fp = tot_fn = tot_tn = tot_wrong_target = tot_evaluated = 0
 
         for idx, (name, schema_rows, onto_rows) in enumerate(studies):
             curator_is_b = regime in ("shared", "personal_two_curators") and idx >= split_idx
@@ -271,19 +336,27 @@ def run_reuse_ablation(
                     hit_target = personal_schema.get(key)
                 elif regime == "shared":
                     # Personal > Shared precedence (ADR-0002).
-                    hit_target = personal_schema.get(key) or shared_schema.get(key)
+                    hit_target = personal_schema[key] if key in personal_schema else shared_schema.get(key)
 
                 if hit_target is not None:
                     reused_schema += 1
                     if (row.get("matched_field") or "").strip().lower() != hit_target.strip().lower():
                         conflicts += 1
-                    row["curator_field"] = hit_target
-                    row["status"] = "accepted"
+                    if hit_target:
+                        row["curator_field"] = hit_target
+                        row["status"] = "accepted"
+                    else:
+                        row["status"] = "rejected"
                 else:
                     manual_schema += 1
-                    # Curator resolves the pending column and remembers the decision.
-                    resolved = ref_target or (row.get("matched_field") or "")
-                    if regime in ("personal", "personal_two_curators", "shared") and resolved:
+                    # Curator resolves the pending column and remembers the decision;
+                    # ground truth with no correct field is remembered as a rejection
+                    # (""), as the app remembers and re-applies a reject.
+                    if external_gt and col in oracle[name]:
+                        resolved: str | None = ref_target
+                    else:
+                        resolved = ref_target or row.get("matched_field") or None
+                    if regime in ("personal", "personal_two_curators", "shared") and resolved is not None:
                         personal_schema[key] = resolved
                         # In the Shared regime, admin promotes Curator A's confirmed
                         # rules after Study 5 so Curator B inherits them on Studies 6..N.
@@ -328,6 +401,7 @@ def run_reuse_ablation(
             tot_fn += eval_res["fn"]
             tot_tn += eval_res["tn"]
             tot_wrong_target += eval_res["wrong_target"]
+            tot_evaluated += eval_res["evaluated_columns"]
 
             per_study.append(
                 {
@@ -356,7 +430,7 @@ def run_reuse_ablation(
         precision = tot_tp / (tot_tp + tot_fp) if (tot_tp + tot_fp) else 0.0
         recall = tot_tp / (tot_tp + tot_fn) if (tot_tp + tot_fn) else 0.0
         f1 = 2 * precision * recall / (precision + recall) if (precision + recall) else 0.0
-        error_rate = tot_wrong_target / tot_cols if tot_cols else 0.0
+        error_rate = tot_wrong_target / tot_evaluated if tot_evaluated else 0.0
         second_half = per_study[split_idx:]
         second_half_pending = sum(r["pending_before_kb"] for r in second_half)
         second_half_reused = sum(r["kb_reused_schema"] for r in second_half)
@@ -385,7 +459,7 @@ def run_reuse_ablation(
             "wrong_target_count": tot_wrong_target,
             "wrong_target_error_rate": round(error_rate, 4),
             "per_study": per_study,
-            "learned_schema_keys": sorted({k for (_ts, k) in personal_schema_a} | {k for (_ts, k) in shared_schema}),
+            "learned_schema_keys": set(personal_schema_a) | set(shared_schema),
         }
 
     off = _simulate("off")
@@ -395,28 +469,44 @@ def run_reuse_ablation(
 
     # Quantify cross-schema collision risk avoided by target_schema scoping
     # (CPTAC learned keys vs cMD table columns).
-    cptac_keys = set(personal.pop("learned_schema_keys"))
+    learned = personal.pop("learned_schema_keys")
     off.pop("learned_schema_keys", None)
     personal_two.pop("learned_schema_keys", None)
     shared.pop("learned_schema_keys", None)
+    cptac_keys = {k for _ts, k in learned}
     cmd_keys = {ld_repo.schema_key(c) for c in (cmd_columns or []) if c}
     overlapping_keys = sorted(cptac_keys & cmd_keys)
+    # A cMD study looks rules up under its own target_schema or the legacy
+    # unscoped '' (as learned_decisions.lookup_batch does).
+    cmd_ts = ld_repo.normalize_target_schema("cmd")
+    scoped_collisions = [
+        k for k in overlapping_keys if (cmd_ts, k) in learned or ("", k) in learned
+    ]
+
+    regimes = {
+        "off": off,
+        "personal": personal,
+        "personal_two_curators": personal_two,
+        "shared": shared,
+    }
+    accuracy_measured = bool(external_gt)
+    if not accuracy_measured:
+        for data in regimes.values():
+            data.update(dict.fromkeys(_ORACLE_SCORED_REGIME_FIELDS))
+            for row in data["per_study"]:
+                row.update(dict.fromkeys(_ORACLE_SCORED_STUDY_FIELDS))
 
     return {
         "oracle_type": oracle_label,
+        "accuracy_measured": accuracy_measured,
         "target_schema": target_schema,
         "study_count": len(studies),
-        "regimes": {
-            "off": off,
-            "personal": personal,
-            "personal_two_curators": personal_two,
-            "shared": shared,
-        },
+        "regimes": regimes,
         "cross_schema_collision_audit": {
             "cptac_learned_keys": len(cptac_keys),
             "cmd_column_keys": len(cmd_keys),
             "unscoped_key_collisions": len(overlapping_keys),
-            "scoped_key_collisions": 0,
+            "scoped_key_collisions": len(scoped_collisions),
             "example_colliding_keys": overlapping_keys[:15],
         },
     }
@@ -696,6 +786,11 @@ def build_worked_trace(
     }
 
 
+def _metric(value: float | None, spec: str = ".4f") -> str:
+    """Format a metric, or ``n/a`` when it was not measured."""
+    return "n/a" if value is None else format(value, spec)
+
+
 def _render_markdown(results: dict[str, Any]) -> str:
     meta = results["metadata"]
     lines = [
@@ -770,6 +865,17 @@ def _render_markdown(results: dict[str, Any]) -> str:
                 "## 3. Cross-Study Decision-Reuse Ablation (Study 1 -> N)",
                 "",
                 f"- Studies: **{ra['study_count']}** (oracle: `{ra['oracle_type']}`)",
+            ]
+        )
+        if not ra["accuracy_measured"]:
+            lines.append(
+                "- Conflicts, Micro F1 and Error Rate: not measured. Without external ground "
+                "truth the oracle is the engine's own highest-confidence target per column, so "
+                "scoring against it would only measure self-agreement. Real accuracy requires "
+                "re-running with external ground truth (`--ground-truth`)."
+            )
+        lines.extend(
+            [
                 "",
                 "| Regime | Total Cols | Pending (Raw) | KB Reused (Schema) | Manual Needed | Pending Reduction | Studies 6-10 Reduction | KB Reused (Onto) | Conflicts | Micro F1 | Error Rate |",
                 "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
@@ -782,7 +888,8 @@ def _render_markdown(results: dict[str, Any]) -> str:
                 f"{r['kb_reused_schema']} | {r['manual_review_schema']} | "
                 f"{r['schema_pending_reduction_pct']}% | {r['second_half_reduction_pct']}% | "
                 f"{r['kb_reused_onto']}/{r['onto_pending_before_kb']} | "
-                f"{r['conflict_overrides']} | {r['micro_f1']:.4f} | {r['wrong_target_error_rate']:.4f} |"
+                f"{_metric(r['conflict_overrides'], 'd')} | {_metric(r['micro_f1'])} | "
+                f"{_metric(r['wrong_target_error_rate'])} |"
             )
         cs = ra["cross_schema_collision_audit"]
         lines.extend(
@@ -790,7 +897,7 @@ def _render_markdown(results: dict[str, Any]) -> str:
                 "",
                 f"- Cross-schema collision audit (`{ra['target_schema']}` vs `cmd`): "
                 f"**{cs['unscoped_key_collisions']}** overlapping normalized keys would collide without "
-                f"`target_schema` scoping → **0** collisions with scoped KB.",
+                f"`target_schema` scoping → **{cs['scoped_key_collisions']}** collisions with scoped KB.",
                 "",
             ]
         )
@@ -845,6 +952,17 @@ def main(argv: list[str] | None = None) -> int:
         help="Target schema key for CPTAC tables (default: omicsmlprepo_cbio).",
     )
     parser.add_argument(
+        "--ground-truth",
+        type=Path,
+        default=None,
+        help=(
+            "Curator ground-truth CSV for the CPTAC tables with columns "
+            "table,raw_column,correct_field (table = file name in --tables-dir; empty "
+            "correct_field = no correct field). Without it, accuracy and conflict "
+            "overrides are not measured."
+        ),
+    )
+    parser.add_argument(
         "--sample-file",
         type=Path,
         default=DEFAULT_SAMPLE,
@@ -863,6 +981,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     no_egress = not args.allow_egress
+    try:
+        external_gt = load_ground_truth(args.ground_truth) if args.ground_truth else None
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
 
     t0 = time.perf_counter()
     adapter = MetaHarmonizerAdapter(mode="manual")
@@ -876,6 +998,8 @@ def main(argv: list[str] | None = None) -> int:
         cptac_files = sorted(
             p for p in args.tables_dir.glob("*.csv") if not p.name.startswith("._")
         )
+    if external_gt and not cptac_files:
+        parser.error("--ground-truth needs the CPTAC tables in --tables-dir")
 
     cptac_runs: list[tuple[str, list[dict[str, Any]], list[dict[str, Any]]]] = []
     triage_rows: list[dict[str, Any]] = []
@@ -963,6 +1087,7 @@ def main(argv: list[str] | None = None) -> int:
             cptac_runs,
             target_schema=args.target_schema,
             cmd_columns=cmd_columns,
+            external_gt=external_gt,
         )
         if cptac_runs
         else None

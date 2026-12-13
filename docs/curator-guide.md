@@ -28,10 +28,13 @@ de-identified public samples in one click or upload your own de-identified
 CSV/TSV (with conservative guest size/row limits), review schema and ontology
 mappings, preview changes, and download all harmonized outputs including SSSOM
 TSV. Create a free account when you want persistent studies and Personal/Shared
-learned curation rules.
+learned curation rules. Leaving guest mode (**Sign in** or **Create account**)
+deletes the guest studies and uploaded files at once, and nothing carries over
+to the account, so download the exports you need first.
 
 If you forget your password, use **Forgot password?** and follow the emailed
-link. Sessions expire after a period of inactivity; signing in again restores
+link. Resetting it signs you out everywhere and revokes your API tokens.
+Sessions expire after a period of inactivity; signing in again restores
 your work, because decisions are stored on the server rather than in the
 browser.
 
@@ -101,9 +104,11 @@ instance, along with retention policies and the MIT license link.
 
 To try the pipeline immediately without preparing a file, choose **Run sample**
 on one of the bundled de-identified public datasets (or **Download CSV** to
-inspect it first).
+inspect it first). The sample maps to the target standard selected above it.
 
-Select **Run harmonization**. The job continues on the server if you change
+Select **Run harmonization**. A file with no data rows, or one that cannot be
+read as a table, is rejected at once with the reason and, where there is one,
+the line to fix. The job continues on the server if you change
 pages or refresh the browser. Its progress remains in the jobs tray. A failed
 job shows an error and can be submitted again after correcting the input.
 
@@ -346,6 +351,9 @@ completing the study:
   SEMAPV mapping justifications (`semapv:ManualMappingCuration` for human and
   learned-rule decisions vs `semapv:LexicalMatching` /
   `semapv:SemanticSimilarityThresholdMatching` for automated matches).
+  `author_id` names who decided each mapping (the curator as
+  `mh_actor:user_<id>`, a remembered rule, or the engine); `reviewer_id` is set
+  only for human-confirmed decisions.
 - **Mapping Report (JSON)** records mapping proposals and curator decisions.
 - **Labeled Dataset (CSV or JSONL)** exports accepted mappings with explicit
   `decision_source` provenance (`human`, `personal_rule`, `shared_rule`, or

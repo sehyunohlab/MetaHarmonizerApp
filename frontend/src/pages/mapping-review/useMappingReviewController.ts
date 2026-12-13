@@ -14,6 +14,7 @@ import {
 } from '../../api/client';
 import { ApiError } from '../../api/http';
 import type { Mapping } from '../../api/types';
+import { isPlainShortcutKey } from '../../lib/keyboardShortcuts';
 import {
   defaultMappingStatusFilter,
   nextMappingSortMode,
@@ -25,10 +26,12 @@ import type { FilterStage, FilterStatus, GroupInfo, LlmSuggestion, QueueStats, S
 
 export function useMappingReviewController() {
   const { studyId } = useParams<{ studyId: string }>();
-  const { data: studies, isLoading: studiesLoading } = useStudies();
+  const { data: studies } = useStudies();
 
   const [mappings, setMappings] = useState<Mapping[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(studyId ?? null);
   const [expandedRow, setExpandedRow] = useState<number | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -61,6 +64,7 @@ export function useMappingReviewController() {
   useEffect(() => {
     if (!selectedId) return;
     setLoading(true);
+    setLoadError(null);
     getStudyMappings(selectedId)
       .then((fresh) => {
         setMappings(fresh);
@@ -68,10 +72,10 @@ export function useMappingReviewController() {
       })
       .catch((error) => {
         setMappings([]);
-        toast.error(error instanceof ApiError ? error.message : 'Failed to load schema mappings.');
+        setLoadError(error);
       })
       .finally(() => setLoading(false));
-  }, [requestedStatus, selectedId]);
+  }, [requestedStatus, selectedId, reloadKey]);
 
   useEffect(() => {
     if (!selectedId || !smartOrder) {
@@ -99,9 +103,6 @@ export function useMappingReviewController() {
         toast.error(error instanceof ApiError ? error.message : 'Failed to load smart review order.');
       });
   }, [selectedId, smartOrder, mappings]);
-
-  const showToast = (message: string, type: 'success' | 'error' = 'success') =>
-    type === 'success' ? toast.success(message) : toast.error(message);
 
   const remember = true;
 
@@ -169,7 +170,7 @@ export function useMappingReviewController() {
       const m = await acceptMapping(id, remember);
       updateMapping(m);
     } catch {
-      showToast('Failed to accept mapping', 'error');
+      toast.error('Failed to accept mapping');
     }
   };
   const handleReject = async (id: number) => {
@@ -177,7 +178,7 @@ export function useMappingReviewController() {
       const m = await rejectMapping(id, remember);
       updateMapping(m);
     } catch {
-      showToast('Failed to reject mapping', 'error');
+      toast.error('Failed to reject mapping');
     }
   };
   const handleEditSubmit = async () => {
@@ -185,10 +186,10 @@ export function useMappingReviewController() {
     try {
       const m = await editMapping(editingId, editField, editNote, remember);
       updateMapping(m);
+      closeEdit();
     } catch {
-      showToast('Failed to edit mapping', 'error');
+      toast.error('Failed to edit mapping');
     }
-    closeEdit();
   };
 
   const handleApplyAlternative = async (id: number, field: string) => {
@@ -196,7 +197,7 @@ export function useMappingReviewController() {
       const m = await editMapping(id, field, 'Applied alternative suggestion', remember);
       updateMapping(m);
     } catch {
-      showToast('Failed to apply alternative', 'error');
+      toast.error('Failed to apply alternative');
     }
   };
 
@@ -217,7 +218,7 @@ export function useMappingReviewController() {
         err instanceof ApiError && err.status === 503
           ? 'LLM matching is not configured on the server (set GEMINI_API_KEY).'
           : 'LLM rematch failed. Please try again.';
-      showToast(msg, 'error');
+      toast.error(msg);
     } finally {
       setLlmBusyId(null);
     }
@@ -227,14 +228,14 @@ export function useMappingReviewController() {
     if (selected.size === 0) return;
     try {
       await batchUpdateMappings([...selected], action, remember);
+      setSelected(new Set());
       if (selectedId) {
         const fresh = await getStudyMappings(selectedId);
         setMappings(fresh);
       }
     } catch {
-      showToast('Batch update failed', 'error');
+      toast.error('Batch update failed');
     }
-    setSelected(new Set());
   };
 
   const toggleSelect = (id: number) => {
@@ -293,14 +294,13 @@ export function useMappingReviewController() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-      if (e.key === '/' && !typing) {
+      if (!isPlainShortcutKey(e)) return;
+      if (e.key === '/') {
         e.preventDefault();
         searchRef.current?.focus();
         return;
       }
-      if (typing || editingId !== null) return;
+      if (editingId !== null) return;
       const list = filteredMappings;
       if (!list.length) return;
       const cur = list[Math.min(cursor, list.length - 1)];
@@ -342,10 +342,10 @@ export function useMappingReviewController() {
   const selectedStudy = studies?.find((s) => s.id === selectedId);
 
   return {
-    studies,
-    studiesLoading,
     mappings,
     loading,
+    loadError,
+    reload: () => setReloadKey((k) => k + 1),
     selectedId,
     expandedRow,
     selected,

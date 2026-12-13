@@ -9,10 +9,16 @@ must keep working is:
   2. ``_corpus_label_to_id`` — recovering an ontology code from the KB corpus by
      label (the engine returns only the label).
 
-These run without torch/FAISS/models, so they belong in the fast suite.
+These run without torch/FAISS/models, so they belong in the fast suite. So does
+``/ontology/suggest``, which matches a study's unmatched values against the same
+index.
 """
 
 from __future__ import annotations
+
+import asyncio
+import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -93,6 +99,122 @@ async def test_ontology_search_indexes_real_on_disk_corpora(tmp_path, monkeypatc
     finally:
         harmonizer._load_corpus_terms_cached.cache_clear()
         onto_router._cached_search_index.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_suggest_matches_the_most_frequent_values_in_a_worker_thread(monkeypatch) -> None:
+    from app.routers import ontology as onto_router
+
+    def row(mapping_id: int, raw: str, term: str | None = None) -> dict:
+        return {"id": mapping_id, "raw_value": raw, "ontology_term": term, "curator_term": None}
+
+    rows = [
+        row(1, "lung"),
+        row(2, "Lung"),
+        row(3, "liver"),
+        row(4, "kidney"),
+        row(5, "kidney"),
+        row(6, "brain", term="Brain"),
+    ]
+
+    class FakeSession:
+        closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    db = FakeSession()
+    matched: list[tuple[str, bool, bool]] = []
+
+    def fake_match(value: str):
+        on_loop = threading.current_thread() is threading.main_thread()
+        matched.append((value, on_loop, db.closed))
+        return {"term": value.title(), "ontology_id": "UBERON:0000001"}, 0.9
+
+    async def get_study(_db, _study_id):
+        return {"owner_id": 7}
+
+    async def get_rows(_db, _study_id):
+        return rows
+
+    monkeypatch.setattr(onto_router.studies_repo, "get_study", get_study)
+    monkeypatch.setattr(onto_router.ontology_repo, "get_ontology_mappings", get_rows)
+    monkeypatch.setattr(onto_router, "_best_index_match", fake_match)
+    monkeypatch.setattr(onto_router, "SUGGEST_MAX_VALUES", 2)
+
+    result = await onto_router.suggest_ontology_terms(
+        "study1",
+        threshold=0.85,
+        user=SimpleNamespace(id=7, role="curator", is_anonymous=False),
+        db=db,
+    )
+
+    # Only the two values on the most rows are checked; "liver" is reported as unchecked.
+    assert sorted(value for value, _, _ in matched) == ["kidney", "lung"]
+    assert sorted(result["suggestions"]) == ["1", "2", "4", "5"]
+    assert result["unchecked"] == 1
+    # Matched off the event loop, after the DB connection went back to the pool.
+    assert not any(on_loop for _, on_loop, _ in matched)
+    assert all(closed for _, _, closed in matched)
+
+
+@pytest.mark.asyncio
+async def test_suggest_allows_one_call_per_user_at_a_time(monkeypatch) -> None:
+    from fastapi import HTTPException
+
+    from app.routers import ontology as onto_router
+
+    started, release = threading.Event(), threading.Event()
+
+    def fake_match(value: str):
+        if value == "slow":
+            started.set()
+            release.wait(10)
+        return {"term": value.title(), "ontology_id": "UBERON:0000001"}, 0.9
+
+    async def get_study(_db, study_id):
+        return {"owner_id": int(study_id)}
+
+    async def get_rows(_db, study_id):
+        raw = "slow" if study_id == "7" else "fast"
+        return [{"id": 1, "raw_value": raw, "ontology_term": None, "curator_term": None}]
+
+    class FakeSession:
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(onto_router.studies_repo, "get_study", get_study)
+    monkeypatch.setattr(onto_router.ontology_repo, "get_ontology_mappings", get_rows)
+    monkeypatch.setattr(onto_router, "_best_index_match", fake_match)
+
+    def suggest(user_id: int):
+        user = SimpleNamespace(id=user_id, role="curator", is_anonymous=False)
+        return onto_router.suggest_ontology_terms(
+            str(user_id), threshold=0.85, user=user, db=FakeSession()
+        )
+
+    first = asyncio.create_task(suggest(7))
+    try:
+        for _ in range(500):
+            if started.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert started.is_set()
+
+        # The same user can't queue a second call while the first one runs...
+        with pytest.raises(HTTPException) as exc:
+            await suggest(7)
+        assert exc.value.status_code == 429
+        # ...while another user's call goes ahead.
+        other = await asyncio.wait_for(suggest(8), timeout=5)
+        assert other["count"] == 1
+        assert not first.done()
+    finally:
+        release.set()
+        result = await first
+
+    assert result["count"] == 1
+    assert (await suggest(7))["count"] == 1  # the slot is free once the call ends
 
 
 def test_corpus_label_to_id_recovers_codes(tmp_path, monkeypatch) -> None:

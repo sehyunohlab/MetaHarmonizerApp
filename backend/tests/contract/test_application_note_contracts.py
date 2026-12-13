@@ -242,6 +242,60 @@ async def test_inflight_dedup_is_scoped_by_schema_mode_and_options(app_env):
         assert r_dup.json()["study_id"] == r_cbio.json()["study_id"]
 
 
+async def test_llm_rematch_suggests_from_the_study_schema_version(app_env, monkeypatch):
+    """LLM re-match searches the schema version the study was mapped against,
+    not just the built-in fields of its target schema."""
+    make_client, domain = app_env
+    import app.routers.mappings as mappings_mod
+
+    monkeypatch.setattr(settings_mod.settings, "gemini_api_key", "test-key", raising=False)
+    calls: list[tuple[str | None, str | None]] = []
+
+    def fake_suggestions(file_path, raw_column, target_schema=None, schema_version_path=None):
+        calls.append((target_schema, schema_version_path))
+        return [{"field": "custom_sex", "confidence": 0.9, "reasoning": "stub"}]
+
+    monkeypatch.setattr(mappings_mod, "llm_suggestions", fake_suggestions)
+
+    async with make_client() as c:
+        curator = await register_and_login(c, f"llm_version@{domain}")
+        async with db_session.SessionLocal() as s:
+            version = SchemaVersion(
+                target_schema="cbioportal", label="custom-v2", source_path="/data/custom_v2.csv"
+            )
+            s.add(version)
+            await s.flush()
+            sid = f"llm_{uuid.uuid4().hex[:8]}"
+            s.add(
+                Study(
+                    id=sid,
+                    name="LLM",
+                    status="review",
+                    file_path="llm.csv",
+                    owner_id=curator["user"]["id"],
+                    schema_version_id=version.id,
+                )
+            )
+            await s.flush()
+            mapping = Mapping(
+                study_id=sid,
+                raw_column="Gender",
+                matched_field="sex",
+                confidence_score=0.5,
+                status="pending",
+            )
+            s.add(mapping)
+            await s.commit()
+
+        response = await c.post(
+            f"/api/v1/mappings/{mapping.id}/llm",
+            headers={"Authorization": f"Bearer {curator['access_token']}"},
+        )
+
+    assert response.status_code == 200, response.text
+    assert calls == [("cbioportal", "/data/custom_v2.csv")]
+
+
 async def test_anonymous_session_isolation_caps_samples_and_ttl_purge(app_env, monkeypatch):
     make_client, domain = app_env
     monkeypatch.setattr(settings_mod.settings, "anonymous_max_upload_rows", 3, raising=False)
@@ -359,7 +413,7 @@ async def test_anonymous_session_isolation_caps_samples_and_ttl_purge(app_env, m
             await s.commit()
 
         async with db_session.SessionLocal() as s:
-            purged = await studies_repo.purge_expired_anonymous_users(s, ttl_hours=24)
+            purged, _ = await studies_repo.purge_expired_anonymous_users(s, ttl_hours=24)
             await s.commit()
             assert purged["users"] >= 1
             assert purged["studies"] >= 1

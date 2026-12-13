@@ -5,6 +5,7 @@ Exposes:
 - ``ONTOLOGY_MAP``          curated raw→canonical mappings + fallback source.
 - ``_STATIC_NCIT``          canonical term → NCIt/UBERON/HANCESTRO code table.
 - ``_load_field_value_dict``  field → canonical values (field_value_dict.json).
+- ``dictionary_fingerprint``  hash of those tables (part of the proposal-cache scope).
 - ``run_ontology_mapping``  the dashboard's value-mapping routine.
 - ``generate_study_id``     filename → unique study id.
 """
@@ -12,6 +13,7 @@ Exposes:
 from __future__ import annotations
 
 import csv
+import hashlib
 import json as _json
 import logging
 import os
@@ -22,6 +24,8 @@ from pathlib import Path
 
 import pandas as pd
 from rapidfuzz import fuzz, process
+
+from app.core.auto_accept import auto_accept_status
 
 logger = logging.getLogger(__name__)
 
@@ -384,19 +388,6 @@ ONTOLOGY_MAP: dict[str, dict[str, tuple[str, str]]] = {
 }
 
 
-# Default confidence threshold (fallback when app settings are unavailable).
-THRESHOLD_AUTO_ACCEPT = 0.90
-
-
-def _auto_accept_threshold() -> float:
-    try:
-        from app.core.settings import settings
-
-        return float(settings.auto_accept_threshold)
-    except Exception:  # noqa: BLE001 — never fail fallback mapping over a config read
-        return THRESHOLD_AUTO_ACCEPT
-
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -439,6 +430,15 @@ def _load_field_value_dict() -> dict[str, list[str]]:
         logger.warning("field_value_dict.json not found at %s", path)
         _cached_field_value_dict = {}
     return _cached_field_value_dict
+
+
+def dictionary_fingerprint() -> str:
+    """Short hash of the value dictionaries ``run_ontology_mapping`` reads
+    (``ONTOLOGY_MAP``, ``_STATIC_NCIT``, field_value_dict.json)."""
+    payload = _json.dumps(
+        [ONTOLOGY_MAP, _STATIC_NCIT, _load_field_value_dict()], sort_keys=True
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
 
 
 def supports_ontology_mapping(field: str | None, target_schema: str | None = None) -> bool:
@@ -528,7 +528,6 @@ def run_ontology_mapping(
     NCI API cache → ONTOLOGY_MAP fallback.
     """
     onto_results: list[dict] = []
-    auto_accept = _auto_accept_threshold()
 
     field_value_dict = _load_field_value_dict()
     _, corpus_map = _load_corpus_terms_cached(corpus_files_stamp())
@@ -616,7 +615,7 @@ def run_ontology_mapping(
                 "ontology_term": term,
                 "ontology_id": ont_id,
                 "confidence_score": score,
-                "status": "accepted" if score >= auto_accept else "pending",
+                "status": auto_accept_status(score),
             })
 
     return onto_results

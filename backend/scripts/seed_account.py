@@ -12,7 +12,8 @@ Usage (from ``backend/`` with the venv active and ``.env`` pointing at the DB)::
 
 Credentials are never printed. Supply the password through ``SEED_PASSWORD`` or
 ``--password``; prefer the environment variable so it is not exposed in the
-process argument list.
+process argument list. An internet-facing deployment (https ``APP_BASE_URL`` or
+``COOKIE_SECURE``) refuses the passwords published in this repository.
 """
 
 from __future__ import annotations
@@ -22,8 +23,12 @@ import asyncio
 import os
 
 from app.core.security import hash_password
+from app.core.settings import settings
 from app.db.session import SessionLocal
 from app.repositories import users as users_repo
+
+# Seed passwords that appear in this repository's docs, scripts and CI.
+_PUBLISHED_PASSWORDS = frozenset({"ChangeMe!2026", "CiSmoke!2026", "DemoPortal2026!", "S3cret!"})
 
 
 async def seed(email: str, password: str, name: str | None, role: str | None) -> None:
@@ -66,6 +71,8 @@ def main() -> None:
         parser.error("set SEED_EMAIL or pass --email")
     if not args.password:
         parser.error("set SEED_PASSWORD or pass --password")
+    if settings.is_production_like and args.password in _PUBLISHED_PASSWORDS:
+        parser.error("that password is published in this repository; choose another")
 
     asyncio.run(seed(args.email, args.password, args.name, args.role))
 

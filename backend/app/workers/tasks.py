@@ -14,11 +14,14 @@ arq worker (``queue`` mode) and the inline executor (``inline`` mode). It:
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import logging
+from datetime import datetime, timedelta, timezone
 
 import anyio
 import pandas as pd
+from arq.constants import expires_extra_ms
 
 from app.core.jobs import (
     JobCancelled,
@@ -27,7 +30,7 @@ from app.core.jobs import (
     notify_user,
     publish_progress,
 )
-from app.core.settings import settings
+from app.core.settings import JOB_FAILURE_MARGIN_SEC, settings
 from app.core.storage import get_storage
 from app.db.session import SessionLocal
 from app.engine_adapter import get_engine
@@ -219,10 +222,20 @@ async def run_harmonize(
     no_egress: bool = False,
 ) -> None:
     """Execute one harmonize attempt and raise when another attempt is due."""
+    # arq's hard-timeout clock starts with this task: fail cleanly before it fires.
+    deadline = (
+        asyncio.get_running_loop().time()
+        + settings.job_hard_timeout_sec
+        - JOB_FAILURE_MARGIN_SEC
+    )
     async with SessionLocal() as session:
         job = await jobs_repo.get_job(session, job_id)
         if job is None:
             logger.warning("run_harmonize: job %s not found", job_id)
+            return
+        if job.state in ("succeeded", "failed", "cancelled"):
+            # e.g. failed by the stale-job reaper before arq re-ran it.
+            logger.warning("run_harmonize: job %s already %s", job_id, job.state)
             return
         await jobs_repo.mark_running(session, job)
         attempt = job.attempt
@@ -311,22 +324,32 @@ async def run_harmonize(
 
         # Heavy engine work off the event loop; re-check cancel before & after.
         await _checkpoint(study_id)
-        result = await anyio.to_thread.run_sync(
-            functools.partial(
-                _run_pipeline,
-                study_id,
-                file_path,
-                suffix,
-                curated_path,
-                mode=mode,
-                ontology_columns=ontology_columns,
-                target_schema=target_schema,
-                no_egress=effective_no_egress,
-                cached_schema=cached_schema,
-                cached_ontology=cached_ontology,
-                raw_df=raw_df,
-            )
-        )
+        try:
+            async with asyncio.timeout_at(deadline) as job_timeout:
+                result = await anyio.to_thread.run_sync(
+                    functools.partial(
+                        _run_pipeline,
+                        study_id,
+                        file_path,
+                        suffix,
+                        curated_path,
+                        mode=mode,
+                        ontology_columns=ontology_columns,
+                        target_schema=target_schema,
+                        no_egress=effective_no_egress,
+                        cached_schema=cached_schema,
+                        cached_ontology=cached_ontology,
+                        raw_df=raw_df,
+                    )
+                )
+        except TimeoutError as exc:
+            if not job_timeout.expired():
+                raise
+            # Python threads cannot be killed: the engine thread may keep running.
+            raise PermanentJobError(
+                "Harmonization exceeded the "
+                f"{settings.job_hard_timeout_sec}-second job time limit."
+            ) from exc
         await _checkpoint(study_id)
 
         # Persist engine output on the event loop via async repositories.
@@ -370,6 +393,8 @@ async def run_harmonize(
                 target_schema=(
                     None if study.get("schema_version_id") else target_schema
                 ),
+                mode=mode,
+                ontology_columns=ontology_columns,
             )
             await session.commit()
         if n_kb:
@@ -446,75 +471,119 @@ async def run_harmonize(
              "message": "Harmonization cancelled."},
         )
 
+    except asyncio.CancelledError:
+        # arq cancels this task at its hard timeout (never re-run) or on worker
+        # shutdown (re-run while tries remain); inline mode never re-runs. A
+        # cancel at or after our own deadline can only be the hard timeout, so
+        # that and the last attempt must record a terminal state here; an
+        # earlier attempt stopped by a shutdown stays running for arq's re-run.
+        if (
+            settings.job_mode != "queue"
+            or attempt >= _max_attempts()
+            or asyncio.get_running_loop().time() >= deadline
+        ):
+            try:
+                await asyncio.shield(
+                    _record_failure(
+                        job_id,
+                        study_id,
+                        attempt,
+                        "Harmonization was interrupted by a worker timeout or shutdown.",
+                        exhausted=True,
+                    )
+                )
+            except Exception:  # noqa: BLE001 — keep the cancel; the reaper fails the job later
+                logger.exception("could not record interrupted harmonize job %s", job_id)
+        raise
+
     except Exception as exc:
         logger.exception("harmonize job %s failed", job_id)
         exhausted = isinstance(exc, PermanentJobError) or attempt >= _max_attempts()
-        await _set_status(study_id, "failed" if exhausted else "queued")
-        async with SessionLocal() as session:
-            job = await jobs_repo.get_job(session, job_id)
-            if job:
-                if exhausted:
-                    await jobs_repo.mark_failed(
-                        session,
-                        job,
-                        error_code="ENGINE_ERROR",
-                        error_message=str(exc),
-                        dead_letter=True,
-                    )
-                else:
-                    await jobs_repo.mark_retrying(
-                        session,
-                        job,
-                        error_code="ENGINE_ERROR",
-                        error_message=str(exc),
-                    )
-                await session.commit()
-        await publish_progress(
-            study_id,
-            {
-                "type": "failed" if exhausted else "retrying",
-                "stage": "done",
-                "state": "failed" if exhausted else "queued",
-                "pct": 0,
-                "message": (
-                    "Harmonization failed. Please try again."
-                    if exhausted
-                    else f"Harmonization attempt {attempt} failed; retrying shortly."
-                ),
-            },
-        )
+        await _record_failure(job_id, study_id, attempt, str(exc), exhausted=exhausted)
         if not exhausted:
             raise RetryableJobError(str(exc), attempt) from exc
 
 
+async def _record_failure(
+    job_id: int, study_id: str, attempt: int, error: str, *, exhausted: bool
+) -> None:
+    """Persist a failed attempt: dead-lettered when exhausted, else re-queued."""
+    async with SessionLocal() as session:
+        job = await jobs_repo.get_job(session, job_id)
+        if job is not None and job.state != "running":
+            return  # already finished, e.g. cancelled just after it succeeded
+        await studies_repo.update_status(
+            session, study_id, "failed" if exhausted else "queued"
+        )
+        if job:
+            if exhausted:
+                await jobs_repo.mark_failed(
+                    session,
+                    job,
+                    error_code="ENGINE_ERROR",
+                    error_message=error,
+                    dead_letter=True,
+                )
+            else:
+                await jobs_repo.mark_retrying(
+                    session,
+                    job,
+                    error_code="ENGINE_ERROR",
+                    error_message=error,
+                )
+        await session.commit()
+    await publish_progress(
+        study_id,
+        {
+            "type": "failed" if exhausted else "retrying",
+            "stage": "done",
+            "state": "failed" if exhausted else "queued",
+            "pct": 0,
+            "message": (
+                "Harmonization failed. Please try again."
+                if exhausted
+                else f"Harmonization attempt {attempt} failed; retrying shortly."
+            ),
+        },
+    )
+
+
+# A job arq can no longer finish: still `running` past the hard timeout (its
+# worker died, or it was cancelled without recording an outcome), or still
+# `queued` after arq expired it (a job not started within a day is dropped).
+# The margin absorbs clock skew and the cancel handler's own writes.
+_STALE_JOB_MARGIN = timedelta(minutes=5)
+
+
+async def reap_stale_jobs() -> int:
+    """Fail jobs that arq will never finish and free their studies."""
+    now = datetime.now(timezone.utc)
+    async with SessionLocal() as session:
+        jobs = await jobs_repo.list_stale(
+            session,
+            started_before=now - timedelta(seconds=settings.job_hard_timeout_sec)
+            - _STALE_JOB_MARGIN,
+            queued_before=now - timedelta(milliseconds=expires_extra_ms) - _STALE_JOB_MARGIN,
+        )
+        for job in jobs:
+            await jobs_repo.mark_failed(
+                session,
+                job,
+                error_code="TIMEOUT",
+                error_message="The job was lost by its worker or queue and was marked failed.",
+                dead_letter=True,
+            )
+        study_ids = [job.study_id for job in jobs if job.study_id]
+        await studies_repo.fail_active(session, study_ids)
+        await session.commit()
+    for study_id in study_ids:
+        await publish_progress(
+            study_id,
+            {"type": "failed", "stage": "done", "state": "failed", "pct": 0,
+             "message": "Harmonization failed. Please try again."},
+        )
+    return len(jobs)
+
+
 def _max_attempts() -> int:
     return settings.job_max_attempts
-
-
-async def nightly_labeled_export() -> dict:
-    """Write the global labeled dataset (G9/U16) to ``backend/data/exports/labeled/``.
-
-    Dumps every study's curator-confirmed schema + ontology mappings as a dated
-    CSV and JSONL plus a stable ``labeled-latest.*`` pointer, so a consumer can
-    pull the confirmed-mapping corpus without recomputing. Runs nightly via the
-    arq cron; safe to invoke manually. Never raises — a failure is logged."""
-    import datetime as _dt
-    from pathlib import Path
-
-    from app.services.exporter import export_all_labeled
-
-    out_dir = Path(__file__).resolve().parents[2] / "data" / "exports" / "labeled"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    stamp = _dt.date.today().isoformat()
-    written: dict[str, str] = {}
-    try:
-        async with SessionLocal() as session:
-            for ext in ("csv", "jsonl"):
-                content = await export_all_labeled(session, ext)
-                (out_dir / f"labeled-{stamp}.{ext}").write_text(content, encoding="utf-8")
-                (out_dir / f"labeled-latest.{ext}").write_text(content, encoding="utf-8")
-                written[ext] = str(out_dir / f"labeled-{stamp}.{ext}")
-        logger.info("nightly_labeled_export wrote %s", written)
-    except Exception:  # noqa: BLE001 — a scheduled job must not crash the worker
-        logger.exception("nightly_labeled_export failed")
-    return written

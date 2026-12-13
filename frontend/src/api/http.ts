@@ -66,7 +66,9 @@ async function tryRefresh(): Promise<boolean> {
 
 async function parseError(res: Response): Promise<ApiError> {
     let code = `HTTP_${res.status}`;
-    let message = res.statusText || 'Request failed';
+    // The edge proxy and the API's body limit refuse oversized uploads with a
+    // bare 413 (no JSON envelope); HTTP/2 responses carry no status text.
+    let message = res.status === 413 ? 'The upload is too large.' : res.statusText || 'Request failed';
     let details: Record<string, unknown> | undefined;
     try {
         const body = (await res.json()) as Partial<ApiErrorBody> & Record<string, unknown>;

@@ -46,12 +46,14 @@ accounts. This is the smoothest path for evaluation.
 seed one — run from the project root (the folder with `docker-compose.yml`):
 
 ```bash
-docker compose --profile seed run --rm seed
+docker compose --profile seed run --rm -e SEED_PASSWORD='ChangeMe!2026' seed
 ```
 
-Creates `admin@example.com` / `ChangeMe!2026` (admin, verified). Override with
-`SEED_EMAIL` / `SEED_PASSWORD`. It's idempotent — an existing account is left unchanged
-(it won't reset the password), so run it on a fresh database or use a new email.
+Creates `admin@example.com` / `ChangeMe!2026` (admin, verified). That password is
+published here, so use it only on a local install; an https deployment refuses it.
+Change the email or password with `-e SEED_EMAIL=…` / `-e SEED_PASSWORD=…`. It's
+idempotent — an existing account is left unchanged (it won't reset the password),
+so run it on a fresh database or use a new email.
 
 To stop: `docker compose down` (add `-v` to also wipe the database and caches).
 
@@ -91,7 +93,8 @@ accept or correct the mappings.
   Re-run `docker compose --profile kb run --rm kb-import` and confirm it prints a
   `downloaded … MiB` line followed by `[kb-probe] complete offline KB verified`.
   `/readyz` stays unavailable and ontology uploads are rejected with HTTP 503
-  until that verification passes; no user job builds a KB on demand.
+  until that verification passes (a running API re-checks within a minute); no
+  user job builds a KB on demand.
 - **Port already in use (8080 / 8000 / 5432 / 6379)** — stop the conflicting service,
   or change the published port in `docker-compose.override.yml`.
 - **`JWT_SECRET must be at least 32 bytes`** — only happens on a native run (below)

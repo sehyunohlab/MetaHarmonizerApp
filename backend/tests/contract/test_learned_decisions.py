@@ -198,12 +198,57 @@ async def test_apply_learned_decisions_prefills_pending(kb_db):
         )).scalar_one()
         assert m.status == "accepted"
         assert m.curator_field == "SEX"
+        assert m.reviewed_by is None  # a rule, not a person, decided it
 
         o = (await s.execute(
             sa.select(OntologyMapping).where(OntologyMapping.study_id == study_id)
         )).scalar_one()
         assert o.status == "accepted"
         assert o.curator_id == "UBERON:0001988"
+        assert o.reviewed_by is None
+
+
+async def test_schema_rules_remap_values_only_within_the_runs_ontology_scope(kb_db, monkeypatch):
+    from app.services import learned_apply
+
+    remapped: list[str] = []
+
+    async def fake_rerun(db, **kwargs):
+        remapped.append(kwargs["raw_column"])
+        return {"added": 0, "removed": 0}
+
+    monkeypatch.setattr(learned_apply, "rerun_column_ontology", fake_rerun)
+    async with kb_db() as s:
+        alice = await _mk_user(s, f"sc_{uuid.uuid4().hex[:6]}@example.com")
+        for column, field in (("gender", "sex"), ("site", "body_site")):
+            await ld_repo.record_personal(
+                s, owner_id=alice, kind="schema", source_key=ld_repo.schema_key(column),
+                decision="accept", target_field=field,
+            )
+
+        runs = {"schema": ("schema", None), "scoped": ("both", ["gender"]), "all": ("both", None)}
+        seen = {}
+        for name, (mode, columns) in runs.items():
+            study_id = f"kb_{uuid.uuid4().hex[:8]}"
+            s.add(Study(id=study_id, name=name, status="review",
+                        file_path=f"{study_id}.csv", owner_id=alice))
+            await s.flush()
+            s.add_all([
+                Mapping(study_id=study_id, raw_column=column, matched_field="notes", status="pending")
+                for column in ("gender", "site")
+            ])
+            await s.flush()
+            remapped.clear()
+            applied = await apply_learned_decisions(
+                s, study_id, alice, mode=mode, ontology_columns=columns
+            )
+            seen[name] = (applied, sorted(remapped))
+
+    assert seen == {
+        "schema": (2, []),
+        "scoped": (2, ["gender"]),
+        "all": (2, ["gender", "site"]),
+    }
 
 
 async def test_concurrent_promote_is_idempotent(kb_db):

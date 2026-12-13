@@ -1,5 +1,6 @@
-"""Clinical-safety: learned-KB value normalization must keep '+'/'-' so that
-opposite statuses (ER+ vs ER-) never share a learned-decision key.
+"""Clinical-safety: learned-KB value normalization must keep '+'/'-' and
+comparison symbols so that opposite statuses (ER+ vs ER-) and bins (<18 vs >18)
+never share a learned-decision key.
 
 Regression guard for the ER+/ER- collision: ``normalize`` collapsed ``[\\s\\W_]+``,
 which turned both "ER+" and "ER-" into "er".
@@ -23,6 +24,19 @@ from app.repositories import learned_decisions as ld
 def test_value_sign_is_preserved(pos: str, neg: str) -> None:
     assert ld.normalize_value(pos) != ld.normalize_value(neg)
     assert ld.ontology_key("receptor_status", pos) != ld.ontology_key("receptor_status", neg)
+
+
+@pytest.mark.parametrize(
+    "low,high",
+    [
+        ("<18", ">18"),        # age bins
+        ("≤65", "≥65"),
+        ("> 18", ">=18"),      # exclusive vs inclusive bound
+    ],
+)
+def test_value_comparison_symbols_are_preserved(low: str, high: str) -> None:
+    assert ld.normalize_value(low) != ld.normalize_value(high)
+    assert ld.ontology_key("age_group", low) != ld.ontology_key("age_group", high)
 
 
 def test_value_sign_normalized_forms() -> None:

@@ -6,10 +6,26 @@ import asyncio
 import csv
 import io
 import types
+from datetime import datetime, timezone
 
 import pandas as pd
 
+from app.db.models import Mapping, OntologyMapping
+from app.repositories import mappings as mappings_repo
+from app.repositories import ontology as ontology_repo
 from app.services import exporter
+
+REVIEWED_AT = datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+
+def _schema_row(**columns) -> dict:
+    """A schema mapping in the dict shape ``mappings_repo.get_mappings`` returns."""
+    return mappings_repo._to_dict(Mapping(**columns))
+
+
+def _onto_row(**columns) -> dict:
+    """An ontology mapping in the dict shape ``ontology_repo.get_ontology_mappings`` returns."""
+    return ontology_repo._to_dict(OntologyMapping(**columns))
 
 
 def _patch_export_repos(
@@ -152,66 +168,81 @@ def test_labeled_export_records_decision_source_ontology_version_curator_id_and_
 
 def test_sssom_tsv_header_metadata_and_semapv_justifications(monkeypatch):
     mappings = [
-        {
-            "raw_column": "gender",
-            "matched_field": "sex",
-            "status": "accepted",
-            "decision_source": "engine_auto",
-            "confidence_score": 0.99,
-            "stage": "stage1",
-            "method": "std_exact",
-        },
-        {
-            "raw_column": "dx_desc",
-            "matched_field": "disease",
-            "curator_field": "cancer_type",
-            "curator_note": "Confirmed with pathologist",
-            "status": "accepted",
-            "decision_source": "human",
-            "reviewed_by": 42,
-            "confidence_score": 0.68,
-            "stage": "stage3",
-            "method": "semantic",
-        },
-        {
-            "raw_column": "tumor_loc",
-            "matched_field": "body_site",
-            "status": "accepted",
-            "decision_source": "engine_auto",
-            "confidence_score": 0.92,
-            "stage": "stage3",
-            "method": "semantic_embedding",
-        },
-        {
-            "raw_column": "ambiguous_col",
-            "matched_field": "location",
-            "status": "pending",
-            "confidence_score": 0.45,
-            "stage": "stage3",
-            "method": "semantic",
-        },
+        _schema_row(
+            raw_column="gender",
+            matched_field="sex",
+            status="accepted",
+            decision_source="engine_auto",
+            confidence_score=0.99,
+            stage="stage1",
+            method="std_exact",
+        ),
+        _schema_row(
+            raw_column="dx_desc",
+            matched_field="disease",
+            curator_field="cancer_type",
+            curator_note="Confirmed with pathologist",
+            status="accepted",
+            decision_source="human",
+            reviewed_at=REVIEWED_AT,
+            reviewed_by=42,
+            confidence_score=0.68,
+            stage="stage3",
+            method="semantic",
+        ),
+        _schema_row(
+            raw_column="tumor_loc",
+            matched_field="body_site",
+            status="accepted",
+            decision_source="engine_auto",
+            confidence_score=0.92,
+            stage="stage3",
+            method="semantic_embedding",
+        ),
+        # Older rule-applied rows stored the study owner as reviewer.
+        _schema_row(
+            raw_column="site_rule",
+            matched_field="body_site",
+            status="accepted",
+            decision_source="personal_rule",
+            reviewed_at=REVIEWED_AT,
+            reviewed_by=7,
+            confidence_score=0.65,
+            stage="stage2",
+            method="value_dict",
+        ),
+        _schema_row(
+            raw_column="ambiguous_col",
+            matched_field="location",
+            status="pending",
+            confidence_score=0.45,
+            stage="stage3",
+            method="semantic",
+        ),
     ]
     ontology = [
-        {
-            "field_name": "body_site",
-            "raw_value": "stool",
-            "ontology_term": "Feces",
-            "ontology_id": "NCIT:WRONG",
-            "curator_term": "feces",
-            "curator_id": "UBERON:0001988",
-            "status": "accepted",
-            "decision_source": "human",
-            "confidence_score": 1.0,
-        },
-        {
-            "field_name": "target_condition",
-            "raw_value": "lung cancer",
-            "ontology_term": "lung carcinoma",
-            "ontology_id": "EFO_0001071",
-            "status": "accepted",
-            "decision_source": "engine_auto",
-            "confidence_score": 0.91,
-        },
+        # A human decision whose reviewer was never recorded.
+        _onto_row(
+            field_name="body_site",
+            raw_value="stool",
+            ontology_term="Feces",
+            ontology_id="NCIT:WRONG",
+            curator_term="feces",
+            curator_id="UBERON:0001988",
+            status="accepted",
+            decision_source="human",
+            reviewed_at=REVIEWED_AT,
+            confidence_score=1.0,
+        ),
+        _onto_row(
+            field_name="target_condition",
+            raw_value="lung cancer",
+            ontology_term="lung carcinoma",
+            ontology_id="EFO_0001071",
+            status="accepted",
+            decision_source="engine_auto",
+            confidence_score=0.91,
+        ),
     ]
     snapshot = types.SimpleNamespace(id=4, label="0.4.1+ca5a1bb29bb3", source=None)
     schema_ver = types.SimpleNamespace(id=2, target_schema="omicsmlprepo_cbio", label="v1")
@@ -248,8 +279,8 @@ def test_sssom_tsv_header_metadata_and_semapv_justifications(monkeypatch):
     reader = csv.DictReader(io.StringIO("\n".join(data_lines)), delimiter="\t")
     assert reader.fieldnames == exporter.SSSOM_COLUMNS
     rows = list(reader)
-    # Pending row excluded by default: 3 schema + 2 ontology = 5 rows.
-    assert len(rows) == 5
+    # Pending row excluded by default: 4 schema + 2 ontology = 6 rows.
+    assert len(rows) == 6
     by_subj = {r["subject_label"]: r for r in rows}
 
     assert by_subj["gender"]["mapping_justification"] == "semapv:LexicalMatching"
@@ -264,9 +295,12 @@ def test_sssom_tsv_header_metadata_and_semapv_justifications(monkeypatch):
     assert by_subj["dx_desc"]["object_label"] == "cancer_type"
     assert "Confirmed with pathologist" in by_subj["dx_desc"]["comment"]
     assert by_subj["tumor_loc"]["mapping_justification"] == "semapv:SemanticSimilarityThresholdMatching"
+    assert by_subj["site_rule"]["author_id"] == "mh_actor:personal_rule"
+    assert by_subj["site_rule"]["reviewer_id"] == ""
 
     assert by_subj["stool"]["object_id"] == "UBERON:0001988"
     assert by_subj["stool"]["mapping_justification"] == "semapv:ManualMappingCuration"
+    assert by_subj["stool"]["author_id"] == "mh_actor:curator"
     assert by_subj["stool"]["reviewer_id"] == "mh_actor:curator"
     assert by_subj["lung cancer"]["object_id"] == "EFO:0001071"
     assert by_subj["lung cancer"]["mapping_justification"] == "semapv:SemanticSimilarityThresholdMatching"

@@ -8,18 +8,21 @@ from __future__ import annotations
 
 from functools import lru_cache
 import hashlib
+import json
 import logging
+import re
 import shutil
 import uuid
 from pathlib import Path
 
+import anyio
 import pandas as pd
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import ServiceUnavailableError
+from app.core.errors import AuthError, ServiceUnavailableError
 from app.core.settings import settings
 from app.core.storage import get_storage
 from app.core.uploads import check_upload_size
@@ -107,6 +110,21 @@ def _validate_suffix(filename: str) -> str:
     return suffix
 
 
+def _parse_ontology_columns(value: str | None) -> list[str]:
+    """Column names from a JSON array; any other value is the legacy
+    comma-separated list, which cannot carry a name containing a comma."""
+    try:
+        names = json.loads(value or "[]")
+    except (ValueError, RecursionError):
+        names = None
+    if isinstance(names, list):
+        if not all(isinstance(name, str) for name in names):
+            raise HTTPException(400, "ontology_columns must be a JSON array of column names.")
+    else:
+        names = (value or "").split(",")
+    return [name.strip() for name in names if name.strip()]
+
+
 async def _stream_upload(file: UploadFile, save_path: Path, max_mb: int) -> str:
     """Stream an upload to disk, enforcing the size cap without buffering it all.
 
@@ -130,7 +148,8 @@ async def _stream_upload(file: UploadFile, save_path: Path, max_mb: int) -> str:
 async def _resolve_schema(
     db: AsyncSession, schema_version_id: int | None, target_schema: str | None = None
 ):
-    """Resolve the schema version: explicit id, else the chosen target's current,
+    """Resolve the schema version: explicit id (which must belong to
+    ``target_schema`` when both are given), else the chosen target's current,
     else the bundled curated reference."""
     from app.repositories import schema_versions as schema_repo
 
@@ -138,6 +157,12 @@ async def _resolve_schema(
         chosen = await schema_repo.get_by_id(db, schema_version_id)
         if chosen is None:
             raise HTTPException(404, f"Schema version {schema_version_id} not found.")
+        if target_schema and target_schema != chosen.target_schema:
+            raise HTTPException(
+                400,
+                f"Schema version {schema_version_id} belongs to target schema "
+                f"'{chosen.target_schema}', not '{target_schema}'.",
+            )
     else:
         key = target_schema or schema_catalog.default_schema_key()
         chosen = await schema_repo.get_current(db, key)
@@ -149,12 +174,38 @@ async def _resolve_schema(
     return chosen, curated_path
 
 
+_UNCLOSED_QUOTE = re.compile(r"EOF inside string starting at row (\d+)")
+_FIELD_COUNT = re.compile(r"Expected (\d+) fields in line (\d+), saw (\d+)")
+_FIX_AND_RETRY = "Fix the file and upload again."
+
+
+def _unreadable_file_message(exc: Exception) -> str:
+    """A short reason, with the file's 1-based line number, for a failed parse."""
+    if match := _UNCLOSED_QUOTE.search(str(exc)):
+        # pandas numbers this row from 0 at the header line.
+        line = int(match.group(1)) + 1
+        return f'Line {line} opens a quote (") that is never closed. {_FIX_AND_RETRY}'
+    if match := _FIELD_COUNT.search(str(exc)):
+        expected, line, found = match.groups()
+        return f"Line {line} has {found} fields but the header has {expected}. {_FIX_AND_RETRY}"
+    if isinstance(exc, pd.errors.EmptyDataError):
+        return "The file is empty."
+    if isinstance(exc, UnicodeDecodeError):
+        return "The file isn't UTF-8 text. Save it as UTF-8 and upload again."
+    return "The file couldn't be read as a comma- or tab-separated table."
+
+
 def _read_shape(save_path: Path, suffix: str) -> pd.DataFrame:
     sep = "\t" if suffix in (".tsv", ".txt") else ","
     try:
-        return pd.read_csv(save_path, sep=sep, low_memory=False)
+        shape_df = pd.read_csv(save_path, sep=sep, low_memory=False)
     except Exception as exc:
-        raise HTTPException(422, f"Failed to parse file: {exc}")
+        raise HTTPException(422, _unreadable_file_message(exc)) from exc
+    if shape_df.empty:
+        raise HTTPException(
+            400, "The file has column names but no data rows. Add at least one row and upload again."
+        )
+    return shape_df
 
 
 def _effective_upload_mb(user: User) -> int:
@@ -226,7 +277,8 @@ async def _submit_harmonize(
         chosen_schema, curated_path = await _resolve_schema(
             db_session, schema_version_id, target_schema
         )
-        shape_df = _read_shape(save_path, suffix)
+        # Parsing a large upload takes seconds: keep it off the event loop.
+        shape_df = await anyio.to_thread.run_sync(_read_shape, save_path, suffix)
         _enforce_row_cap(shape_df, user)
     except Exception:
         save_path.unlink(missing_ok=True)
@@ -347,17 +399,25 @@ async def _submit_harmonize(
         if dup is None:
             raise
         return await _accepted_for_existing(db_session, dup)
+    except AuthError:
+        # The owner was purged (guest logout or expiry) while this upload ran.
+        save_path.unlink(missing_ok=True)
+        raise
 
     job_id = job.id
 
     # Persist the upload to object storage now that the study row is committed;
     # the DB stores the object key. On a remote backend the local temp is gone.
+    # A storage failure is compensated like a queue failure: otherwise the
+    # committed study stays queued forever and dedup blocks re-submission.
     storage = get_storage()
-    storage.store(file_key, save_path)
-    if storage.scheme != "file":
-        save_path.unlink(missing_ok=True)
-
+    error_code = "storage_unavailable"
     try:
+        storage.store(file_key, save_path)
+        if storage.scheme != "file":
+            save_path.unlink(missing_ok=True)
+
+        error_code = "queue_unavailable"
         await enqueue_harmonize(
             job_id=job_id,
             study_id=study_id,
@@ -367,25 +427,27 @@ async def _submit_harmonize(
             owner_id=owner_id,
             mode=mode,
             ontology_columns=onto_cols or None,
-            target_schema=target_schema,
+            target_schema=effective_target_schema,
             no_egress=effective_no_egress,
         )
-    except Exception as exc:  # noqa: BLE001 — queue unreachable: shed load, don't run in-process
+    except Exception as exc:  # noqa: BLE001 — storage/queue unreachable: shed load, don't run in-process
+        logger.exception("Could not start harmonization for %s (%s)", study_id, error_code)
         await studies_repo.update_status(db_session, study_id, "failed")
         await jobs_repo.mark_failed(
             db_session,
             job,
-            error_code="queue_unavailable",
-            error_message="The job could not be submitted to the worker queue.",
+            error_code=error_code,
+            error_message="The upload could not be stored or submitted to the worker queue.",
         )
         await db_session.commit()
+        save_path.unlink(missing_ok=True)
         try:
             storage.delete(file_key)
         except Exception:  # noqa: BLE001 — preserve the queue error response
             logger.exception("Failed to remove upload after queue submission failed")
         raise HTTPException(
             status_code=503,
-            detail="The job queue is temporarily unavailable. Please retry shortly.",
+            detail="Harmonization is temporarily unavailable. Please retry shortly.",
             headers={"Retry-After": "10"},
         ) from exc
 
@@ -466,6 +528,8 @@ async def harmonize_public_sample(
     """Run a bundled public sample dataset through the real harmonization pipeline."""
     meta, sample_path = _sample_record(sample_id)
     mode = _validate_mode(mode)
+    if target_schema and not schema_catalog.is_valid_schema(target_schema):
+        raise HTTPException(400, f"Unknown target schema '{target_schema}'.")
     chosen_target = target_schema or meta.get("target_schema")
     if chosen_target and not schema_catalog.is_valid_schema(chosen_target):
         chosen_target = None
@@ -518,16 +582,18 @@ async def harmonize_study(
 
     Returns 202 with a ``job_id``; the pipeline runs off the request path and
     the client follows ``/api/v1/ws/jobs/{study_id}``. ``mode`` is ``both`` /
-    ``schema`` / ``ontology``; ``schema_version_id`` picks the target schema
-    (default current); ``ontology_columns`` scopes the ontology pass;
-    ``no_egress=true`` disables outbound NCI EVS lookups for this run.
+    ``schema`` / ``ontology``; ``schema_version_id`` pins a target-schema
+    version (default: the current version of ``target_schema``; 400 when it
+    belongs to another target); ``ontology_columns`` (a JSON array of column
+    names) scopes the ontology pass; ``no_egress=true`` disables outbound NCI
+    EVS lookups for this run.
     """
     if not file.filename:
         raise HTTPException(status_code=400, detail="No file provided")
 
     mode = _validate_mode(mode)
     suffix = _validate_suffix(file.filename)
-    onto_cols = [c.strip() for c in (ontology_columns or "").split(",") if c.strip()]
+    onto_cols = _parse_ontology_columns(ontology_columns)
     if mode in ("both", "ontology"):
         if error := engine_status.runtime_asset_error():
             raise ServiceUnavailableError(error)
@@ -623,6 +689,17 @@ async def get_study(study: dict = Depends(owned_study)):
     return study
 
 
+def _refuse_while_active(study: dict) -> None:
+    # The active-job caps count queued/processing studies; filing or deleting
+    # one would free its slot while the worker still runs the job.
+    if studies_repo.is_active(study):
+        raise HTTPException(
+            409,
+            "This study is still being harmonized. "
+            "Cancel the job or wait for it to finish, then try again.",
+        )
+
+
 @router.delete("/studies/{study_id}", status_code=204)
 async def delete_study(
     study_id: str,
@@ -632,6 +709,7 @@ async def delete_study(
     """Delete one of the caller's studies, its mappings/ontology rows, and its
     stored upload blob."""
     study = ensure_study_visible(await studies_repo.get_study(db, study_id), user)
+    _refuse_while_active(study)
     await studies_repo.delete_study(db, study_id)
     await audit_repo.add_audit_entry(
         db,
@@ -660,6 +738,7 @@ async def complete_study(
     dashboard) but filed away — excluded from the work-list pickers and exempt
     from idle-expiry."""
     study = ensure_study_visible(await studies_repo.get_study(db, study_id), user)
+    _refuse_while_active(study)
     result = await studies_repo.mark_completed(db, study_id)
     await audit_repo.add_audit_entry(
         db,

@@ -127,7 +127,7 @@ stateDiagram-v2
     queued --> running: worker starts
     running --> review: candidates persisted
     running --> queued: bounded retry
-    running --> failed: retries exhausted
+    running --> failed: retries exhausted or timed out
     queued --> cancelled
     running --> cancelled
     review --> completed: curator files study
@@ -144,6 +144,7 @@ stop sharing decisions without rewriting study history.
 | State | Owner | Notes |
 |---|---|---|
 | Users, studies, mappings, versions, audit | PostgreSQL | Alembic-managed relational source of truth |
+| Shared engine-proposal cache (`engine_proposals`) | PostgreSQL | Reused across users. Scoped by schema version, engine version and ref, admin aliases, no-egress mode and a fingerprint of the registry files, value dictionaries and `ONTOLOGY_ENGINE`, so a change there misses instead of serving stale proposals. Auto-accept statuses are re-derived from scores on read |
 | Queue, rate limits, progress, active-user window | Redis | Recoverable operational state; job rows remain in PostgreSQL |
 | Uploaded source and exports | Local volume or S3-compatible storage | Remote workers require shared object storage |
 | Engine KB and model cache | Versioned read-only volumes | Bundle SHA is recorded with ontology snapshots |

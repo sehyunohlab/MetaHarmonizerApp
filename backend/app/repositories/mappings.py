@@ -2,8 +2,9 @@
 
 Dict rows mirror the legacy SQLite layer: ``alternatives`` is a list,
 ``reviewed_at`` is an ISO string, and ``reviewed_by`` is synthesized as the
-literal ``"curator"`` whenever a row has been reviewed (the legacy column held
-that constant; the Postgres FK column stays NULL since no real id is recorded).
+literal ``"curator"`` whenever a row has been reviewed (the legacy API shape).
+``reviewed_by_id`` is the reviewing user's id from the ``reviewed_by`` FK column
+(``None`` when no reviewer was recorded).
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ def _to_dict(m: Mapping) -> dict:
         "curator_note": m.curator_note,
         "reviewed_at": _iso(m.reviewed_at),
         "reviewed_by": "curator" if m.reviewed_at else None,
+        "reviewed_by_id": m.reviewed_by,
     }
 
 

@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.core.settings as settings_mod
 import app.db.session as db_session
-from app.db.models import JobRun, Study, User
+from app.db.models import JobRun, SchemaVersion, Study, User
 
 from _authflow import register_and_login
 
@@ -148,6 +148,48 @@ async def test_harmonize_enforces_per_user_quota_but_allows_dedup(env, monkeypat
         assert rejected.headers["Retry-After"] == "30"
 
 
+async def test_active_study_cannot_be_filed_or_deleted_to_free_its_job_slot(env, monkeypatch):
+    make_client, domain = env
+    monkeypatch.setattr(
+        settings_mod.settings, "job_max_active_per_user", 1, raising=False
+    )
+
+    async with make_client() as c:
+        user = await register_and_login(c, f"slot@{domain}")
+        headers = {"Authorization": f"Bearer {user['access_token']}"}
+        queued = await c.post(
+            "/api/v1/harmonize",
+            headers=headers,
+            files={"file": ("first.csv", b"SEX\nMale\n", "text/csv")},
+            data={"mode": "schema"},
+        )
+        assert queued.status_code == 202, queued.text
+        study_id = queued.json()["study_id"]
+
+        completed = await c.post(f"/api/v1/studies/{study_id}/complete", headers=headers)
+        deleted = await c.delete(f"/api/v1/studies/{study_id}", headers=headers)
+        assert (completed.status_code, deleted.status_code) == (409, 409)
+        assert "still being harmonized" in completed.json()["error"]["message"]
+
+        second = await c.post(
+            "/api/v1/harmonize",
+            headers=headers,
+            files={"file": ("second.csv", b"SEX\nFemale\n", "text/csv")},
+            data={"mode": "schema"},
+        )
+        assert second.status_code == 429, second.text
+
+        async with db_session.SessionLocal() as s:
+            await s.execute(
+                sa.update(Study).where(Study.id == study_id).values(status="review")
+            )
+            await s.commit()
+        completed = await c.post(f"/api/v1/studies/{study_id}/complete", headers=headers)
+        assert completed.status_code == 200, completed.text
+        deleted = await c.delete(f"/api/v1/studies/{study_id}", headers=headers)
+        assert deleted.status_code == 204, deleted.text
+
+
 async def test_queue_failure_cleans_upload_and_releases_dedup(env, monkeypatch):
     make_client, domain = env
     stored: set[str] = set()
@@ -213,6 +255,58 @@ async def test_queue_failure_cleans_upload_and_releases_dedup(env, monkeypatch):
         assert failed_job.error_code == "queue_unavailable"
 
 
+async def test_storage_failure_fails_the_study_and_releases_dedup(env, monkeypatch):
+    make_client, domain = env
+    stored: set[str] = set()
+
+    class FlakyStorage:
+        scheme = "s3"
+        down = True
+
+        def store(self, key, _src):
+            if self.down:
+                raise ConnectionError("object store unreachable")
+            stored.add(key)
+
+        def delete(self, key):
+            stored.discard(key)
+
+    storage = FlakyStorage()
+    import app.routers.harmonize as harmonize_mod
+
+    monkeypatch.setattr(harmonize_mod, "get_storage", lambda: storage)
+    submit = {
+        "files": {"file": ("store-failure.csv", b"SEX,AGE\nMale,61\n", "text/csv")},
+        "data": {"mode": "schema"},
+    }
+
+    async with make_client() as c:
+        user = await register_and_login(c, f"store@{domain}")
+        headers = {"Authorization": f"Bearer {user['access_token']}"}
+
+        failed = await c.post("/api/v1/harmonize", headers=headers, **submit)
+        assert failed.status_code == 503, failed.text
+
+        storage.down = False
+        retried = await c.post("/api/v1/harmonize", headers=headers, **submit)
+        assert retried.status_code == 202, retried.text
+        assert "already being harmonized" not in retried.json()["message"]
+
+    async with db_session.SessionLocal() as s:
+        failed_study = await s.scalar(
+            sa.select(Study).where(
+                Study.owner_id == user["user"]["id"], Study.status == "failed"
+            )
+        )
+        assert failed_study is not None
+        failed_job = await s.scalar(
+            sa.select(JobRun).where(JobRun.study_id == failed_study.id)
+        )
+        assert (failed_job.state, failed_job.error_code) == ("failed", "storage_unavailable")
+    assert not (harmonize_mod.UPLOAD_DIR / failed_study.file_path).exists()
+    assert stored == {retried.json()["study_id"] + ".csv"}
+
+
 async def test_missing_ontology_bundle_is_rejected_before_upload(env, monkeypatch):
     make_client, domain = env
     from app.engine_adapter import _ontology
@@ -235,3 +329,122 @@ async def test_missing_ontology_bundle_is_rejected_before_upload(env, monkeypatc
 
     assert response.status_code == 503
     assert "knowledge-base bundle is not ready" in response.json()["error"]["message"]
+
+
+async def test_schema_only_upload_runs_while_the_ontology_kb_is_missing(env, monkeypatch):
+    _make_client, domain = env
+    from app.engine_adapter import _ontology
+    from app.main import app
+
+    schema_model_missing = False
+
+    def kb_error(*, ontology=True):
+        if ontology or schema_model_missing:
+            return "The ontology knowledge-base bundle is not ready."
+        return None
+
+    monkeypatch.setattr(_ontology, "runtime_asset_error", kb_error)
+    upload = {"files": {"file": ("study.csv", b"SEX\nFemale\n", "text/csv")}}
+
+    # The full app, so every middleware in front of the router is exercised.
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        user = await register_and_login(client, f"kb-schema-only@{domain}")
+        headers = {"Authorization": "Bearer " + user["access_token"]}
+        schema_only = await client.post(
+            "/api/v1/harmonize", headers=headers, data={"mode": "schema"}, **upload
+        )
+        with_ontology = await client.post(
+            "/api/v1/harmonize", headers=headers, data={"mode": "both"}, **upload
+        )
+        # Every mode needs the schema model.
+        schema_model_missing = True
+        without_schema_model = await client.post(
+            "/api/v1/harmonize", headers=headers, data={"mode": "schema"}, **upload
+        )
+
+    assert schema_only.status_code == 202, schema_only.text
+    assert with_ontology.status_code == 503
+    assert without_schema_model.status_code == 503
+
+
+async def test_schema_version_and_target_schema_must_agree(env, monkeypatch):
+    make_client, domain = env
+    enqueued: list[dict] = []
+
+    async def capture_enqueue(**kwargs):
+        enqueued.append(kwargs)
+
+    import app.routers.harmonize as harmonize_mod
+
+    monkeypatch.setattr(harmonize_mod, "enqueue_harmonize", capture_enqueue)
+    async with db_session.SessionLocal() as s:
+        version = SchemaVersion(
+            target_schema="gdc",
+            label=f"pin-{uuid.uuid4().hex[:8]}",
+            source_path=str(harmonize_mod.CURATED_PATH),
+        )
+        s.add(version)
+        await s.commit()
+        version_id = version.id
+
+    async with make_client() as c:
+        user = await register_and_login(c, f"target-pin@{domain}")
+        headers = {"Authorization": f"Bearer {user['access_token']}"}
+
+        async def submit(csv: bytes, **form):
+            return await c.post(
+                "/api/v1/harmonize",
+                headers=headers,
+                files={"file": ("study.csv", csv, "text/csv")},
+                data={"mode": "schema", "schema_version_id": str(version_id), **form},
+            )
+
+        mismatched = await submit(b"SEX\nMale\n", target_schema="cmd")
+        matching = await submit(b"SEX\nMale\n", target_schema="gdc")
+        version_only = await submit(b"SEX\nFemale\n")
+
+    assert mismatched.status_code == 400, mismatched.text
+    assert "belongs to target schema 'gdc'" in mismatched.json()["error"]["message"]
+    assert matching.status_code == 202, matching.text
+    assert version_only.status_code == 202, version_only.text
+    # The worker gets the version's target, never a raw value it would pair
+    # with another schema's alias and value dictionaries.
+    assert [job["target_schema"] for job in enqueued] == ["gdc", "gdc"]
+
+
+async def test_harmonize_reads_ontology_columns_as_a_json_array(env, monkeypatch):
+    make_client, domain = env
+    enqueued: list[list[str] | None] = []
+
+    async def _capture_enqueue(**kwargs):
+        enqueued.append(kwargs["ontology_columns"])
+
+    import app.routers.harmonize as harmonize_mod
+
+    monkeypatch.setattr(harmonize_mod, "enqueue_harmonize", _capture_enqueue)
+
+    async with make_client() as c:
+        user = await register_and_login(c, f"admin@{domain}")
+        headers = {"Authorization": f"Bearer {user['access_token']}"}
+
+        async def submit(columns: str, age: int) -> httpx.Response:
+            csv = f'"Diagnosis, primary",Age\nLung,{age}\n'.encode()
+            return await c.post(
+                "/api/v1/harmonize",
+                headers=headers,
+                files={"file": ("study.csv", csv, "text/csv")},
+                data={"mode": "both", "ontology_columns": columns},
+            )
+
+        assert (await submit('["Diagnosis, primary", " Age "]', 61)).status_code == 202
+        # API clients may still send the legacy comma-separated list.
+        assert (await submit("Diagnosis, Age", 47)).status_code == 202
+        # Nesting too deep for the JSON parser falls back to the legacy list too.
+        assert (await submit("[" * 10_000, 39)).status_code == 202
+        rejected = await submit('["Age", 3]', 52)
+        assert rejected.status_code == 400
+        assert "JSON array" in rejected.json()["error"]["message"]
+
+    assert enqueued == [["Diagnosis, primary", "Age"], ["Diagnosis", "Age"], ["[" * 10_000]]

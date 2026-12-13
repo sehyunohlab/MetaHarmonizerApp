@@ -12,7 +12,7 @@ import secrets
 import stat
 import subprocess
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -25,6 +25,9 @@ NONCE_SIZE = 12
 TAG_SIZE = 16
 CHUNK_SIZE = 1024 * 1024
 TIMESTAMP_RE = re.compile(r"-(\d{8}T\d{6}Z)\.dump\.enc$")
+# Every backup this recent is kept, so a backup taken by a same-day rollback
+# never prunes the one its deployment took before changing anything.
+KEEP_ALL_WITHIN = timedelta(hours=72)
 
 
 def _required_env(name: str) -> str:
@@ -139,11 +142,12 @@ def _timestamp_from_key(key: str) -> datetime | None:
     return datetime.strptime(match.group(1), "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
 
 
-def retention_keys(keys: list[str]) -> set[str]:
+def retention_keys(keys: list[str], now: datetime | None = None) -> set[str]:
     dated = [(key, _timestamp_from_key(key)) for key in keys]
     dated = [(key, stamp) for key, stamp in dated if stamp is not None]
     dated.sort(key=lambda item: item[1], reverse=True)
-    keep: set[str] = set()
+    cutoff = (now or datetime.now(timezone.utc)) - KEEP_ALL_WITHIN
+    keep = {key for key, stamp in dated if stamp >= cutoff}
     buckets: tuple[tuple[int, Callable[[datetime], object]], ...] = (
         (7, lambda stamp: stamp.date()),
         (4, lambda stamp: stamp.isocalendar()[:2]),

@@ -15,9 +15,10 @@ cat >"$tmp/bin/gh" <<'EOF'
 set -Eeuo pipefail
 dir=${MOCK_GH_DIR:?}
 printf '%s gh %s\n' "${GH_TOKEN:-}" "$*" >>"$dir/log"
-body_file='' previous=''
+body_file='' body='' previous=''
 for arg in "$@"; do
   if [[ $previous == --body-file ]]; then body_file=$arg; fi
+  if [[ $previous == --body ]]; then body=$arg; fi
   previous=$arg
 done
 case "$1 $2" in
@@ -41,6 +42,11 @@ case "$1 $2" in
       echo "HTTP 410: Issues are disabled for this repo" >&2
       exit 1
     fi
+    if [[ -f $dir/refuse_assignee && " $* " == *" --assignee "* ]]; then
+      echo "could not assign user: 'AhmedOsamaAli' not found" >&2
+      exit 1
+    fi
+    printf '%s\n' "$body" >"$dir/created.md"
     echo "https://github.com/o/r/issues/12"
     ;;
   "issue edit") cp "$body_file" "$dir/issue.md" ;;
@@ -60,13 +66,15 @@ chmod +x "$tmp/bin/gh"
 export PATH="$tmp/bin:$PATH"
 export GITHUB_REPOSITORY=o/r GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=99
 export GH_TOKEN=app ISSUE_GH_TOKEN=workflow
+unset AUTOMATION_MAINTAINERS
 
 printf 'New sha256: `abc`.\nLine & more #1 → done\n' >"$tmp/body.md"
+printf 'Opening it confirms the update: it merges itself when the checks pass.\n' >"$tmp/note.md"
 head -c 7000 /dev/zero | tr '\0' 'x' >"$tmp/long.md"
 
 fail() {
   printf 'FAIL [%s]: %s\n' "$case_name" "$*" >&2
-  for file in log out err issue.md; do
+  for file in log out err created.md issue.md; do
     if [[ -f $MOCK_GH_DIR/$file ]]; then printf -- '--- %s\n' "$file" >&2; cat "$MOCK_GH_DIR/$file" >&2; fi
   done
   exit 1
@@ -80,9 +88,13 @@ start() {
 }
 open_pr() {
   bash "$script" --base main --head kb-refresh/sha-new --title 'Refresh KB (sha256)' \
-    --body-file "${body:-$tmp/body.md}" --supersede kb-refresh/sha- \
+    --body-file "${body:-$tmp/body.md}" --supersede kb-refresh/sha- "$@" \
     >"$MOCK_GH_DIR/out" 2>"$MOCK_GH_DIR/err"
 }
+confirm_pr() {
+  open_pr --confirm-title 'Confirm the new knowledge base: open its pull request' --confirm-note "$tmp/note.md"
+}
+line_of() { grep -nF -- "$2" "$MOCK_GH_DIR/$1" | head -n 1 | cut -d: -f1; }
 has() { grep -qF -- "$2" "$MOCK_GH_DIR/$1" || fail "$1 lacks: $2"; }
 lacks() { ! grep -qF -- "$2" "$MOCK_GH_DIR/$1" || fail "$1 has: $2"; }
 prints() { [[ $(cat "$MOCK_GH_DIR/out") == "$1" ]] || fail "printed '$(cat "$MOCK_GH_DIR/out")', want '$1'"; }
@@ -116,6 +128,33 @@ has issue.md 'Reported by https://github.com/o/r/actions/runs/99.'
 has summary '### Pull request not opened'
 has summary 'tracked in https://github.com/o/r/issues/12.'
 
+start emails_the_maintainers_from_its_new_issue
+touch "$MOCK_GH_DIR/refuse_pr"
+confirm_pr || fail "exit $?"
+has log 'workflow gh issue list --state open --limit 100 --search in:title "kb-refresh/sha-new"'
+has log 'workflow gh issue create --title Confirm the new knowledge base: open its pull request (kb-refresh/sha-new) --body @AhmedOsamaAli, this waits for you.'
+has log '--assignee AhmedOsamaAli'
+has created.md 'GitHub Actions couldn'"'"'t open the pull request for `kb-refresh/sha-new`. This issue has the link that opens it in one click.'
+has created.md 'Opening it confirms the update: it merges itself when the checks pass.'
+[[ $(head -n 1 "$MOCK_GH_DIR/issue.md") == '@AhmedOsamaAli, this waits for you.' ]] || fail 'the issue does not open with the mention'
+(($(line_of issue.md '[Open the pull request]') < $(line_of issue.md 'Opening it confirms'))) || fail 'the note comes before the link'
+
+start keeps_the_mention_when_assignment_fails
+touch "$MOCK_GH_DIR/refuse_pr" "$MOCK_GH_DIR/refuse_assignee"
+confirm_pr || fail "a failed assignment must not fail the run (exit $?)"
+has err '::warning::Could not assign AhmedOsamaAli; the issue only @mentions them.'
+[[ $(grep -c 'gh issue create' "$MOCK_GH_DIR/log") == 2 ]] || fail 'want one retry without assignees'
+has created.md '@AhmedOsamaAli, this waits for you.'
+has log 'workflow gh issue edit 12 --body-file'
+
+start takes_the_maintainers_from_the_variable
+touch "$MOCK_GH_DIR/refuse_pr"
+long=$(printf 'a%.0s' {1..40})
+AUTOMATION_MAINTAINERS="@alice, bob-1 not_valid -bad x--y $long" open_pr || fail "exit $?"
+has log '--assignee alice,bob-1'
+has created.md '@alice @bob-1, this waits for you.'
+for login in not_valid -bad x--y "$long"; do has err "Skipping '$login' in AUTOMATION_MAINTAINERS"; done
+
 start updates_its_issue_on_a_rerun
 touch "$MOCK_GH_DIR/refuse_pr"
 printf '30\tOpen the pull request for kb-refresh/sha-new\n' >"$MOCK_GH_DIR/open_issues"
@@ -123,11 +162,20 @@ open_pr || fail "exit $?"
 has log 'workflow gh issue comment 30 --body-file'
 lacks log 'issue create'
 has issue.md 'Closes%20%2330'
+has issue.md '@AhmedOsamaAli, this waits for you.'
 has err 'Open it from https://github.com/o/r/issues/30#issuecomment-1.'
+
+start finds_its_issue_by_the_new_title
+touch "$MOCK_GH_DIR/refuse_pr"
+printf '31\tConfirm the new knowledge base: open its pull request (kb-refresh/sha-new)\n' >"$MOCK_GH_DIR/open_issues"
+confirm_pr || fail "exit $?"
+has log 'workflow gh issue comment 31 --body-file'
+lacks log 'issue create'
 
 start supersedes_older_branches
 printf '3\tkb-refresh/sha-old\n4\tengine-bump/abc\n7\tkb-refresh/sha-new\n' >"$MOCK_GH_DIR/open_prs"
 printf '21\tOpen the pull request for kb-refresh/sha-older\n22\tOpen the pull request for engine-bump/xyz\n23\tUnrelated kb-refresh/sha- issue\n' >"$MOCK_GH_DIR/open_issues"
+printf '24\tConfirm the new knowledge base: open its pull request (kb-refresh/sha-oldest)\n25\tA note (kb-refresh/sha-x) in passing\n' >>"$MOCK_GH_DIR/open_issues"
 open_pr || fail "exit $?"
 has log 'app gh pr close 3 --delete-branch --comment Superseded by https://github.com/o/r/pull/7.'
 lacks log 'pr close 4'
@@ -136,6 +184,9 @@ has log 'workflow gh issue close 21 --comment Superseded by https://github.com/o
 has log 'app gh api -X DELETE repos/o/r/git/refs/heads/kb-refresh/sha-older'
 lacks log 'issue close 22'
 lacks log 'issue close 23'
+has log 'workflow gh issue close 24 --comment Superseded by https://github.com/o/r/pull/7.'
+has log 'app gh api -X DELETE repos/o/r/git/refs/heads/kb-refresh/sha-oldest'
+lacks log 'issue close 25'
 
 start supersedes_after_falling_back
 touch "$MOCK_GH_DIR/refuse_pr"

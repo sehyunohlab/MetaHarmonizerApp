@@ -5,10 +5,12 @@ name: Schema Registry Sync
 # LinkML definitions, and allowed values) and opens an automated PR when
 # upstream moves.
 #
-# Merging the resulting PR to `main` automatically triggers
-# `.github/workflows/kb-refresh.yml` (schema_only=true) whenever any
-# `*_schema.csv` dictionary changed, keeping per-field ontology corpora and the
-# offline KB bundle synchronized without manual intervention.
+# Once that PR merges, `.github/workflows/kb-refresh.yml` rebuilds the
+# per-field ontology corpora (schema_only=true) if any `*_schema.csv`
+# dictionary changed: through its push trigger when a person merges, or
+# started by Confirm Automation PR after the auto-merge that a maintainer's
+# confirmation turns on. The new schemas reach production at the next app
+# deploy.
 
 on:
   schedule:
@@ -100,6 +102,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NEW_SHA: ${{ steps.sync.outputs.sha }}
           SHORT: ${{ steps.sync.outputs.short }}
+          AUTOMATION_MAINTAINERS: ${{ vars.AUTOMATION_MAINTAINERS }}
         run: |
           set -euo pipefail
           if git diff --quiet -- backend/data/schema/registry && [ -z "$(git ls-files --others --exclude-standard -- backend/data/schema/registry)" ]; then
@@ -123,18 +126,21 @@ jobs:
               print(f'- \`{k}\`: {ver} ({v[\"fields\"]} fields)')
           ")
 
-          BODY=$(cat <<EOF
+          cat > "$RUNNER_TEMP/pr_body.md" <<EOF
           Automated sync of target schemas from [\`shbrief/MetaHarmonizerSchemaRegistry@${SHORT}\`](https://github.com/shbrief/MetaHarmonizerSchemaRegistry/commit/${NEW_SHA}).
 
           ### Synced schemas
           ${SUMMARY}
 
           ### Next step after merge
-          If any \`*_schema.csv\` dictionary changed, merging this PR automatically triggers **Knowledge Base Refresh** (\`schema_only=true\`) to rebuild the updated per-field ontology corpora into \`kb-latest\`.
+          If any \`*_schema.csv\` dictionary changed, **Knowledge Base Refresh** (\`schema_only=true\`) then rebuilds the updated per-field ontology corpora into \`kb-latest\`. The new schemas reach production at the next app deploy.
           EOF
-          )
+          cat > "$RUNNER_TEMP/confirm_note.md" <<'EOF'
+          Opening the pull request confirms the schema update: it merges itself when the required checks pass. If `main` has moved on since, it first asks you to click **Update branch** once. If a data dictionary changed, Knowledge Base Refresh then rebuilds its corpora and sends you the new knowledge base to confirm the same way. Production gets the new schemas only at the next app deploy.
+          EOF
 
-          bash scripts/open_automation_pr.sh \
-            "$BRANCH" \
-            "chore(schemas): sync target schemas to MetaHarmonizerSchemaRegistry@${SHORT}" \
-            "$BODY"
+          bash scripts/open_automation_pr.sh --base main --head "$BRANCH" \
+            --title "chore(schemas): sync target schemas to MetaHarmonizerSchemaRegistry@${SHORT}" \
+            --body-file "$RUNNER_TEMP/pr_body.md" \
+            --confirm-title "Confirm the schema update: open its pull request" \
+            --confirm-note "$RUNNER_TEMP/confirm_note.md"

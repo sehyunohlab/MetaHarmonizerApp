@@ -6,12 +6,11 @@ Redis + API + arq worker + Caddy (serving the built SPA)**. Cloud-specific VM,
 DNS, firewall, secret-manager, scheduler, and backup-storage setup stays outside
 the application boundary.
 
-All production commands below use both Compose files so the development override
-is never loaded accidentally:
-
-```bash
-export COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
-```
+All production commands below rely on `COMPOSE_FILE` in the production `.env`
+(section 2). Compose reads it from there in every shell, so a bare
+`docker compose …` never loads `docker-compose.override.yml`, the development
+override. That override exposes the database ports and sets a JWT secret anyone
+can read in this repository; the API refuses that secret on an https deployment.
 
 ## 1. Requirements
 
@@ -32,6 +31,7 @@ Edit `.env` — at minimum set these for production:
 
 | Variable                                  | Set to                                                                                |
 | ----------------------------------------- | ------------------------------------------------------------------------------------- |
+| `COMPOSE_FILE`                            | `docker-compose.yml:docker-compose.prod.yml` (add `:docker-compose.external-db.yml` for a managed database) |
 | `JWT_SECRET`                              | a real 32+ byte secret: `python -c "import secrets;print(secrets.token_urlsafe(48))"` |
 | `POSTGRES_PASSWORD`                       | a strong password                                                                     |
 | `JOB_MODE`                                | `queue` (so the worker runs harmonizations)                                           |
@@ -54,7 +54,7 @@ All three are single environment values — no code change, no rebuild.
 |---|---|---|---|
 | `ALLOWED_EMAIL_DOMAINS` | `*` — any verified email auto-approved | your domains, comma-separated | everyone else needs administrator approval |
 | `MAX_UPLOAD_ROWS` | `0` — no row ceiling | e.g. `2000` | bounds the cost of one job |
-| `MAX_UPLOAD_MB` | `50` | lower if your tables are small | rejected while still streaming |
+| `MAX_UPLOAD_MB` | `50` | lower if your tables are small | larger request bodies are refused before they are read; if you raise it, keep Caddy's `MAX_REQUEST_BODY` (default `60MB`) above it plus 1 MiB |
 
 Two further limits are compiled defaults, not environment values: three active
 studies per account, and a global queue cap of 200. They bound accidental load.
@@ -154,9 +154,15 @@ Migrations run automatically on API start (`alembic upgrade head`).
 
 ## 6. Create the first admin
 
+Use a strong password of your own: on an https deployment the seed refuses the
+passwords published in this repository. Typing it at the prompt keeps it out of
+your shell history:
+
 ```bash
-SEED_EMAIL=admin@example.org SEED_PASSWORD='ChangeMe!2026' \
+read -rsp 'First admin password: ' SEED_PASSWORD && echo
+SEED_EMAIL=admin@example.org SEED_PASSWORD="$SEED_PASSWORD" \
   docker compose --profile seed run --rm seed
+unset SEED_PASSWORD
 ```
 
 Log in at your domain (or `http://<host>` if no TLS), upload a CSV, and run a
@@ -173,8 +179,8 @@ the host and allow inbound TCP 80/443.
 
 - **Backups:** use the encrypted R2 backup tooling in Section 9. A volume
   snapshot alone is not an off-host backup.
-- **Labeled-data export:** the worker writes a nightly confirmed-mapping corpus
-  to `backend/data/exports/labeled/`; pull it live from `GET /api/v1/export/labeled`.
+- **Labeled-data export:** admins pull the confirmed-mapping corpus live from
+  `GET /api/v1/export/labeled`.
 - **Logs:** `docker compose logs -f api worker`. Set `SENTRY_DSN` for error tracking.
 - **Application upgrades:** deploy an exact merged revision with the
   backup-first, preflighted command below; merging a pull request does not
@@ -187,8 +193,10 @@ After the hosted KB refresh passes its superset and accuracy gates, it publishes
 the bundle to `kb-latest` in parts under GitHub's 2 GiB asset limit
 (`kb_offline_bundle.tar.gz.part00`, `.part01`, …, listed in order by
 `kb_offline_bundle.tar.gz.parts`) with `kb_offline_bundle.sha256`, the whole
-bundle's checksum. The importer and the rollout below join the parts and verify
-that checksum; a release with a single `kb_offline_bundle.tar.gz` still works.
+bundle's checksum, and opens a PR that bumps `KB_BUNDLE_SHA256` in
+`.env.example`. The importer and the rollout below join the parts and verify the
+joined bundle against `KB_BUNDLE_SHA256`; a release with a single
+`kb_offline_bundle.tar.gz` still works.
 Production can poll that release hourly without storing an SSH key in GitHub:
 
 ```bash
@@ -198,11 +206,25 @@ sudo systemctl enable --now metaharmonizer-kb-update.timer
 systemctl list-timers metaharmonizer-kb-update.timer
 ```
 
-The updater downloads and verifies the published checksum, seeds SHA-specific
-staging volumes, runs an offline KB probe, switches API/worker to those volumes,
-waits for health, verifies the current ontology snapshot SHA, and restores the
-previous volumes automatically if validation fails. It keeps two successful KB
-volume sets by default.
+The updater installs only the bundle whose checksum is merged on `main`: it
+fetches `origin/main` and reads `KB_BUNDLE_SHA256` from its `.env.example`, never
+the checksum published next to the bundle. A newer `kb-latest`, such as a
+refresh whose checksum PR is still open, is ignored until that PR is merged; the
+refresh then reaches production within the hour. A maintainer opening that PR
+confirms it and it merges itself once the checks pass
+([release process](docs/release-process.md#automation-pull-requests)), so
+review it as a production KB release before opening it. If the merged checksum
+is not installed yet and
+`kb-latest` holds a different one, the run fails without downloading or
+changing anything. Otherwise the updater verifies the bundle against that
+value, seeds SHA-specific staging volumes, runs an offline KB probe, switches
+API/worker to those volumes, waits for health, verifies the current ontology
+snapshot SHA, and restores the previous volumes automatically if validation
+fails or the run is interrupted mid-switch. It records a bundle that failed
+validation in `failed.sha256` under its state directory and does not download
+it again: later runs fail with that reason until `main` pins another bundle
+(`KB_DEPLOY_FORCE=1` retries it). It keeps two successful KB volume sets by
+default.
 
 Check without downloading/importing the bundle:
 
@@ -326,8 +348,9 @@ Backups use a dedicated S3-compatible bucket and credentials, separate from
 application object storage. Cloudflare R2 is the current target, but AWS S3,
 MinIO, and compatible institutional storage use the same endpoint/bucket/key
 interface. Dumps are encrypted on the host with AES-256-GCM before upload. The
-default retention policy keeps the newest 7 daily, 4 weekly, and 12 monthly
-restore points.
+default retention policy keeps every backup from the last 72 hours plus the
+newest 7 daily, 4 weekly, and 12 monthly restore points, so the backup a
+same-day rollback takes never replaces the one its deployment took first.
 
 Generate the host-only encryption key once:
 
@@ -379,6 +402,11 @@ docker compose run --rm \
 
 Then point a temporary API container at that database and run `/healthz` plus
 the production audit. Never use `--allow-production` during a restore drill.
+
+`restore` takes the newest backup. To restore an earlier one, such as the backup
+a deployment took before it changed anything, pass `--object-key` with its key:
+the path after the bucket name in the `uploaded s3://…` lines of
+`journalctl -u metaharmonizer-backup.service`.
 
 For Kubernetes, Nomad, or a managed scheduler, run the same Compose/API command
 as a scheduled job and mount the encryption key from that platform's secret

@@ -2,9 +2,9 @@ import { useNavigate } from 'react-router-dom';
 import { AnimatePresence } from 'framer-motion';
 import { Upload } from 'lucide-react';
 import type { ReactNode } from 'react';
-import type { Study } from '../api/types';
+import { useStudies } from '../hooks/queries';
 import Button from './ui/Button';
-import { EmptyState, LoadingBlock } from './ui/Feedback';
+import { EmptyState, ErrorState, LoadingBlock } from './ui/Feedback';
 import PageHeader from './ui/PageHeader';
 import StudyListCard from './StudyListCard';
 
@@ -12,20 +12,17 @@ import StudyListCard from './StudyListCard';
 export default function StudyPicker({
   title,
   description,
-  studies,
-  loading,
   basePath,
   icon,
 }: {
   title: string;
   description?: string;
-  studies: Study[] | undefined;
-  loading: boolean;
   /** e.g. '/review' — navigates to `${basePath}/${study.id}`. */
   basePath: string;
   icon?: ReactNode;
 }) {
   const navigate = useNavigate();
+  const { data: studies, isLoading, isError, error, refetch } = useStudies();
 
   // Cancelled studies are hidden from the pick list — you can't review/export
   // them, and they auto-delete after a week anyway.
@@ -34,8 +31,10 @@ export default function StudyPicker({
   return (
     <div>
       <PageHeader title={title} description={description} icon={icon} />
-      {loading ? (
+      {isLoading ? (
         <LoadingBlock label="Loading studies…" />
+      ) : isError && !studies ? (
+        <ErrorState title="Couldn't load your studies" error={error} onRetry={() => refetch()} />
       ) : !visible.length ? (
         <EmptyState
           icon={<Upload className="h-6 w-6" />}

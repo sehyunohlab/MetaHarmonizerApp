@@ -32,8 +32,9 @@ Lists every account with its role, status, and last activity.
   cannot quietly grant itself full control.
 - **Activate / Deactivate** — suspends an account without deleting it or its
   studies. Use this rather than deletion when someone leaves.
-- **Force logout** — revokes that user's sessions immediately. Use it when a
-  laptop is lost or a role is reduced.
+- **Force logout** — revokes that user's sessions and personal API tokens
+  immediately. Use it when a laptop is lost or a role is reduced. A password
+  reset does the same.
 
 Closing registration entirely is a server action, not a console one:
 
@@ -86,7 +87,10 @@ future studies.
 
 - **Accepted mappings** / **Rejected mappings** — candidates awaiting review,
   with how many curators agreed.
-- **Promote** applies the rule globally to future studies.
+- **Promote** applies the rule globally to future studies. A shared rule holds
+  one decision per source, so a batch that selects two candidates for the same
+  source with different decisions or targets is rejected and lists the
+  conflicting sources; promote one of them.
 - **Dismiss** removes a candidate without promoting it.
 - **Promoted globally** lists active rules; **unpromote** stops one being
   applied.
@@ -106,7 +110,8 @@ deployment.
 - **Import** accepts a bundle from another deployment. It does not apply
   automatically: it lands in a queue.
 - **Approve / Reject** each import after review. Approving merges the incoming
-  knowledge; rejecting discards it.
+  knowledge; rejecting discards it. A rejected record is not blocked for good:
+  a later bundle from the same deployment stages anything not yet approved.
 
 Nothing crosses a deployment boundary without an administrator approving it on
 the receiving side.
@@ -155,9 +160,9 @@ anonymous sessions (`ANONYMOUS_ACCESS_ENABLED=true`) run isolated ephemeral
 workspaces with conservative caps (`ANONYMOUS_MAX_UPLOAD_MB=5`,
 `ANONYMOUS_MAX_UPLOAD_ROWS=500`, `ANONYMOUS_MAX_ACTIVE_JOBS=1`,
 `ANONYMOUS_MAX_STUDIES=3`, `RATE_LIMIT_GUEST=120`) and automatic 24-hour purge
-(`ANONYMOUS_SESSION_TTL_HOURS=24`) via the retention job. Set
-`ANONYMOUS_ACCESS_ENABLED=false` to disable no-login access on private
-deployments.
+(`ANONYMOUS_SESSION_TTL_HOURS=24`, the lifetime the UI tells guests) via the
+retention job. Set `ANONYMOUS_ACCESS_ENABLED=false` to disable no-login access
+on private deployments; the sign-in page then hides **Try without an account**.
 
 ### Which fields receive ontology terms
 
@@ -187,4 +192,5 @@ Ontology stage will look sparse even though the run succeeded.
 
 Every administrative action — approvals, role changes, promotions, imports — is
 recorded with the actor, the action, and the time. Read it from **Activity**.
-Audit events are retained for 365 days.
+Audit events are retained for 365 days (`RETENTION_AUDIT_DAYS`; `0` keeps them
+forever); the nightly retention job then deletes them.

@@ -27,9 +27,9 @@ workspace "MetaHarmonizer" "Curator-in-the-loop clinical-metadata harmonization 
                 core = component "Core" "settings, logging, metrics, limits, jobs (Redis bus), storage, security." "Python"
             }
 
-            worker = container "Job Worker" "Runs harmonize jobs + cron (retention, nightly labeled export)." "arq (Redis)" {
+            worker = container "Job Worker" "Runs harmonize jobs + cron (retention, guest purge)." "arq (Redis)" {
                 task = component "run_harmonize" "Shared harmonize task (inline + queue)." "Python/anyio"
-                cron = component "Cron jobs" "Nightly labeled export; retention sweeps." "arq cron"
+                cron = component "Cron jobs" "Retention and expired-guest purges." "arq cron"
                 wadapter = component "Engine Adapter (worker)" "Same EngineProtocol boundary." "Python Protocol"
             }
 

@@ -15,7 +15,7 @@ from app.core.security import generate_api_token
 from app.db.models import User
 from app.db.session import get_db
 from app.repositories import api_tokens as api_tokens_repo
-from app.routers.deps import require_registered_user
+from app.routers.deps import require_live_session, require_registered_user
 from app.schemas.auth import ApiTokenCreate, ApiTokenCreated, ApiTokenInfo
 
 router = APIRouter(prefix="/api/v1/tokens", tags=["tokens"])
@@ -24,7 +24,7 @@ router = APIRouter(prefix="/api/v1/tokens", tags=["tokens"])
 @router.post("", response_model=ApiTokenCreated, status_code=201)
 async def create_token(
     body: ApiTokenCreate,
-    user: User = Depends(require_registered_user),
+    user: User = Depends(require_live_session),
     db: AsyncSession = Depends(get_db),
 ) -> ApiTokenCreated:
     plain, token_hash = generate_api_token()

@@ -60,9 +60,16 @@ flowchart LR
   limit (`kb_offline_bundle.tar.gz.part00`, …, listed in order by
   `kb_offline_bundle.tar.gz.parts`) with `kb_offline_bundle.sha256`, the whole
   bundle's checksum (`gh release upload --clobber`; the previous publication's
-  leftover assets are deleted). A PR then bumps `KB_BUNDLE_SHA256` so the
-  download integrity check stays valid. When GitHub won't let Actions open the
-  PR, an issue links to it instead (see
+  leftover assets are deleted). A PR then bumps `KB_BUNDLE_SHA256`. Production
+  installs the new bundle only after that PR is merged: its hourly updater takes
+  the expected checksum from `main`, not from the release. If the bundle then
+  fails validation, or the switch is interrupted, the updater switches API/worker
+  back to the previous volumes. A bundle that failed validation is not downloaded
+  again: each later run fails with that reason until `main` pins another bundle
+  (`KB_DEPLOY_FORCE=1` retries it). When GitHub won't let Actions open the PR,
+  an issue that emails the maintainers links to it instead. A maintainer
+  opening the PR confirms it, and it merges itself once the required checks
+  pass (see
   [Automation pull requests](release-process.md#automation-pull-requests)).
 - **Report** in the GitHub Actions summary: per-corpus rows, added/removed IDs,
   relabeled IDs, and before/after mapping-quality metrics. The same evidence,
@@ -84,6 +91,13 @@ corpora, on the published bundle's engine corpora, skipping the 3-hour
 benchmarks but publishes nothing: the candidate bundle is kept as the
 `kb-candidate-<run>` artifact for 7 days.
 
+The push trigger runs the workflow after an engine upgrade or a schema
+dictionary change merges, and it refreshes only if the upgrade changed upstream
+code the KB build depends on (a full refresh) or a `*_schema.csv` dictionary
+changed (the per-field corpora only). An auto-merge by Confirm Automation PR
+starts no push workflows, so that workflow starts the run with `compare_to`,
+the commit before the merge, which decides the same way.
+
 ## Consume (every instance, local or prod)
 
 ```
@@ -93,8 +107,10 @@ docker compose up --build                        # api/worker load the KB + mode
 
 The import command runs `scripts.kb_probe` for disease/NCIt, bodysite/UBERON,
 and treatment/NCIt. `/readyz` reports `ontology_kb=ok` only after the same
-contract passes, and ontology submissions receive HTTP 503 before upload if it
-does not. The worker repeats the check for jobs inserted outside the API.
+contract passes. While the schema model is missing, every submission receives
+HTTP 503 before upload; while only the ontology assets are missing, `both` and
+`ontology` submissions receive HTTP 503 and schema-only submissions still run.
+The worker repeats the check for jobs inserted outside the API.
 
 The bundle is a **point-in-time snapshot**; studies are stamped with the
 schema/ontology version they were harmonized against (`SchemaVersion` /

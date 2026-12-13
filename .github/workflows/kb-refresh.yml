@@ -9,9 +9,12 @@ name: Knowledge Base Refresh
 # optional `UMLS_API_KEY` repo secret to add synonym enrichment.
 #
 # Republishing changes the bundle's sha256, so the job opens a PR bumping
-# KB_BUNDLE_SHA256 in .env.example — merge it to keep integrity checks valid.
+# KB_BUNDLE_SHA256 in .env.example. Production installs the bundle only once
+# that PR is merged (scripts/deploy_kb_bundle.sh reads the pin from main).
 # When GitHub won't let Actions open PRs, it opens an issue whose link opens
-# that PR in one click instead (scripts/open_automation_pr.sh).
+# that PR in one click instead, and the issue emails the maintainers
+# (scripts/open_automation_pr.sh). A maintainer opening the PR confirms it:
+# Confirm Automation PR merges it once the required checks pass.
 #
 # It carries EFO + the warmed schema cache forward from the current published
 # bundle (neither is rebuildable), refreshes the fetchable ontologies, and
@@ -25,9 +28,12 @@ name: Knowledge Base Refresh
 # kb_offline_bundle.tar.gz.parts; its sha256 is the whole bundle's.
 #
 # Runs quarterly after the first end-to-end refresh and automated production
-# rollout were validated, and after an engine upgrade merges if upstream changed
-# code the KB build depends on. It can also be started manually for an urgent
-# refresh.
+# rollout were validated, and after an engine upgrade or a target-schema
+# dictionary change merges, if that changed what the KB is built from. A merge
+# by a person starts it through the push trigger. An auto-merge by Confirm
+# Automation PR pushes as github-actions, which starts no workflows, so that
+# workflow starts this one with compare_to, the commit before the merge, and it
+# decides the same way. It can also be started manually for an urgent refresh.
 
 on:
   workflow_dispatch:
@@ -46,6 +52,10 @@ on:
         required: false
         type: boolean
         default: false
+      compare_to:
+        description: "Commit SHA before a merge: decide whether to refresh from what changed since, as after a push"
+        required: false
+        type: string
   schedule:
     - cron: "0 3 1 */3 *"   # quarterly at 03:00 UTC on Jan/Apr/Jul/Oct 1
   push:
@@ -84,12 +94,19 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
+          COMPARE_TO: ${{ inputs.compare_to }}
           UPSTREAM: https://github.com/shbrief/MetaHarmonizer.git
           # Upstream paths the KB build depends on (see backend/scripts/build_kb.py).
           KB_PATHS: '^src/metaharmonizer/(knowledge_db/|scripts/knowledge_db\.py|_bundled_data/corpus/|_paths\.py|engine/ontology_mapping_engine\.py|models/ontology_)'
         run: |
           set -euo pipefail
-          if [ "$EVENT" != "push" ]; then
+          if [ -n "$COMPARE_TO" ]; then
+            if ! [[ "$COMPARE_TO" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::compare_to must be a full 40-character commit SHA."
+              exit 1
+            fi
+            BEFORE=$COMPARE_TO
+          elif [ "$EVENT" != "push" ]; then
             echo "refresh=true" >> "$GITHUB_OUTPUT"
             echo "schema_only=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -581,6 +598,7 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
           ISSUE_GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          AUTOMATION_MAINTAINERS: ${{ vars.AUTOMATION_MAINTAINERS }}
         run: |
           set -euo pipefail
           SHA="${{ steps.sha.outputs.sha256 }}"
@@ -595,10 +613,16 @@ jobs:
           git add .env.example
           git commit -m "chore(kb): bump KB_BUNDLE_SHA256 after KB refresh"
           git push --force -u origin "$BR"
-          echo "[This KB refresh]($RUN_URL) republished \`kb-latest\`. New sha256: \`${SHA}\`. Merge to keep the download integrity check in sync." > "$RUNNER_TEMP/pr_body.md"
+          echo "[This KB refresh]($RUN_URL) republished \`kb-latest\`. New sha256: \`${SHA}\`. Merging this PR rolls the bundle out: production installs only the bundle pinned on main, within the hour." > "$RUNNER_TEMP/pr_body.md"
+          cat > "$RUNNER_TEMP/confirm_note.md" <<'EOF'
+          Opening the pull request confirms the new knowledge base: it merges itself when the required checks pass. If `main` has moved on since, it first asks you to click **Update branch** once. After it merges, production switches to the new knowledge base within about an hour, with no deploy. If the new bundle fails its checks on the server, production keeps the current one.
+          EOF
           PR_URL=$(bash scripts/open_automation_pr.sh --base main --head "$BR" \
             --title "Refresh KB bundle (bump sha256)" \
-            --body-file "$RUNNER_TEMP/pr_body.md" --supersede kb-refresh/sha-)
+            --body-file "$RUNNER_TEMP/pr_body.md" --supersede kb-refresh/sha- \
+            --confirm-title "Confirm the new knowledge base: open its pull request" \
+            --confirm-note "$RUNNER_TEMP/confirm_note.md")
           if [ -n "$PR_URL" ] && [ "$HAS_AUTOMATION_APP" != "true" ]; then
-            gh pr comment "$PR_URL" --body "Opened with the workflow token, which doesn't start other workflows. **Close and reopen this PR to run the required checks.**"
+            MAINTAINERS=$(bash scripts/automation_maintainers.sh)
+            gh pr comment "$PR_URL" --body "${MAINTAINERS:+@${MAINTAINERS// / @} }Opened with the workflow token, which doesn't start other workflows. **Close and reopen this PR to confirm it**: the required checks then run, and it merges itself when they pass."
           fi

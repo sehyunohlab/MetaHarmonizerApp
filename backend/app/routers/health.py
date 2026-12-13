@@ -2,16 +2,21 @@
 
 /readyz returns 200 only when every configured dependency (Postgres, Redis) is
 reachable, else 503 with a per-dependency status map. Unconfigured checks report
-"skipped" rather than failing readiness.
+"skipped" rather than failing readiness. /readyz is public and rate-limit
+exempt, so it pings through the app's own connection pool and Redis client.
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
 
 from fastapi import APIRouter, Depends, Response, status
+from sqlalchemy import text
 
 from app.core.metrics import render_metrics
+from app.core.redis import get_redis
+from app.db import session as db_session
 from app.routers.deps import require_role
 from app.services import engine_status
 
@@ -26,18 +31,12 @@ async def healthz() -> dict[str, str]:
 
 async def _check_postgres() -> tuple[bool, str]:
     """Best-effort Postgres ping. 'skipped' until DATABASE_URL is set (Sprint 2)."""
-    dsn = os.getenv("DATABASE_URL")
-    if not dsn:
+    if not os.getenv("DATABASE_URL"):
         return True, "skipped"
     try:
-        import asyncpg  # type: ignore
-
-        # asyncpg wants the plain postgres:// form, not the +asyncpg driver suffix.
-        conn = await asyncpg.connect(dsn.replace("+asyncpg", ""), timeout=3)
-        try:
-            await conn.execute("SELECT 1")
-        finally:
-            await conn.close()
+        async with asyncio.timeout(3):
+            async with db_session.engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
         return True, "ok"
     except Exception as exc:  # noqa: BLE001 — readiness must never raise
         return False, f"error: {type(exc).__name__}"
@@ -45,17 +44,10 @@ async def _check_postgres() -> tuple[bool, str]:
 
 async def _check_redis() -> tuple[bool, str]:
     """Best-effort Redis ping. 'skipped' until REDIS_URL is set (Sprint 4)."""
-    url = os.getenv("REDIS_URL")
-    if not url:
+    if not os.getenv("REDIS_URL"):
         return True, "skipped"
     try:
-        import redis.asyncio as redis  # type: ignore
-
-        client = redis.from_url(url, socket_connect_timeout=3)
-        try:
-            await client.ping()
-        finally:
-            await client.aclose()
+        await get_redis().ping()
         return True, "ok"
     except Exception as exc:  # noqa: BLE001
         return False, f"error: {type(exc).__name__}"

@@ -2,7 +2,7 @@ import { Ban, CheckCircle2, LogOut, MailWarning, ShieldCheck, Users, X } from 'l
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
-import { EmptyState, LoadingBlock } from '../../components/ui/Feedback';
+import { EmptyState, ErrorState, LoadingBlock } from '../../components/ui/Feedback';
 import type { Role, User } from '../../api/types';
 import type { AdminUserStats } from './utils';
 
@@ -14,6 +14,8 @@ type UsersAccessSectionProps = {
   pendingApprovals: User[];
   users: User[];
   isLoading: boolean;
+  loadError: unknown;
+  onRetry: () => void;
   currentUserId?: number;
   rolePending: boolean;
   activePendingId?: number;
@@ -37,6 +39,8 @@ export function UsersAccessSection({
   pendingApprovals,
   users,
   isLoading,
+  loadError,
+  onRetry,
   currentUserId,
   rolePending,
   activePendingId,
@@ -158,6 +162,8 @@ export function UsersAccessSection({
       <Card className="overflow-hidden">
         {isLoading ? (
           <LoadingBlock label="Loading users…" />
+        ) : loadError ? (
+          <ErrorState title="Couldn't load users" error={loadError} onRetry={onRetry} />
         ) : !users?.length ? (
           <EmptyState icon={<Users className="h-6 w-6" />} title="No users found" />
         ) : (
@@ -230,6 +236,7 @@ export function UsersAccessSection({
                             icon={<LogOut className="h-3.5 w-3.5" />}
                             loading={logoutPendingId === u.id}
                             onClick={() => onForceLogout(u.id)}
+                            title="End all of this user's sessions and revoke their API tokens"
                           >
                             Force sign-out
                           </Button>

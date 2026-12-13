@@ -6,12 +6,15 @@ import AuthLayout from '../components/AuthLayout';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import { useAuth } from '../context/AuthContext';
+import { useServerConfig } from '../hooks/queries';
 import { ApiError } from '../api/http';
 import { resendVerification } from '../api/auth';
 import { safeInternalPath } from '../lib/navigation';
 
 export default function LoginPage() {
   const { login, startGuestSession } = useAuth();
+  const { data: serverConfig } = useServerConfig();
+  const guestTtl = serverConfig?.anonymous_session_ttl_hours;
   const navigate = useNavigate();
   const location = useLocation();
   const from = safeInternalPath((location.state as { from?: string } | null)?.from);
@@ -30,7 +33,6 @@ export default function LoginPage() {
     setStartingGuest(true);
     try {
       await startGuestSession();
-      toast.success('Guest workspace ready — run a sample or upload a de-identified file.');
       navigate('/upload', { replace: true });
     } catch (err) {
       const msg =
@@ -49,8 +51,7 @@ export default function LoginPage() {
     setNeedsVerify(false);
     setSubmitting(true);
     try {
-      const user = await login(email, password, remember);
-      toast.success(`Welcome back, ${user.name || user.email}`);
+      await login(email, password, remember);
       navigate(from, { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.code === 'EMAIL_NOT_VERIFIED') {
@@ -74,7 +75,6 @@ export default function LoginPage() {
     setResending(true);
     try {
       await resendVerification(email);
-      toast.success('Verification email sent. Check your inbox.');
       setNeedsVerify(false);
     } catch {
       toast.error('Could not send the email. Please try again.');
@@ -164,7 +164,7 @@ export default function LoginPage() {
         </Button>
       </form>
 
-      <div className="mt-5">
+      <div className="mt-5" hidden={serverConfig?.anonymous_access_enabled === false}>
         <div className="relative flex items-center">
           <span className="h-px flex-1 bg-slate-200 dark:bg-slate-700" />
           <span className="px-3 text-xs font-medium text-slate-400 dark:text-slate-500">or</span>
@@ -180,7 +180,7 @@ export default function LoginPage() {
           {startingGuest ? 'Starting guest workspace…' : 'Try without an account'}
         </button>
         <p className="mt-2 text-center text-xs text-slate-400 dark:text-slate-500">
-          Isolated 24-hour workspace: run bundled public samples or upload your own de-identified CSV/TSV, review, preview, and export.
+          {`Isolated ${guestTtl ? `${guestTtl}-hour ` : ''}workspace: run bundled public samples or upload your own de-identified CSV/TSV, review, preview, and export.`}
         </p>
       </div>
     </AuthLayout>

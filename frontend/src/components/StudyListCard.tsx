@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { FileSpreadsheet, ArrowRight, CircleCheck, CheckCircle2, AlertTriangle, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Study } from '../api/types';
+import { ApiError } from '../api/http';
 import { Card } from './ui/Card';
 import Badge from './ui/Badge';
 import { useCompleteStudy } from '../hooks/queries';
@@ -40,9 +41,9 @@ function Confetti() {
   );
 }
 
-/** Study card used in the picker list, with a celebratory delete + a
- *  Checking "Complete" turns the card green, pops a confetti burst, then the
- *  card leaves the work list. The study is kept (its work still counts toward
+/** Study card used in the picker list.
+ *  Once "Complete" succeeds the card turns green, pops a confetti burst, then
+ *  leaves the work list. The study is kept (its work still counts toward
  *  the dashboard) but filed away and dropped from the job-tracking tray.
  *  Studies left incomplete are auto-removed after a week. */
 export default function StudyListCard({ study, basePath }: { study: Study; basePath: string }) {
@@ -53,26 +54,22 @@ export default function StudyListCard({ study, basePath }: { study: Study; baseP
   const [confirming, setConfirming] = useState(false);
 
   const onComplete = () => {
-    if (celebrating) return;
     setConfirming(false);
-    setCelebrating(true);
-    // Let the celebration play, then mark complete (the exit animates as the
-    // study leaves the work list) and clear it from the bottom job tray.
-    window.setTimeout(() => {
-      complete.mutate(study.id, {
-        onSuccess: () => dismiss(study.id),
-        onError: () => {
-          setCelebrating(false);
-          toast.error('Could not complete study');
-        },
-      });
-    }, 850);
+    complete.mutate(study.id, {
+      onSuccess: () => {
+        dismiss(study.id);
+        setCelebrating(true);
+      },
+      onError: (err) => toast.error(err instanceof ApiError ? err.message : 'Could not complete study'),
+    });
   };
 
   return (
     <motion.div
       layout
-      exit={{ opacity: 0, scale: 0.6, transition: { duration: 0.35, ease: 'easeIn' } }}
+      // The studies refetch removes the card as soon as completion succeeds;
+      // hold its exit until the celebration has played.
+      exit={{ opacity: 0, scale: 0.6, transition: { delay: celebrating ? 0.6 : 0, duration: 0.35, ease: 'easeIn' } }}
     >
       <Card className="relative overflow-hidden transition hover:border-primary-300 hover:shadow-card dark:hover:border-primary-500/50">
         <AnimatePresence>
@@ -132,12 +129,12 @@ export default function StudyListCard({ study, basePath }: { study: Study; baseP
           <button
             type="button"
             onClick={() => setConfirming(true)}
-            disabled={celebrating}
+            disabled={celebrating || complete.isPending}
             title="Mark complete and remove this study"
             className="group/btn inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-200 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-700 shadow-xs transition hover:border-emerald-300 hover:bg-emerald-50 hover:shadow-sm active:scale-95 disabled:opacity-60 dark:border-emerald-500/30 dark:bg-slate-900 dark:text-emerald-300 dark:hover:bg-emerald-500/10"
           >
             <CircleCheck className="h-4 w-4 transition group-hover/btn:scale-110" />
-            Complete
+            {complete.isPending ? 'Completing…' : 'Complete'}
           </button>
         </div>
       </Card>

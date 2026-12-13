@@ -9,6 +9,7 @@ Verifies:
   4. Per-IP hourly anonymous session minting cap returns 429 when exceeded.
   5. Default settings enforce non-zero engine_proposals retention and hourly
      anonymous purge cron scheduling.
+  6. An upload whose owner was purged mid-request is refused and its file removed.
 """
 
 from __future__ import annotations
@@ -20,8 +21,10 @@ import pandas as pd
 import pytest
 from fastapi import HTTPException
 
+from app.core.errors import AuthError
 from app.core.settings import Settings
 from app.repositories import audit as audit_repo
+from app.repositories import ontology_snapshots
 from app.routers import auth as auth_router
 from app.routers import harmonize as harmonize_router
 from app.services import ontology_rerun
@@ -165,6 +168,45 @@ async def test_submit_harmonize_enforces_global_anonymous_job_cap(monkeypatch, t
             no_egress=True,
         )
     assert exc.value.status_code == 503
+    assert not csv_path.exists()
+
+
+@pytest.mark.asyncio
+async def test_submit_harmonize_drops_the_upload_when_the_owner_is_gone(monkeypatch, tmp_path):
+    csv_path = tmp_path / "upload.csv"
+    csv_path.write_text("sex\nMale\n", encoding="utf-8")
+
+    async def _async(val):
+        return val
+
+    async def _owner_purged(*_a, **_kw):
+        raise AuthError("Account not found or disabled.")
+
+    monkeypatch.setattr(harmonize_router, "_resolve_schema", lambda *a: _async((None, csv_path)))
+    monkeypatch.setattr(
+        harmonize_router.studies_repo, "lock_and_count_active_for_owner", lambda *a: _async(0)
+    )
+    monkeypatch.setattr(
+        harmonize_router.studies_repo, "find_active_by_content", lambda *a, **kw: _async(None)
+    )
+    monkeypatch.setattr(ontology_snapshots, "get_current", lambda *a: _async(None))
+    monkeypatch.setattr(harmonize_router.studies_repo, "create_study", _owner_purged)
+
+    with pytest.raises(AuthError):
+        await harmonize_router._submit_harmonize(
+            db_session=object(),
+            user=types.SimpleNamespace(id=78, is_anonymous=False),
+            filename="upload.csv",
+            save_path=csv_path,
+            study_id="upload_1234",
+            suffix=".csv",
+            content_sha256="abc",
+            mode="schema",
+            schema_version_id=None,
+            onto_cols=[],
+            target_schema=None,
+            no_egress=True,
+        )
     assert not csv_path.exists()
 
 

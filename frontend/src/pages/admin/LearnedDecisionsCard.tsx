@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import { Card, CardBody, CardHeader } from '../../components/ui/Card';
-import { EmptyState, LoadingBlock } from '../../components/ui/Feedback';
+import { EmptyState, ErrorState, LoadingBlock } from '../../components/ui/Feedback';
 import SegmentedControl from '../../components/ui/SegmentedControl';
 import {
   adminListLearnedCandidates,
@@ -36,26 +36,19 @@ export function LearnedDecisionsCard() {
   const reviewM = useMutation({
     mutationFn: ({ action, items }: { action: 'promote' | 'dismiss'; items: LearnedCandidate[] }) =>
       adminReviewLearned(action, items),
-    onSuccess: (result) => {
+    onSuccess: () => {
       setSelected(new Set());
       qc.invalidateQueries({ queryKey: ['admin', 'learned-candidates'] });
       qc.invalidateQueries({ queryKey: ['admin', 'learned-shared'] });
-      toast.success(
-        result.action === 'promote'
-          ? `${result.count} decision${result.count === 1 ? '' : 's'} promoted to the shared knowledge base`
-          : `${result.count} candidate${result.count === 1 ? '' : 's'} dismissed from the promotion queue`,
-      );
     },
-    onError: (e: any) => toast.error(e?.message ?? 'Could not review learned decisions'),
   });
 
   const unpromoteM = useMutation({
     mutationFn: (items: SharedLearnedDecision[]) => adminUnpromoteLearned(items.map((item) => item.id)),
-    onSuccess: (result) => {
+    onSuccess: () => {
       setSelected(new Set());
       qc.invalidateQueries({ queryKey: ['admin', 'learned-candidates'] });
       qc.invalidateQueries({ queryKey: ['admin', 'learned-shared'] });
-      toast.success(`${result.count} global decision${result.count === 1 ? '' : 's'} stopped`);
     },
     onError: (e: any) => toast.error(e?.message ?? 'Could not stop sharing decisions'),
   });
@@ -73,6 +66,7 @@ export function LearnedDecisionsCard() {
   const changeTab = (tab: 'accept' | 'reject' | 'promoted') => {
     setDecisionTab(tab);
     setSelected(new Set());
+    reviewM.reset();
   };
 
   const toggleCandidate = (key: string) => {
@@ -114,6 +108,12 @@ export function LearnedDecisionsCard() {
       <CardBody>
         {candidates.isLoading || shared.isLoading ? (
           <LoadingBlock />
+        ) : (candidates.isError && !candidates.data) || (shared.isError && !shared.data) ? (
+          <ErrorState
+            title="Couldn't load learned decisions"
+            error={candidates.error ?? shared.error}
+            onRetry={() => { candidates.refetch(); shared.refetch(); }}
+          />
         ) : allRows.length === 0 && sharedRows.length === 0 ? (
           <EmptyState
             icon={<BrainCircuit className="h-6 w-6" />}
@@ -159,6 +159,15 @@ export function LearnedDecisionsCard() {
                     : 'These rules apply globally to future studies. Stop sharing to return a rule to the review queue without changing existing studies.'}
               </p>
             </div>
+
+            {reviewM.error && (
+              <p
+                role="alert"
+                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300"
+              >
+                {reviewM.error.message || 'Could not review learned decisions'}
+              </p>
+            )}
 
             {decisionTab !== 'promoted' && selectedRows.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 rounded-xl border border-primary-200 bg-primary-50/70 px-3 py-2 dark:border-primary-500/25 dark:bg-primary-500/10">

@@ -30,9 +30,7 @@ from __future__ import annotations
 
 from typing import Any
 
-# Mappings at/above this confidence are in the auto-accept band. The queue still
-# includes them (nothing is hidden), but the risky ones lead.
-SAFE_CONFIDENCE = 0.90
+from app.core.auto_accept import auto_accept_threshold
 
 
 def _confidence(m: dict[str, Any]) -> float:
@@ -112,13 +110,15 @@ def queue_stats(queue: list[dict[str, Any]]) -> dict[str, Any]:
     """Summary for the audit trail / UI: how the queue is shaped.
 
     ``batchable_groups`` counts groups with more than one pending member — where
-    batch accept/reject saves the most time.
+    batch accept/reject saves the most time. ``risky`` counts the members below
+    the auto-accept threshold.
     """
     groups: dict[str, int] = {}
     risky = 0
+    threshold = auto_accept_threshold()
     for m in queue:
         groups[m["group_key"]] = groups.get(m["group_key"], 0) + 1
-        if _confidence(m) < SAFE_CONFIDENCE:
+        if _confidence(m) < threshold:
             risky += 1
     return {
         "pending": len(queue),

@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import time
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -430,6 +431,7 @@ def test_reclaim_storage_prunes_stale_containers_dangling_images_and_capped_cach
         },
     ])
     monkeypatch.setattr(production_report, "docker_storage", lambda: next(snapshots))
+    monkeypatch.setattr(production_report, "deploy_lock", lambda _path: nullcontext(True))
     monkeypatch.setattr(production_report, "reclaim_orphaned_cache_volumes", lambda: [])
     monkeypatch.setattr(production_report, "run", lambda cmd, **_kw: commands.append(list(cmd)) or "")
     monkeypatch.delenv("OPS_BUILD_CACHE_KEEP_GB", raising=False)
@@ -441,6 +443,63 @@ def test_reclaim_storage_prunes_stale_containers_dangling_images_and_capped_cach
     assert ["docker", "image", "prune", "-f"] in commands
     assert ["docker", "builder", "prune", "-f", "--keep-storage=2GB"] in commands
     assert result["freed_bytes"] == 10_000
+
+
+def kb_set(suffix: str = "") -> list[str]:
+    return [f"metaharmonizer_{kind}{suffix}" for kind in ("engine_cache", "corpus_data", "hf_cache")]
+
+
+def stopped_stack(monkeypatch, volumes: list[str]) -> None:
+    """Docker lists ``volumes`` and no container references any of them."""
+    monkeypatch.setattr(
+        production_report, "run", lambda cmd, **_kw: "\n".join(volumes) if cmd[1:3] == ["volume", "ls"] else ""
+    )
+
+
+def test_cleanup_keeps_the_current_and_retained_kb_volume_sets(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    current = kb_set("_cccccccccccc")
+    (tmp_path / ".env").write_text(
+        "".join(f"{key}={name}\n" for key, name in zip(production_report.KB_KEYS, current)), encoding="utf-8"
+    )
+    kb_state = tmp_path / "kb-deploy"
+    kb_state.mkdir()
+    (kb_state / "releases").write_text("cccccccccccc\nbbbbbbbbbbbb\n", encoding="utf-8")
+    (kb_state / "previous-volumes").write_text("\n".join(kb_set()) + "\n", encoding="utf-8")
+    monkeypatch.setenv("KB_DEPLOY_STATE_DIR", str(kb_state))
+    stopped_stack(monkeypatch, [*kb_set(), *kb_set("_aaaaaaaaaaaa"), *kb_set("_bbbbbbbbbbbb"), *current])
+
+    assert production_report.reclaim_orphaned_cache_volumes() == kb_set("_aaaaaaaaaaaa")
+
+
+def test_cleanup_keeps_the_default_kb_volumes_while_env_names_none(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("JOB_MODE=queue\n", encoding="utf-8")
+    monkeypatch.setenv("KB_DEPLOY_STATE_DIR", str(tmp_path / "no-rollout-yet"))
+    stopped_stack(monkeypatch, [*kb_set(), *kb_set("_aaaaaaaaaaaa")])
+
+    assert production_report.reclaim_orphaned_cache_volumes() == kb_set("_aaaaaaaaaaaa")
+
+
+@pytest.mark.skipif(not production_report.PROC_LOCKS.exists(), reason="needs Linux /proc/locks")
+def test_reclaim_holds_the_deploy_lock_and_spares_volumes_during_a_deployment(tmp_path: Path, monkeypatch):
+    import fcntl
+
+    lock = tmp_path / "deploy.lock"
+    monkeypatch.setenv("OPS_DEPLOY_LOCK_FILE", str(lock))
+    holders: list[int | None] = []
+    monkeypatch.setattr(production_report, "docker_storage", lambda: {})
+    monkeypatch.setattr(
+        production_report, "run", lambda cmd, **_kw: holders.append(production_report.deployment_lock_owner(lock)) or ""
+    )
+    monkeypatch.setattr(production_report, "reclaim_orphaned_cache_volumes", lambda: kb_set("_aaaaaaaaaaaa"))
+
+    assert production_report.reclaim_storage()["removed_volumes"] == kb_set("_aaaaaaaaaaaa")
+    assert holders and set(holders) == {os.getpid()}
+
+    with lock.open("a") as deployment:
+        fcntl.flock(deployment, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert production_report.reclaim_storage()["removed_volumes"] == []
 
 
 def test_prune_command_skips_during_active_deployment_and_forwards_cap_flag(tmp_path: Path, monkeypatch, capsys):

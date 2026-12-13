@@ -22,6 +22,8 @@ from typing import Any, Iterator
 
 import pandas as pd
 
+from app.core.auto_accept import auto_accept_status
+
 from .types import EngineHealth
 
 logger = logging.getLogger(__name__)
@@ -33,18 +35,6 @@ def _supports_nci_ontology_kwarg(engine_cls: Any) -> bool:
         return "nci_ontology" in inspect.signature(engine_cls.__init__).parameters
     except (TypeError, ValueError):
         return False
-
-
-@lru_cache(maxsize=1)
-def _auto_accept_threshold() -> float:
-    """Confidence at/above which a mapping is auto-accepted (env-tunable per the
-    spec's auto-accept / flag-for-review bands; ``AUTO_ACCEPT_THRESHOLD``)."""
-    try:
-        from app.core.settings import settings
-
-        return float(settings.auto_accept_threshold)
-    except Exception:  # noqa: BLE001 — never fail mapping over a config read
-        return 0.9
 
 
 _INSTALL_HINT = (
@@ -428,7 +418,11 @@ class MetaHarmonizerAdapter:
         return engine_rows + fallback_rows
 
     def llm_match(
-        self, csv_path: str, raw_column: str, target_schema: str | None = None
+        self,
+        csv_path: str,
+        raw_column: str,
+        target_schema: str | None = None,
+        schema_version_path: str | None = None,
     ) -> list[dict[str, Any]]:
         if not os.getenv("GEMINI_API_KEY"):
             raise RuntimeError(
@@ -444,7 +438,7 @@ class MetaHarmonizerAdapter:
             from metaharmonizer.models.schema_mapper.matchers.stage4_matchers import (
                 LLMMatcher,
             )
-        # Suggest fields of the schema the study was mapped against.
+        # Suggest fields of the schema version the study was mapped against.
         from . import _perf
 
         effective_offline = _perf.is_nci_offline()
@@ -452,6 +446,7 @@ class MetaHarmonizerAdapter:
             engine = self._engine_for(
                 engine_path,
                 self._schema_key(target_schema),
+                schema_version_path=schema_version_path,
                 nci_offline=effective_offline,
             )
             matcher = LLMMatcher(engine)
@@ -580,10 +575,8 @@ class MetaHarmonizerAdapter:
         stage = "unmapped" if MetaHarmonizerAdapter._is_missing(stage_raw) else str(stage_raw)
         if stage == "invalid":
             status = "rejected"
-        elif confidence >= _auto_accept_threshold():
-            status = "accepted"
         else:
-            status = "pending"
+            status = auto_accept_status(confidence)
 
         method_raw = raw.get("method", "")
         method = "" if MetaHarmonizerAdapter._is_missing(method_raw) else str(method_raw)

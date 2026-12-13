@@ -67,8 +67,9 @@ One completeness contract is now checked at four boundaries:
 1. `/readyz` reports `ontology_kb=error` and returns 503 when the real engine's
    schema model, or enabled ontology path, is incomplete.
 2. Pre-body ASGI middleware rejects harmonization with 503 before FastAPI parses
-   or spools the multipart upload; the route repeats the check before
-   application persistence.
+   or spools the multipart upload when the schema model every mode needs is
+   missing; the route rejects `both` and `ontology` submissions when the
+   ontology assets are missing, before application persistence.
 3. The worker repeats the check and marks directly inserted work failed rather
    than constructing the engine.
 4. The ontology bridge checks once more before `OntoMapEngine` construction.

@@ -21,10 +21,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+import anyio
 import numpy as np
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auto_accept import auto_accept_threshold
 from app.repositories import audit as audit_repo
 from app.repositories import mappings as mappings_repo
 from app.repositories import ontology as ontology_repo
@@ -650,13 +652,18 @@ async def build_harmonized_table(
     raw_df: pd.DataFrame,
     raw_text: pd.DataFrame | None = None,
 ) -> HarmonizedTable:
-    """Load a study's mappings and confirmed rewrites, then build its table."""
+    """Load a study's mappings and confirmed rewrites, then build its table.
+
+    The pandas work (seconds for a large upload) runs in a worker thread so the
+    API's event loop keeps serving other requests."""
     mappings = await mappings_repo.get_mappings(db, study_id)
     value_rewrites = await _build_value_rewrites(db, study_id)
     separators = await _study_separators(db, study_id)
     if raw_text is None:
-        raw_text = _text_view(raw_df)
-    return harmonize_table(raw_text, raw_df, mappings, value_rewrites, separators)
+        raw_text = await anyio.to_thread.run_sync(_text_view, raw_df)
+    return await anyio.to_thread.run_sync(
+        harmonize_table, raw_text, raw_df, mappings, value_rewrites, separators
+    )
 
 
 async def export_harmonized_csv(
@@ -666,7 +673,8 @@ async def export_harmonized_csv(
     raw_text: pd.DataFrame | None = None,
 ) -> str:
     """Return the harmonized CSV text (see :func:`harmonize_table`)."""
-    return (await build_harmonized_table(db, study_id, raw_df, raw_text)).to_csv()
+    table = await build_harmonized_table(db, study_id, raw_df, raw_text)
+    return await anyio.to_thread.run_sync(table.to_csv)
 
 
 class FieldRewrites(dict[str, str]):
@@ -1025,7 +1033,23 @@ async def export_cbioportal(
     keep the uploaded text (``raw_text``) when given.
     """
     mappings = await mappings_repo.get_mappings(db, study_id)
-    specs = _clinical_column_specs(mappings, raw_df, await _study_separators(db, study_id))
+    separators = await _study_separators(db, study_id)
+    rewrites = _rewrites_by_target(await _build_value_rewrites(db, study_id))
+    return await anyio.to_thread.run_sync(
+        _clinical_tsv, mappings, separators, rewrites, raw_df, raw_text
+    )
+
+
+def _clinical_tsv(
+    mappings: list[dict[str, Any]],
+    separators: Mapping[str, str],
+    rewrites: dict[str, dict[str, str]],
+    raw_df: pd.DataFrame,
+    raw_text: pd.DataFrame | None,
+) -> str:
+    """The file :func:`export_cbioportal` returns, built from loaded data (in a
+    worker thread: it visits every cell)."""
+    specs = _clinical_column_specs(mappings, raw_df, separators)
 
     patient_src = _id_raw_source(
         mappings, raw_df, "PATIENT_ID",
@@ -1044,7 +1068,6 @@ async def export_cbioportal(
         _id_spec("SAMPLE_ID", sample_src, "Sample Identifier", "Unique sample identifier"),
         *specs,
     ]
-    rewrites = _rewrites_by_target(await _build_value_rewrites(db, study_id))
     return _write_clinical_tsv(cols, raw_df, rewrites, raw_text)
 
 
@@ -1145,14 +1168,41 @@ async def export_cbioportal_study(
     link to patients.
     """
     study = await studies_repo.get_study(db, study_id) or {}
+    mappings = await mappings_repo.get_mappings(db, study_id)
+    separators = await _study_separators(db, study_id)
+    rewrites = _rewrites_by_target(await _build_value_rewrites(db, study_id))
+    return await anyio.to_thread.run_sync(
+        _study_folder_zip,
+        study_id,
+        study,
+        mappings,
+        separators,
+        rewrites,
+        raw_df,
+        cancer_study_identifier,
+        raw_text,
+    )
+
+
+def _study_folder_zip(
+    study_id: str,
+    study: dict[str, Any],
+    mappings: list[dict[str, Any]],
+    separators: Mapping[str, str],
+    rewrites: dict[str, dict[str, str]],
+    raw_df: pd.DataFrame,
+    cancer_study_identifier: str | None,
+    raw_text: pd.DataFrame | None,
+) -> bytes:
+    """The zip :func:`export_cbioportal_study` returns, built from loaded data
+    (in a worker thread: it visits every cell, then compresses the files)."""
     identifier = cancer_study_identifier or _sanitize_id(
         study.get("name") or study_id
     ).lower()
     name = study.get("name") or study_id
     description = study.get("description") or f"Harmonized clinical data for {name}."
 
-    mappings = await mappings_repo.get_mappings(db, study_id)
-    specs = _clinical_column_specs(mappings, raw_df, await _study_separators(db, study_id))
+    specs = _clinical_column_specs(mappings, raw_df, separators)
 
     patient_src = _id_raw_source(
         mappings, raw_df, "PATIENT_ID",
@@ -1187,7 +1237,6 @@ async def export_cbioportal_study(
         else raw_df
     )
 
-    rewrites = _rewrites_by_target(await _build_value_rewrites(db, study_id))
     data_clinical_patient = _write_clinical_tsv(patient_cols, patient_df, rewrites, text_df)
     data_clinical_sample = _write_clinical_tsv(sample_cols, raw_df, rewrites, text_df)
     sample_ids = _sample_ids_for_case_list(_id_values(raw_df, text_df, sample_src))
@@ -1317,7 +1366,16 @@ async def _labeled_rows(
 
     rows: list[dict[str, Any]] = []
 
-    for m in await mappings_repo.get_mappings(db, study_id):
+    mappings = await mappings_repo.get_mappings(db, study_id)
+    # A column with few distinct values is scanned to its end: off the event loop.
+    samples = await anyio.to_thread.run_sync(
+        lambda: {
+            m["raw_column"]: _distinct_sample_values(raw_df, m["raw_column"])
+            for m in mappings
+            if m["status"] == "accepted"
+        }
+    )
+    for m in mappings:
         if m["status"] != "accepted":
             continue
         source = _infer_decision_source(m)
@@ -1330,7 +1388,7 @@ async def _labeled_rows(
             {
                 "record_type": "schema_mapping",
                 "raw_column": m["raw_column"],
-                "raw_sample_values": _distinct_sample_values(raw_df, m["raw_column"]),
+                "raw_sample_values": samples[m["raw_column"]],
                 "accepted_target": target,
                 "ontology_id": "",
                 "confidence": m.get("confidence_score") if m.get("confidence_score") is not None else "",
@@ -1398,7 +1456,7 @@ async def export_labeled_dataset(
     return buf.getvalue()
 
 
-# Global labeled dataset (G9/U16 — nightly corpus of every confirmed mapping)
+# Global labeled dataset (G9/U16 — corpus of every confirmed mapping)
 
 GLOBAL_LABELED_FIELDNAMES = ["study_id", *LABELED_FIELDNAMES]
 
@@ -1413,10 +1471,14 @@ async def _load_study_raw_df(study: dict[str, Any]) -> pd.DataFrame:
     if not key or not storage.exists(key):
         return pd.DataFrame()
     sep = "\t" if Path(key).suffix.lower() in (".tsv", ".txt") else ","
-    try:
+
+    def read() -> pd.DataFrame:
         with storage.local(key) as local_csv:
             return pd.read_csv(local_csv, sep=sep, low_memory=False)
-    except Exception:  # noqa: BLE001 — a broken file must not abort the nightly dump
+
+    try:
+        return await anyio.to_thread.run_sync(read)
+    except Exception:  # noqa: BLE001 — a broken file must not abort the corpus
         return pd.DataFrame()
 
 
@@ -1569,20 +1631,21 @@ def _sssom_actors(row: Mapping[str, Any], source: str) -> tuple[str, str]:
     """Return SSSOM 1.0 ``(author_id, reviewer_id)`` CURIEs.
 
     Distinguishes who produced the mapping (engine vs. curator/rule) from the
-    human reviewer who confirmed or overrode it, using the real user ID when
-    recorded on the mapping row.
+    human reviewer who confirmed or overrode it. Only human decisions name a
+    reviewer: the recorded user (``reviewed_by_id``), else ``mh_actor:curator``
+    when none was recorded. Rule- and engine-applied rows have no reviewer.
     """
-    reviewed_by = row.get("reviewed_by")
+    reviewed_by = row.get("reviewed_by_id")
     reviewer_curie = (
         f"mh_actor:user_{_sssom_slug(str(reviewed_by))}"
         if reviewed_by is not None and str(reviewed_by).strip()
-        else ("mh_actor:curator" if source == "human" else "")
+        else "mh_actor:curator"
     )
     if source == "human":
-        return (reviewer_curie or "mh_actor:curator", reviewer_curie or "mh_actor:curator")
+        return (reviewer_curie, reviewer_curie)
     if source in ("personal_rule", "shared_rule"):
-        return (f"mh_actor:{_sssom_slug(source)}", reviewer_curie)
-    return ("mh_actor:metaharmonizer_engine", reviewer_curie)
+        return (f"mh_actor:{_sssom_slug(source)}", "")
+    return ("mh_actor:metaharmonizer_engine", "")
 
 
 def build_sssom_tsv(
@@ -1605,6 +1668,7 @@ def build_sssom_tsv(
     generate and validate SSSOM exports identically.
     """
     allowed_statuses = {"accepted", "pending"} if include_pending else {"accepted"}
+    exact_match_from = auto_accept_threshold()
     safe_study = _sssom_slug(study_id)
     schema_key = (target_schema or "default").strip().lower()
     schema_ver_clean = _sssom_clean(schema_version) or f"{schema_key}:default"
@@ -1628,7 +1692,7 @@ def build_sssom_tsv(
         conf_str = "" if conf is None else f"{float(conf):.4f}"
         predicate = (
             "skos:exactMatch"
-            if status == "accepted" or (conf is not None and float(conf) >= 0.9)
+            if status == "accepted" or (conf is not None and float(conf) >= exact_match_from)
             else "skos:closeMatch"
         )
         justification = _sssom_schema_justification(
@@ -1688,7 +1752,7 @@ def build_sssom_tsv(
         conf_str = "" if conf is None else f"{float(conf):.4f}"
         predicate = (
             "skos:exactMatch"
-            if status == "accepted" or (conf is not None and float(conf) >= 0.9)
+            if status == "accepted" or (conf is not None and float(conf) >= exact_match_from)
             else "skos:closeMatch"
         )
         justification = _sssom_ontology_justification(source, conf)
@@ -1825,8 +1889,9 @@ async def linkml_check(
     from app.services import linkml_gate
 
     tsv = await export_cbioportal(db, study_id, raw_df, raw_text)
-    columns = _parse_clinical_columns(tsv)
-    violations = linkml_gate.validate_clinical_columns(columns)
+    violations = await anyio.to_thread.run_sync(
+        lambda: linkml_gate.validate_clinical_columns(_parse_clinical_columns(tsv))
+    )
     return {"ok": not violations, "violations": violations}
 
 

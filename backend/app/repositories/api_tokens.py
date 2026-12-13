@@ -52,3 +52,14 @@ async def revoke(db: AsyncSession, *, user_id: int, token_id: int) -> bool:
     )
     result = await db.execute(stmt)
     return result.rowcount > 0
+
+
+async def revoke_all_for_user(db: AsyncSession, user_id: int) -> int:
+    """Revoke every live token for a user (password reset, force sign-out)."""
+    stmt = (
+        update(ApiToken)
+        .where(ApiToken.user_id == user_id, ApiToken.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(timezone.utc))
+    )
+    result = await db.execute(stmt)
+    return result.rowcount

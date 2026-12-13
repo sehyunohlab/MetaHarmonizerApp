@@ -38,7 +38,8 @@ interface AuthContextValue {
     setUser: (u: User | null) => void;
     /** Start a real, isolated ephemeral no-account guest session (24h TTL). */
     startGuestSession: () => Promise<User>;
-    /** Leave guest mode (clears the guest session cookie before login/register). */
+    /** Leave guest mode; the server deletes the guest's studies. Rejects, and
+     *  stays signed in as the guest, if that request fails. */
     exitGuest: () => Promise<void>;
     /** Ask to be promoted from curator to admin (an admin approves). */
     requestAdmin: () => Promise<void>;
@@ -84,13 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 return res.user;
             },
             exitGuest: async () => {
-                if (user?.is_anonymous) {
-                    try {
-                        await apiLogout();
-                    } catch (err) {
-                        console.warn('Guest logout request failed while switching accounts:', err);
-                    }
-                }
+                if (user?.is_anonymous) await apiLogout();
                 setUser(null);
             },
             hasRole: (minimum) => {

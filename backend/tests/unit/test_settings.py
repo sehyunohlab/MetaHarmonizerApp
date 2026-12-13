@@ -2,10 +2,28 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
-from app.core.settings import Settings
+from app.core.settings import JOB_FAILURE_MARGIN_SEC, Settings
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _jwt_secrets_published_in_repo() -> set[str]:
+    """Every literal JWT_SECRET in the example env files, the dev override, scripts and CI."""
+    files = [
+        REPO_ROOT / ".env.example",
+        REPO_ROOT / ".env.public.example",
+        REPO_ROOT / "docker-compose.override.yml",
+        REPO_ROOT / "scripts" / "run_dashboard.ps1",
+        *(REPO_ROOT / ".github" / "workflows").glob("*.yml"),
+    ]
+    value = re.compile(r"JWT_SECRET\s*[:=]\s*[\"']?([^\s\"'#$]{32,})")
+    return {found for path in files for found in value.findall(path.read_text(encoding="utf-8"))}
 
 
 def test_short_jwt_secret_rejected_in_jwt_mode():
@@ -31,6 +49,23 @@ def test_default_jwt_secret_rejected_in_jwt_mode():
                  jwt_secret="change-me-in-prod-min-32-bytes-long-string")
 
 
+@pytest.mark.parametrize(
+    "deployment", [{"app_base_url": "https://harmonizer.example.org"}, {"cookie_secure": True}]
+)
+def test_jwt_secrets_published_in_the_repo_are_rejected_when_production_like(deployment):
+    published = _jwt_secrets_published_in_repo()
+    assert len(published) >= 4  # the scan still finds the example, override and CI values
+    for secret in published:
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, jwt_secret=secret, **deployment)
+
+
+def test_published_jwt_secrets_still_boot_local_http_instances():
+    for secret in _jwt_secrets_published_in_repo() - {"change-me-in-prod-min-32-bytes-long-string"}:
+        s = Settings(_env_file=None, jwt_secret=secret, app_base_url="http://localhost:5173")
+        assert s.jwt_secret == secret
+
+
 def test_cookie_secure_auto_enabled_on_https():
     s = Settings(_env_file=None, jwt_secret="x" * 32,
                  app_base_url="https://harmonizer.example.org", cookie_secure=False)
@@ -46,6 +81,15 @@ def test_cookie_secure_stays_off_on_http():
 def test_llm_threshold_out_of_range_rejected():
     with pytest.raises(ValidationError):
         Settings(_env_file=None, jwt_secret="x" * 32, llm_threshold=1.5)
+
+
+def test_hard_job_timeout_must_leave_room_for_a_clean_failure():
+    with pytest.raises(ValidationError, match="JOB_HARD_TIMEOUT_SEC"):
+        Settings(
+            _env_file=None,
+            jwt_secret="x" * 32,
+            job_hard_timeout_sec=JOB_FAILURE_MARGIN_SEC,
+        )
 
 
 def test_cors_and_domain_helpers_parse_csv():

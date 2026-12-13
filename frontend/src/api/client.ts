@@ -31,6 +31,8 @@ export interface ServerConfig {
     auth_mode?: 'jwt' | 'none';
     /** True only when the server has an LLM (Gemini) API key configured. */
     llm_enabled: boolean;
+    /** Confidence at/above which the server auto-accepts a mapping (AUTO_ACCEPT_THRESHOLD). */
+    auto_accept_threshold?: number;
     /** True when outbound NCI EVS REST lookups are disabled server-wide. */
     nci_offline_only?: boolean;
     /** True only when external Stage-2 NCI EVS web lookups are actively enabled on the server. */
@@ -94,7 +96,7 @@ export type HarmonizeMode = 'both' | 'schema' | 'ontology';
 export interface HarmonizeOptions {
     /** Which mappers to run. Default 'both'. */
     mode?: HarmonizeMode;
-    /** Registered target-schema version to map against. Omit for current. */
+    /** Registered target-schema version to map against; must belong to `targetSchema` when both are set. Omit for current. */
     schemaVersionId?: number;
     /** Engine target schema to map into (GDC / cBioPortal / cMD / …). */
     targetSchema?: string;
@@ -140,7 +142,7 @@ export async function uploadAndHarmonize(
         form.append('schema_version_id', String(opts.schemaVersionId));
     if (opts.targetSchema) form.append('target_schema', opts.targetSchema);
     if (opts.ontologyColumns?.length)
-        form.append('ontology_columns', opts.ontologyColumns.join(','));
+        form.append('ontology_columns', JSON.stringify(opts.ontologyColumns));
     if (opts.noEgress) form.append('no_egress', 'true');
     return request<HarmonizeAccepted>(`${BASE}/harmonize`, {
         method: 'POST',
@@ -267,14 +269,17 @@ export async function getOntologyMappings(
 }
 
 /** Batch-suggest ontology terms for a study's unmatched values in one request.
- * Returns a map of mapping id → best candidate term/id/score. */
-export async function suggestOntologyTerms(
-    studyId: string,
-): Promise<Record<string, { term: string; ontology_id: string; score: number }>> {
+ * Returns a map of mapping id → best candidate term/id/score, and how many
+ * rarer values the server left unchecked (it checks the most frequent first). */
+export async function suggestOntologyTerms(studyId: string): Promise<{
+    suggestions: Record<string, { term: string; ontology_id: string; score: number }>;
+    unchecked: number;
+}> {
     const res = await request<{
         suggestions: Record<string, { term: string; ontology_id: string; score: number }>;
+        unchecked?: number;
     }>(`${BASE}/ontology/suggest/${studyId}`, { method: 'POST' });
-    return res.suggestions ?? {};
+    return { suggestions: res.suggestions ?? {}, unchecked: res.unchecked ?? 0 };
 }
 
 export async function acceptOntologyMapping(id: number, remember = true): Promise<OntologyMapping> {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { bootstrapSession } from './auth';
+import { bootstrapSession, logout } from './auth';
 import {
   ApiError,
   apiFetch,
@@ -105,9 +105,41 @@ describe('apiFetch', () => {
     await expect(apiFetch('/harmonize')).rejects.toMatchObject({ status: 422, message: 'bad input' });
   });
 
+  it('explains a bare 413 from the body-size limit', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response('Content Too Large', { status: 413 })),
+    );
+    await expect(apiFetch('/harmonize', { method: 'POST' })).rejects.toMatchObject({
+      status: 413,
+      code: 'HTTP_413',
+      message: 'The upload is too large.',
+    });
+  });
+
   it('returns undefined for 204 No Content', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
     await expect(apiFetch('/auth/logout', { method: 'POST' })).resolves.toBeUndefined();
+  });
+});
+
+describe('logout', () => {
+  // A guest's studies are deleted by this request, so a failed call must not
+  // look like a sign-out: the session stays usable and the caller sees the error.
+  it('keeps the session when the server could not sign out', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    setAccessToken('guest-token');
+
+    await expect(logout()).rejects.toThrow('Failed to fetch');
+    expect(getAccessToken()).toBe('guest-token');
+  });
+
+  it('clears the session once the server signed out', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
+    setAccessToken('guest-token');
+
+    await logout();
+    expect(getAccessToken()).toBeNull();
   });
 });
 

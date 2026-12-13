@@ -28,6 +28,7 @@ import StatusBadge from '../components/StatusBadge';
 import PageHeader from '../components/ui/PageHeader';
 import { Card, CardBody } from '../components/ui/Card';
 import Button from '../components/ui/Button';
+import { ErrorState } from '../components/ui/Feedback';
 
 const SchemaCompareModal = lazy(() => import('../components/SchemaCompareModal'));
 import {
@@ -76,7 +77,7 @@ export default function UploadPage() {
   const [schemaGuideOpen, setSchemaGuideOpen] = useState(false);
   const [studySearch, setStudySearch] = useState('');
 
-  const { data: studies } = useStudies();
+  const { data: studies, isError: studiesFailed, error: studiesError, refetch: refetchStudies } = useStudies();
   const { data: engineSchemas } = useQuery({
     queryKey: ['engine-target-schemas'],
     queryFn: listEngineTargetSchemas,
@@ -169,7 +170,6 @@ export default function UploadPage() {
         rowCount: res.row_count,
         columnCount: res.column_count,
       });
-      toast.success(`Harmonizing ${res.study_name} — progress shows below.`);
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : 'Upload failed';
       setError(msg);
@@ -185,7 +185,7 @@ export default function UploadPage() {
     try {
       const res = await runPublicSample(sample.id, {
         mode: 'both',
-        targetSchema: sample.target_schema,
+        targetSchema: selectedSchemaKey || undefined,
         noEgress: effectiveNoEgress,
       });
       setCurrentStudyId(res.study_id);
@@ -196,7 +196,6 @@ export default function UploadPage() {
         rowCount: res.row_count,
         columnCount: res.column_count,
       });
-      toast.success(`Harmonizing sample "${sample.name}" — progress shows below.`);
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : 'Could not run sample dataset';
       setError(msg);
@@ -313,7 +312,7 @@ export default function UploadPage() {
               <CardBody className="flex items-start gap-3 p-3.5">
                 <AlertCircle className="mt-0.5 h-5 w-5 text-rose-600 dark:text-rose-400" />
                 <div>
-                  <h3 className="text-sm font-semibold text-rose-900 dark:text-rose-200">Harmonization failed</h3>
+                  <h3 className="text-sm font-semibold text-rose-900 dark:text-rose-200">Couldn't start harmonization</h3>
                   <p className="mt-0.5 text-sm text-rose-700 dark:text-rose-300">{error}</p>
                 </div>
               </CardBody>
@@ -586,7 +585,7 @@ export default function UploadPage() {
               <CardBody className="flex items-start gap-3 p-4">
                 <AlertCircle className="mt-0.5 h-5 w-5 text-rose-600 dark:text-rose-400" />
                 <div>
-                  <h3 className="text-sm font-semibold text-rose-900 dark:text-rose-200">Harmonization failed</h3>
+                  <h3 className="text-sm font-semibold text-rose-900 dark:text-rose-200">Couldn't start harmonization</h3>
                   <p className="mt-0.5 text-sm text-rose-700 dark:text-rose-300">{error}</p>
                 </div>
               </CardBody>
@@ -596,7 +595,9 @@ export default function UploadPage() {
           {/* Full-width Your Studies Worklist */}
           <Card>
             <CardBody className="p-4">
-              {(studies?.length ?? 0) === 0 ? (
+              {studiesFailed && !studies ? (
+                <ErrorState title="Couldn't load your studies" error={studiesError} onRetry={() => refetchStudies()} />
+              ) : (studies?.length ?? 0) === 0 ? (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
                     <FolderOpen className="h-4 w-4 text-slate-400" />

@@ -94,7 +94,14 @@ async def _load_raw_frames(
     key = study.get("file_path")
     storage = get_storage()
     if not key or not storage.exists(key):
-        raise HTTPException(status_code=404, detail="Original data file not found")
+        raise HTTPException(
+            status_code=410,
+            detail=(
+                "This study's original upload is no longer stored (data retention may "
+                "have removed it), so it can't be exported. Re-upload the file to "
+                "harmonize it again."
+            ),
+        )
 
     suffix = Path(key).suffix.lower()
     sep = "\t" if suffix in (".tsv", ".txt") else ","

@@ -21,6 +21,23 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # The value shipped in .env.example — rejected at boot so a real deployment can
 # never run with a publicly-known signing key.
 _PLACEHOLDER_JWT_SECRET = "change-me-in-prod-min-32-bytes-long-string"
+# Every other JWT secret published in this repository (.env.public.example, the
+# dev compose override and run_dashboard.ps1, CI). Anyone could sign tokens with
+# them, so an internet-facing deployment refuses them too.
+_PUBLISHED_JWT_SECRETS = frozenset(
+    {
+        "CHANGE_ME_AT_LEAST_32_BYTES_LONG_RANDOM",
+        "dev-secret-key-at-least-32-bytes-long-please",
+        "test-secret-key-at-least-32-bytes-long!!",
+        "ci-smoke-secret-key-at-least-32-bytes-long!!",
+        "ci-external-db-secret-key-at-least-32-bytes!!",
+        "ci-production-config-secret-at-least-32-bytes",
+    }
+)
+
+# A harmonize job fails itself this many seconds before arq's hard timeout
+# (JOB_HARD_TIMEOUT_SEC) cancels it, leaving time to record the failure.
+JOB_FAILURE_MARGIN_SEC = 60
 
 
 class Settings(BaseSettings):
@@ -63,8 +80,10 @@ class Settings(BaseSettings):
     # inline: run harmonize in a thread off the request path (dev — just uvicorn).
     # queue : enqueue to arq workers for horizontal scale (production).
     job_mode: Literal["inline", "queue"] = "inline"
-    job_soft_timeout_sec: int = 300   # 5 min — graceful
-    job_hard_timeout_sec: int = 900   # 15 min — worker killed
+    # Whole-job limit: arq cancels the job task here, and the job fails itself
+    # cleanly JOB_FAILURE_MARGIN_SEC earlier. Neither stops the engine thread
+    # (Python threads cannot be killed); it finishes in the background.
+    job_hard_timeout_sec: int = 900   # 15 min — arq cancels the job
     job_max_attempts: int = 3
     job_retry_delay_sec: int = 30
     # Measured safe real-ML concurrency per worker process. Scale worker
@@ -100,6 +119,10 @@ class Settings(BaseSettings):
     app_base_url: str = "http://localhost:5173"
     email_verify_ttl_min: int = 24 * 60  # 24h
     password_reset_ttl_min: int = 30
+    # Reset / verification-resend emails one address may receive per hour, sent
+    # at most one per 3600/N seconds; refused requests don't extend the wait, so
+    # a caller can neither flood nor block an inbox (0 = no cap).
+    emails_per_recipient_per_hour: int = 5
     # Set true in production (HTTPS) so the refresh cookie is Secure-only.
     cookie_secure: bool = False
     # Lock an account after this many consecutive failed logins.
@@ -148,8 +171,10 @@ class Settings(BaseSettings):
     max_upload_rows: int = 0
 
     # ── Data retention (spec §6.8) ──────────────────────────────────────────
+    # A study's upload is deleted only with the study. Files in the local upload
+    # folder that no study references (failed deletes, aborted uploads, s3://
+    # staging leftovers) are swept after this many days; 0 disables the sweep.
     retention_uploads_days: int = 90
-    retention_exports_days: int = 30
     retention_revoked_sessions_days: int = 90
     # Never-completed ("idle") studies are deleted this many days after upload —
     # DB rows + cascade children + the uploaded source file. 0 disables the sweep.
@@ -221,12 +246,32 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _reject_published_jwt_secret(self):
+        if self.is_production_like and self.jwt_secret in _PUBLISHED_JWT_SECRETS:
+            raise ValueError(
+                "JWT_SECRET is a value published in the repository, so anyone could sign "
+                "tokens with it. An internet-facing deployment (https APP_BASE_URL / "
+                "COOKIE_SECURE set) needs a strong random value "
+                "(e.g. `python -c \"import secrets;print(secrets.token_urlsafe(48))\"`)."
+            )
+        return self
+
+    @model_validator(mode="after")
     def _propagate_gemini_key(self):
         # The engine's LLM client and the adapter read GEMINI_API_KEY from the
         # process env. Mirror a key supplied via .env so LLM detection is
         # consistent everywhere; absent -> every LLM feature stays disabled.
         if self.gemini_api_key and not os.getenv("GEMINI_API_KEY"):
             os.environ["GEMINI_API_KEY"] = self.gemini_api_key
+        return self
+
+    @model_validator(mode="after")
+    def _hard_timeout_above_failure_margin(self):
+        # Jobs fail themselves JOB_FAILURE_MARGIN_SEC before the hard timeout.
+        if self.job_hard_timeout_sec <= JOB_FAILURE_MARGIN_SEC:
+            raise ValueError(
+                f"JOB_HARD_TIMEOUT_SEC must be greater than {JOB_FAILURE_MARGIN_SEC}"
+            )
         return self
 
     @property

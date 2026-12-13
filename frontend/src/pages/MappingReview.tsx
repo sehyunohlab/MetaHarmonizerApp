@@ -1,6 +1,7 @@
 import { Table2 } from 'lucide-react';
 import StudyPicker from '../components/StudyPicker';
 import StudyGate, { isStudyReady } from '../components/StudyGate';
+import { ErrorState } from '../components/ui/Feedback';
 import { EditMappingDialog } from './mapping-review/EditMappingDialog';
 import { KeyboardHint } from './mapping-review/KeyboardHint';
 import { MappingFilters } from './mapping-review/MappingFilters';
@@ -20,8 +21,6 @@ export default function MappingReview() {
         title="Mapping review"
         description="Pick a study to review and curate column mappings."
         icon={<Table2 className="h-6 w-6" />}
-        studies={review.studies}
-        loading={review.studiesLoading}
         basePath="/review"
       />
     );
@@ -31,6 +30,10 @@ export default function MappingReview() {
   // empty table (auto-resolves to the real page once processing completes).
   if (review.selectedStudy && !isStudyReady(review.selectedStudy.status)) {
     return <StudyGate study={review.selectedStudy} title="Mapping review" icon={<Table2 className="h-6 w-6" />} />;
+  }
+
+  if (review.loadError) {
+    return <ErrorState title="Couldn't load the schema mappings" error={review.loadError} onRetry={review.reload} />;
   }
 
   return (

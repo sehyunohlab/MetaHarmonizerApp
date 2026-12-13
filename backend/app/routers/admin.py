@@ -15,13 +15,15 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+import anyio
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.email import send_account_approved_email, send_account_rejected_email
-from app.core.errors import ForbiddenError, NotFoundError
+from app.core.errors import ForbiddenError, NotFoundError, ValidationError
 from app.db.models import SchemaVersion, User
 from app.db.session import get_db
+from app.repositories import api_tokens as api_tokens_repo
 from app.repositories import audit as audit_repo
 from app.repositories import learned_decisions as ld_repo
 from app.repositories import schema_versions as schema_repo
@@ -230,11 +232,13 @@ async def force_logout(
     admin: User = Depends(require_role("admin")),
     db: AsyncSession = Depends(get_db),
 ):
-    """Revoke every active session for a user (force sign-out everywhere)."""
+    """Revoke every active session and personal API token for a user (force
+    sign-out everywhere)."""
     user = await users_repo.get_by_id(db, user_id)
     if not user:
         raise NotFoundError("User not found.")
     await sessions_repo.revoke_all_for_user(db, user_id)
+    await api_tokens_repo.revoke_all_for_user(db, user_id)
     await audit_repo.add_audit_entry(
         db,
         study_id=None,
@@ -320,12 +324,36 @@ async def get_schema_aliases(_admin: User = Depends(require_role("admin"))) -> d
         return {"present": False, "alias_count": 0, "field_count": 0}
     import pandas as pd
 
-    df = pd.read_csv(ALIAS_FILE)
+    df = await anyio.to_thread.run_sync(pd.read_csv, ALIAS_FILE)
     return {
         "present": True,
         "alias_count": int(len(df)),
         "field_count": int(df["field_name"].nunique()) if "field_name" in df else 0,
     }
+
+
+def _alias_rows(raw: bytes) -> list[tuple[str, str]]:
+    """``(alias, field)`` pairs from an uploaded two-column field/aliases CSV."""
+    import pandas as pd
+
+    try:
+        df = pd.read_csv(io.BytesIO(raw))
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Could not parse CSV: {exc}")
+    if df.shape[1] < 2:
+        raise HTTPException(status_code=422, detail="Expected two columns: field, aliases.")
+
+    field_col, alias_col = df.columns[0], df.columns[1]
+    rows: list[tuple[str, str]] = []
+    for _, r in df.iterrows():
+        field = str(r[field_col]).strip()
+        if not field or field.lower() == "nan":
+            continue
+        for alias in re.split(r"[,|;]", str(r[alias_col] or "")):
+            alias = alias.strip()
+            if alias and alias.lower() != "nan":
+                rows.append((alias, field))
+    return rows
 
 
 @router.post("/schema-aliases", status_code=201)
@@ -344,23 +372,7 @@ async def upload_schema_aliases(
     import pandas as pd
 
     raw = await file.read()
-    try:
-        df = pd.read_csv(io.BytesIO(raw))
-    except Exception as exc:
-        raise HTTPException(status_code=422, detail=f"Could not parse CSV: {exc}")
-    if df.shape[1] < 2:
-        raise HTTPException(status_code=422, detail="Expected two columns: field, aliases.")
-
-    field_col, alias_col = df.columns[0], df.columns[1]
-    rows: list[tuple[str, str]] = []
-    for _, r in df.iterrows():
-        field = str(r[field_col]).strip()
-        if not field or field.lower() == "nan":
-            continue
-        for alias in re.split(r"[,|;]", str(r[alias_col] or "")):
-            alias = alias.strip()
-            if alias and alias.lower() != "nan":
-                rows.append((alias, field))
+    rows = await anyio.to_thread.run_sync(_alias_rows, raw)
     if not rows:
         raise HTTPException(status_code=422, detail="No aliases found in the file.")
 
@@ -506,7 +518,9 @@ async def diff_schema_versions(
     if not new.source_path or not Path(new.source_path).exists():
         raise HTTPException(status_code=404, detail=f"Source CSV missing for version '{new.label}'.")
 
-    result = schema_diff.diff_csv_files(old.source_path, new.source_path)
+    result = await anyio.to_thread.run_sync(
+        schema_diff.diff_csv_files, old.source_path, new.source_path
+    )
     return {
         "from": {"id": old.id, "label": old.label},
         "to": {"id": new.id, "label": new.label},
@@ -570,6 +584,22 @@ async def promote_learned_decision(
     return {"promoted": row}
 
 
+def _promotion_conflicts(candidates: list[PromoteRequest]) -> list[dict[str, str]]:
+    """Sources a batch would promote to more than one rule; each promotion
+    overwrites the previous one, so the last candidate would silently win."""
+    outcomes: dict[tuple[str, str, str], set[tuple]] = {}
+    for c in candidates:
+        source = (c.kind, ld_repo.normalize_target_schema(c.target_schema), c.source_key)
+        outcomes.setdefault(source, set()).add(
+            (c.decision, c.target_field, c.target_term, c.target_id)
+        )
+    return [
+        {"kind": kind, "target_schema": target_schema, "source_key": source_key}
+        for (kind, target_schema, source_key), seen in outcomes.items()
+        if len(seen) > 1
+    ]
+
+
 @router.post("/learned-decisions/review")
 async def review_learned_decisions(
     body: ReviewLearnedRequest,
@@ -578,6 +608,16 @@ async def review_learned_decisions(
 ) -> dict:
     if not body.candidates or len(body.candidates) > 100:
         raise HTTPException(status_code=422, detail="Select between 1 and 100 candidates.")
+    if body.action == "promote" and (conflicts := _promotion_conflicts(body.candidates)):
+        sources = "; ".join(
+            f"{c['kind']} '{c['source_key']}' ({c['target_schema'] or 'default'})"
+            for c in conflicts
+        )
+        raise ValidationError(
+            f"Selected candidates disagree on the same source: {sources}. "
+            "Promote one candidate per source.",
+            details={"conflicts": conflicts},
+        )
 
     reviewed = []
     for candidate in body.candidates:
