@@ -9,7 +9,6 @@ import pandas as pd
 
 from app.core.auto_accept import auto_accept_status
 from app.core.settings import settings
-from app.core.storage import get_storage
 from app.repositories import learned_decisions as learned_repo
 from app.services import schema_catalog
 from app.services.harmonizer import dictionary_fingerprint, supports_ontology_mapping
@@ -105,25 +104,11 @@ def column_value_fingerprint(series: pd.Series) -> str:
     ).hexdigest()[:16]
 
 
-def read_columns(file_key: str, suffix: str) -> list[str]:
-    sep = "\t" if suffix in (".tsv", ".txt") else ","
-    with get_storage().local(file_key) as local_csv:
-        return list(pd.read_csv(local_csv, sep=sep, nrows=0).columns)
-
-
 def column_signatures_from_df(df: pd.DataFrame) -> tuple[list[str], dict[str, str]]:
     """Compute column list and per-column cell-value fingerprints from a loaded DataFrame."""
     columns = list(df.columns)
     fingerprints = {col: column_value_fingerprint(df[col]) for col in columns}
     return columns, fingerprints
-
-
-def read_column_signatures(file_key: str, suffix: str) -> tuple[list[str], dict[str, str]]:
-    """Read columns and per-column cell-value fingerprints from a stored table."""
-    sep = "\t" if suffix in (".tsv", ".txt") else ","
-    with get_storage().local(file_key) as local_csv:
-        df = pd.read_csv(local_csv, sep=sep, dtype=str, keep_default_na=True)
-    return column_signatures_from_df(df)
 
 
 def _schema_cache_key(column: str, value_fingerprints: dict[str, str] | None = None) -> str:
@@ -204,19 +189,6 @@ def ontology_inputs_from_df(
             key = learned_repo.ontology_key(field_name, raw_value)
             inputs.setdefault(key, []).append(pair)
     return inputs
-
-
-def ontology_inputs(
-    file_key: str,
-    suffix: str,
-    schema_rows: list[dict],
-    ontology_columns: list[str] | None,
-    target_schema: str | None = None,
-) -> dict[str, list[tuple[str, str]]]:
-    sep = "\t" if suffix in (".tsv", ".txt") else ","
-    with get_storage().local(file_key) as local_csv:
-        raw_df = pd.read_csv(local_csv, sep=sep, low_memory=False)
-    return ontology_inputs_from_df(raw_df, schema_rows, ontology_columns, target_schema)
 
 
 def hydrate_ontology(
