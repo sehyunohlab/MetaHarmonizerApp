@@ -159,8 +159,8 @@ look-alike columns together. Clicking a sortable header cycles through
 descending, ascending, and back to smart order. Missing values remain last.
 
 Use the row checkboxes or a look-alike group control to select several pending
-rows, then choose **Accept selected** or **Reject selected**. Batch actions
-leave the view on **Pending**.
+rows, then choose **Accept selected** or **Reject selected** (which asks you to
+confirm first). Batch actions leave the view on **Pending**.
 
 Keyboard shortcuts:
 

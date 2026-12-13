@@ -26,7 +26,8 @@ Lists every account with its role, status, and last activity.
   an account arrives pending depends on `ALLOWED_EMAIL_DOMAINS`: a matching
   domain is auto-approved, anything else waits here. See
   [DEPLOY.md](../DEPLOY.md) for setting that value.
-- **Change role** — moves an account between `curator` and `admin`.
+- **Change role** — moves an account between `curator` and `admin`, after you
+  confirm the change.
 - **Approve admin / Reject admin** — a second administrator must confirm a
   promotion to `admin`. This is deliberate: it means one compromised account
   cannot quietly grant itself full control.
@@ -51,13 +52,15 @@ existing accounts — deactivate those individually.
 A schema version is the target vocabulary studies are mapped onto. Each study
 records the version it used, so results stay reproducible after an update.
 
-- **Upload** a new version to register it without affecting anyone.
+- **Upload & promote** registers a new version and makes it the default for new
+  studies.
 - **Diff** compares two versions and shows added, removed, and changed fields.
   Read this before promoting; a removed field silently changes what future
   studies can map to.
-- **Promote** makes a version the default for new studies. Existing studies
-  keep the version they were mapped with.
+- **Make current** makes another version the default for new studies. Existing
+  studies keep the version they were mapped with.
 
+The console asks you to confirm before a version becomes the default.
 Promotion affects only new runs. Re-mapping an existing study against a newer
 version means running it again.
 
@@ -97,7 +100,8 @@ future studies.
 
 Promotion is intentionally manual. A rule that is popular is not automatically
 correct, and promoting one changes results for every curator, so review the
-agreement count before promoting.
+agreement count before promoting. The console asks you to confirm each
+promotion.
 
 ## 5. Federation
 

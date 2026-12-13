@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import { Ban, CheckCircle2, LogOut, MailWarning, ShieldCheck, Users, X } from 'lucide-react';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -18,7 +20,6 @@ type UsersAccessSectionProps = {
   loadError: unknown;
   onRetry: () => void;
   currentUserId?: number;
-  rolePending: boolean;
   activePendingId?: number;
   logoutPendingId?: number;
   approveAdminPendingId?: number;
@@ -43,7 +44,6 @@ export function UsersAccessSection({
   loadError,
   onRetry,
   currentUserId,
-  rolePending,
   activePendingId,
   logoutPendingId,
   approveAdminPendingId,
@@ -58,6 +58,10 @@ export function UsersAccessSection({
   onApproveAccount,
   onRejectAccount,
 }: UsersAccessSectionProps) {
+  // A role change waits for confirmation: on Windows, arrow keys on a closed
+  // select fire onChange, so one stray key would otherwise change a role.
+  const [roleChange, setRoleChange] = useState<{ user: User; role: Role } | null>(null);
+  const toAdmin = roleChange?.role === 'admin';
   return (
     <>
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -202,8 +206,8 @@ export function UsersAccessSection({
                         <select
                           aria-label={`Role for ${u.name || u.email}`}
                           value={u.role}
-                          disabled={isSelf || rolePending}
-                          onChange={(e) => onSetRole(u.id, e.target.value as Role)}
+                          disabled={isSelf}
+                          onChange={(e) => setRoleChange({ user: u, role: e.target.value as Role })}
                           className="field w-auto! py-1.5! text-xs disabled:opacity-60"
                         >
                           {ROLES.map((r) => (
@@ -264,6 +268,22 @@ export function UsersAccessSection({
           </div>
         )}
       </Card>
+
+      <ConfirmDialog
+        open={roleChange !== null}
+        title={`Make ${roleChange?.user.name || roleChange?.user.email} ${toAdmin ? 'an admin' : 'a curator'}?`}
+        description={
+          toAdmin
+            ? 'Admins can use this console to manage users, roles, schema versions, aliases and shared rules.'
+            : 'They will lose access to this admin console.'
+        }
+        confirmLabel={toAdmin ? 'Make admin' : 'Make curator'}
+        onConfirm={() => {
+          if (roleChange) onSetRole(roleChange.user.id, roleChange.role);
+          setRoleChange(null);
+        }}
+        onCancel={() => setRoleChange(null)}
+      />
     </>
   );
 }

@@ -147,7 +147,6 @@ export default function AdminPage() {
           loadError={users.data ? null : users.error}
           onRetry={() => users.refetch()}
           currentUserId={me?.id}
-          rolePending={roleM.isPending}
           activePendingId={activeM.isPending ? activeM.variables?.id : undefined}
           logoutPendingId={logoutM.isPending ? logoutM.variables : undefined}
           approveAdminPendingId={approveM.isPending ? approveM.variables : undefined}
