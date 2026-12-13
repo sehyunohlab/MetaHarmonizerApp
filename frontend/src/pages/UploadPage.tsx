@@ -682,7 +682,7 @@ export default function UploadPage() {
                             >
                               {study.name}
                             </Link>
-                            <p className="text-xs text-slate-400 dark:text-slate-500">
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
                               {pluralize(study.row_count, 'row')} · {pluralize(study.column_count, 'column')}
                             </p>
                           </div>
