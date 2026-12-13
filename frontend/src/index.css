@@ -333,6 +333,14 @@
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
     color-scheme: light;
+    /* Keep focused or scrolled-to content clear of the sticky header and footer. */
+    scroll-padding-top: 6.5rem;
+    scroll-padding-bottom: 3rem;
+  }
+  @media (min-width: 64rem) {
+    html {
+      scroll-padding-top: 5rem;
+    }
   }
   html.dark {
     color-scheme: dark;

@@ -49,6 +49,7 @@ import { COMPACT_PREVIEW_ROWS, compactPreviewRows } from '../lib/previewRows';
 import PhiUploadConsentDialog from '../components/PhiUploadConsentDialog';
 import { hasRememberedPhiConsent, rememberPhiConsent } from '../lib/uploadConsent';
 import { handleRovingKey } from '../lib/rovingFocus';
+import { nextJobAnnouncement } from '../lib/jobPresentation';
 import type { PublicSample } from '../api/types';
 
 type UploadState = 'idle' | 'uploading' | 'error';
@@ -107,6 +108,9 @@ export default function UploadPage() {
     () => (currentStudyId ? jobs.find((j) => j.studyId === currentStudyId) ?? null : null),
     [currentStudyId, jobs],
   );
+  // Seeded from the current jobs so opening the page announces nothing.
+  const [jobAnnouncement, setJobAnnouncement] = useState(() => nextJobAnnouncement(jobs, null));
+  useEffect(() => setJobAnnouncement((prev) => nextJobAnnouncement(jobs, prev)), [jobs]);
   const recentStudies = useMemo(() => {
     const list = studies ?? [];
     const q = studySearch.trim().toLowerCase();
@@ -233,6 +237,8 @@ export default function UploadPage() {
         icon={<Upload className="h-6 w-6" />}
       />
 
+      <p role="status" className="sr-only">{jobAnnouncement?.text}</p>
+
       <PhiUploadConsentDialog
         open={pendingFile !== null}
         remember={rememberConsent}
@@ -311,7 +317,7 @@ export default function UploadPage() {
           </Card>
 
           {state === 'error' && error && (
-            <Card className="border-rose-200 bg-rose-50/50 dark:border-rose-500/30 dark:bg-rose-500/10">
+            <Card role="alert" className="border-rose-200 bg-rose-50/50 dark:border-rose-500/30 dark:bg-rose-500/10">
               <CardBody className="flex items-start gap-3 p-3.5">
                 <AlertCircle className="mt-0.5 h-5 w-5 text-rose-600 dark:text-rose-400" />
                 <div>
@@ -594,7 +600,7 @@ export default function UploadPage() {
           )}
 
           {state === 'error' && error && (
-            <Card className="border-rose-200 bg-rose-50/50 dark:border-rose-500/30 dark:bg-rose-500/10">
+            <Card role="alert" className="border-rose-200 bg-rose-50/50 dark:border-rose-500/30 dark:bg-rose-500/10">
               <CardBody className="flex items-start gap-3 p-4">
                 <AlertCircle className="mt-0.5 h-5 w-5 text-rose-600 dark:text-rose-400" />
                 <div>
