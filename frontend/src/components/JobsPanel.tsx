@@ -58,7 +58,7 @@ export default function JobsPanel() {
                         : 'Harmonization jobs'}
                 </h3>
             </div>
-            <ul className="divide-y divide-slate-100">
+            <ul className="divide-y divide-slate-100 dark:divide-slate-800">
                 {visible.map((job) => (
                     <JobRow
                         key={job.studyId}
@@ -114,7 +114,7 @@ function JobRow({
                     <p className="mt-0.5 flex items-center gap-1.5 text-xs">
                         <PhaseBadge job={job} />
                         <span className="text-slate-400">·</span>
-                        <span className="text-slate-500">
+                        <span className="text-slate-500 dark:text-slate-400">
                             {job.finishedAt ? relTime(job.finishedAt) : relTime(job.startedAt)}
                         </span>
                     </p>
@@ -147,7 +147,7 @@ function JobRow({
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
                         <div className="job-progress-indeterminate h-full w-1/3 rounded-full bg-primary-500" />
                     </div>
-                    <p className="mt-1 text-xs text-slate-500">
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                         {activeJobMessage(job.phase)}
                     </p>
                 </div>
@@ -158,13 +158,13 @@ function JobRow({
                 <button
                     type="button"
                     onClick={onReview}
-                    className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-primary-700 hover:text-primary-800"
+                    className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-primary-700 hover:text-primary-800 dark:text-primary-300 dark:hover:text-primary-200"
                 >
                     Review mappings <ArrowRight className="h-3 w-3" />
                 </button>
             )}
             {job.phase === 'failed' && (
-                <p className="mt-1.5 text-xs text-rose-600">{job.message || 'Harmonization failed.'}</p>
+                <p className="mt-1.5 text-xs text-rose-700 dark:text-rose-400">{job.message || 'Harmonization failed.'}</p>
             )}
         </li>
     );
@@ -174,19 +174,19 @@ function PhaseBadge({ job }: { job: TrackedJob }) {
     switch (job.phase) {
         case 'done':
             return (
-                <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+                <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
                     <CheckCircle2 className="h-3 w-3" /> Ready to review
                 </span>
             );
         case 'failed':
             return (
-                <span className="inline-flex items-center gap-1 font-medium text-rose-700">
+                <span className="inline-flex items-center gap-1 font-medium text-rose-700 dark:text-rose-400">
                     <AlertCircle className="h-3 w-3" /> Failed
                 </span>
             );
         case 'queued':
-            return <span className="font-medium text-amber-600">Queued</span>;
+            return <span className="font-medium text-amber-700 dark:text-amber-400">Queued</span>;
         default:
-            return <span className="font-medium text-primary-700">Processing</span>;
+            return <span className="font-medium text-primary-700 dark:text-primary-300">Processing</span>;
     }
 }

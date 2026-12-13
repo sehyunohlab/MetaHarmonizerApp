@@ -90,7 +90,7 @@ export default function LoginPage() {
       footer={
         <>
           New to MetaHarmonizer?{' '}
-          <Link to="/register" className="font-semibold text-primary-600 hover:text-primary-700">
+          <Link to="/register" className="font-semibold text-primary-600 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300">
             Create an account
           </Link>
         </>
@@ -132,7 +132,7 @@ export default function LoginPage() {
           </label>
           <Link
             to="/forgot"
-            className="text-xs font-medium text-primary-600 hover:text-primary-700"
+            className="text-xs font-medium text-primary-600 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300"
           >
             Forgot password?
           </Link>
@@ -146,7 +146,7 @@ export default function LoginPage() {
                 type="button"
                 onClick={handleResend}
                 disabled={resending}
-                className="mt-1.5 block font-semibold text-rose-800 underline underline-offset-2 disabled:opacity-60"
+                className="mt-1.5 block font-semibold text-rose-800 underline underline-offset-2 disabled:opacity-60 dark:text-rose-200"
               >
                 {resending ? 'Sending…' : 'Resend verification email'}
               </button>
@@ -167,7 +167,7 @@ export default function LoginPage() {
       <div className="mt-5" hidden={serverConfig?.anonymous_access_enabled === false}>
         <div className="relative flex items-center">
           <span className="h-px flex-1 bg-slate-200 dark:bg-slate-700" />
-          <span className="px-3 text-xs font-medium text-slate-400 dark:text-slate-500">or</span>
+          <span className="px-3 text-xs font-medium text-slate-500 dark:text-slate-400">or</span>
           <span className="h-px flex-1 bg-slate-200 dark:bg-slate-700" />
         </div>
         <button
@@ -179,7 +179,7 @@ export default function LoginPage() {
           <Compass className="h-4 w-4" />
           {startingGuest ? 'Starting guest workspace…' : 'Try without an account'}
         </button>
-        <p className="mt-2 text-center text-xs text-slate-400 dark:text-slate-500">
+        <p className="mt-2 text-center text-xs text-slate-500 dark:text-slate-400">
           {`Isolated ${guestTtl ? `${guestTtl}-hour ` : ''}workspace: run bundled public samples or upload your own de-identified CSV/TSV, review, preview, and export.`}
         </p>
       </div>
