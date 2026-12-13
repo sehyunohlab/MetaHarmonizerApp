@@ -31,7 +31,7 @@ def test_worker_rejects_oversized_stored_upload(tmp_path, monkeypatch):
     monkeypatch.setattr(tasks.settings, "max_upload_mb", 0, raising=False)
 
     with pytest.raises(tasks.PermanentJobError, match="exceeding"):
-        tasks._run_pipeline("s1", str(upload), ".csv", str(upload))
+        tasks._load_study_table(str(upload), ".csv")
 
 
 def test_worker_rejects_excess_rows(tmp_path, monkeypatch):
@@ -41,7 +41,7 @@ def test_worker_rejects_excess_rows(tmp_path, monkeypatch):
     monkeypatch.setattr(tasks.settings, "max_upload_rows", 1, raising=False)
 
     with pytest.raises(tasks.PermanentJobError, match="2 rows"):
-        tasks._run_pipeline("s1", str(upload), ".csv", str(upload))
+        tasks._load_study_table(str(upload), ".csv")
 
 
 @pytest.mark.asyncio

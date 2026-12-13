@@ -120,7 +120,7 @@ def _run_pipeline(
     no_egress: bool = False,
     cached_schema: list[dict] | None = None,
     cached_ontology: list[dict] | None = None,
-    raw_df: pd.DataFrame | None = None,
+    raw_df: pd.DataFrame,
 ) -> dict:
     """Synchronous, CPU-heavy engine work — executed in a worker thread.
 
@@ -144,7 +144,6 @@ def _run_pipeline(
 
     Returns the raw engine results; persistence happens back on the event loop
     via async repositories (a worker thread can't use the async session)."""
-    sep = "\t" if suffix in (".tsv", ".txt") else ","
     scope = {c.strip() for c in (ontology_columns or []) if c and c.strip()}
     need_schema_run = cached_schema is None and mode in ("both", "schema", "ontology")
 
@@ -152,31 +151,17 @@ def _run_pipeline(
     onto_results: list[dict] = []
     schema_all: list[dict] = cached_schema if cached_schema is not None else []
 
-    if raw_df is None or need_schema_run:
+    if need_schema_run:
         with get_storage().local(file_path) as local_csv:
-            if raw_df is None:
-                max_bytes = settings.max_upload_mb * 1024 * 1024
-                size = local_csv.stat().st_size
-                if size > max_bytes:
-                    raise PermanentJobError(
-                        f"Stored upload is {size} bytes, exceeding the {max_bytes}-byte limit."
-                    )
-                raw_df = pd.read_csv(local_csv, sep=sep, low_memory=False)
-                if settings.max_upload_rows and len(raw_df) > settings.max_upload_rows:
-                    raise PermanentJobError(
-                        f"Stored upload has {len(raw_df)} rows, exceeding the "
-                        f"{settings.max_upload_rows}-row limit."
-                    )
-            if need_schema_run:
-                curated_df = pd.read_csv(curated_path, low_memory=False)
-                schema_all = get_engine().harmonize_schema(
-                    raw_df,
-                    curated_df,
-                    csv_path=str(local_csv),
-                    target_schema=target_schema,
-                    schema_version_path=curated_path,
-                    no_egress=bool(no_egress or settings.nci_offline_only),
-                )
+            curated_df = pd.read_csv(curated_path, low_memory=False)
+            schema_all = get_engine().harmonize_schema(
+                raw_df,
+                curated_df,
+                csv_path=str(local_csv),
+                target_schema=target_schema,
+                schema_version_path=curated_path,
+                no_egress=bool(no_egress or settings.nci_offline_only),
+            )
 
     # Only "both" and "schema" expose the schema mappings to the curator.
     if mode in ("both", "schema"):

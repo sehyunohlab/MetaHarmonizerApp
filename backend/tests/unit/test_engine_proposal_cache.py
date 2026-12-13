@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
-
 import pandas as pd
 import pytest
 
@@ -229,16 +227,7 @@ def test_hydration_requires_complete_schema_hit():
     assert cache.hydrate_schema(columns, {"patient id": cached["patient id"]}) is None
 
 
-def test_complete_cache_hit_skips_engine(monkeypatch, tmp_path):
-    csv_path = tmp_path / "study.csv"
-    pd.DataFrame({"site": ["lung", "liver"]}).to_csv(csv_path, index=False)
-
-    class Storage:
-        @contextmanager
-        def local(self, key):
-            yield csv_path
-
-    monkeypatch.setattr(tasks, "get_storage", lambda: Storage())
+def test_complete_cache_hit_skips_engine(monkeypatch):
     monkeypatch.setattr(
         tasks,
         "get_engine",
@@ -283,6 +272,7 @@ def test_complete_cache_hit_skips_engine(monkeypatch, tmp_path):
         mode="both",
         cached_schema=schema,
         cached_ontology=ontology,
+        raw_df=pd.DataFrame({"site": ["lung", "liver"]}),
     )
     assert result["schema_cache_hit"] is True
     assert result["ontology_cache_hit"] is True
