@@ -119,7 +119,7 @@ Postgres/Redis ([scripts/dev_services.ps1](../../scripts/dev_services.ps1)).
   internal network with only Caddy public in prod.
 - **Observability** — Prometheus metrics, structured logs + request-id, Sentry, health/readiness.
 - **Security** — JWT+refresh, RBAC, account lockout, HIBP, CSP + security headers, CORS allow-list,
-  rate-limiting + idempotency, upload size/row guards, append-only audit, optimistic concurrency,
+  rate-limiting + idempotency, upload size/row guards, append-only audit,
   Ed25519-signed federation exports.
 
 ---
@@ -153,7 +153,7 @@ compose network. **Storage:** named volumes `pg_data`, `redis_data`, `uploads` (
 - **Operational safety** — fail-open rate-limit/idempotency, backpressure (503 + Retry-After), engine
   work off the event loop, arq retries + hard timeout, ontology dictionary fallback.
 - **Security depth** — boot-time secret validation, RBAC, lockout, HIBP, CSP/security headers,
-  append-only audit, optimistic concurrency.
+  append-only audit.
 
 ### Risks & bottlenecks (prioritized)
 

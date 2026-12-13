@@ -2,23 +2,18 @@
 
 Covers:
   - audit_events is append-only (UPDATE/DELETE raise) — G4 / spec §4.3
-  - optimistic locking returns a conflict on a stale version — spec §6.2
 
 Skipped automatically if the dev Postgres is not reachable.
 """
 
 from __future__ import annotations
 
-import uuid
-
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core.errors import ConflictError, NotFoundError
-from app.db.locking import versioned_update
-from app.db.models import AuditEvent, Study
+from app.db.models import AuditEvent
 
 pytestmark = pytest.mark.asyncio
 
@@ -67,36 +62,3 @@ async def test_audit_events_append_only(session):
     )
     assert still == "unit_test_insert"
 
-
-async def test_optimistic_locking_conflict_and_success(session):
-    study_id = f"test_{uuid.uuid4().hex[:8]}"
-    session.add(Study(id=study_id, name="lock test", status="pending"))
-    await session.commit()
-
-    # Stale version -> ConflictError with current/your versions in details
-    with pytest.raises(ConflictError) as ei:
-        await versioned_update(
-            session, Study, id_=study_id, expected_version=999,
-            values={"status": "harmonized"},
-        )
-    assert ei.value.details["current_version"] == 1
-    assert ei.value.details["your_version"] == 999
-
-    # Correct version -> succeeds and bumps version
-    updated = await versioned_update(
-        session, Study, id_=study_id, expected_version=1,
-        values={"status": "harmonized"},
-    )
-    assert updated.version == 2
-    assert updated.status == "harmonized"
-
-    # Missing id -> NotFoundError
-    with pytest.raises(NotFoundError):
-        await versioned_update(
-            session, Study, id_="does_not_exist", expected_version=1,
-            values={"status": "x"},
-        )
-
-    # cleanup
-    await session.execute(sa.delete(Study).where(Study.id == study_id))
-    await session.commit()

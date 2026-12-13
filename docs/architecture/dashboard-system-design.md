@@ -174,7 +174,6 @@ erDiagram
     USERS ||--o{ STUDIES : owns
     STUDIES ||--o{ MAPPINGS : has
     STUDIES ||--o{ ONTOLOGY_MAPPINGS : has
-    MAPPINGS ||--o{ MAPPING_VERSIONS : "append-only history"
     SCHEMA_VERSIONS ||--o{ STUDIES : "pins (schema_version_id)"
     ONTOLOGY_SNAPSHOTS ||--o{ STUDIES : "pins (ontology_snapshot_id)"
     USERS ||--o{ LEARNED_DECISIONS : "personal / shared"
@@ -189,7 +188,6 @@ erDiagram
       bool exported
       int schema_version_id FK
       int ontology_snapshot_id FK
-      int version "optimistic lock"
     }
     MAPPINGS {
       int id PK
@@ -202,8 +200,8 @@ erDiagram
     }
 ```
 
-Key traits: **append-only audit** (`audit_events`) + **mapping version history** (`mapping_versions`);
-**optimistic concurrency** (`OptimisticVersionMixin` → 409 on stale writes); **two-axis reproducibility
+Key traits: **append-only audit** (`audit_events`); review decisions are **last-writer-wins** (the
+`version` columns and the `mapping_versions` table exist but nothing uses them yet); **two-axis reproducibility
 pin** (`schema_version_id` + `ontology_snapshot_id`); **two-layer curation KB**
 (`learned_decisions`: personal vs admin-promoted shared — ADR-0002).
 
@@ -246,7 +244,7 @@ sequenceDiagram
     WK->>DB: persist mappings, stamp version pins, status=review
 
     C->>API: review-queue → accept / reject / edit (batch)
-    API->>DB: update mapping (+ mapping_versions, audit_events)
+    API->>DB: update mapping (+ audit_events)
     C->>API: GET /export/{study}/cbioportal
     API->>DB: read confirmed mappings
     API-->>C: cBioPortal TSV / ZIP / report / labeled CSV
@@ -345,7 +343,7 @@ flowchart TB
 |---|---|---|
 | Scalability | Stateless API + horizontally-scaled arq workers (`--scale worker=N`); Redis-decoupled jobs. | High |
 | Availability | Healthchecks + `depends_on: service_healthy`; fail-open limits; ontology dictionary fallback. | High |
-| Consistency | Optimistic version locking (409); append-only audit + mapping versions. | High |
+| Consistency | Append-only audit; review decisions are last-writer-wins (no version checks). | High |
 | Security | JWT + refresh cookie, RBAC, lockout, HIBP, CSP/security headers, rate-limit, upload guards. | High |
 | Observability | Prometheus `/metrics`, structured logs + request-id, Sentry, `/healthz` `/readyz` `/health/engine`. | High |
 | Reproducibility | Per-study schema-version + ontology-snapshot pins. | High |
