@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type RefObject } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CircleCheck } from 'lucide-react';
 import { toast } from 'sonner';
@@ -25,12 +25,14 @@ export function CompleteStudyDialog({
   onOpenChange,
   studyName,
   pending,
+  returnFocusRef,
   onConfirm,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   studyName?: string;
   pending: boolean;
+  returnFocusRef?: RefObject<HTMLElement>;
   onConfirm: () => void;
 }) {
   return (
@@ -51,6 +53,7 @@ export function CompleteStudyDialog({
       }
       confirmLabel="Complete study"
       pending={pending}
+      returnFocusRef={returnFocusRef}
       onConfirm={onConfirm}
     />
   );

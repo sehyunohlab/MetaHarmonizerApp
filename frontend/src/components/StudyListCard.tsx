@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
@@ -53,6 +53,7 @@ export default function StudyListCard({ study, basePath }: { study: Study; baseP
   const { dismiss } = useJobs();
   const [celebrating, setCelebrating] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
 
   const onComplete = () => {
     complete.mutate(study.id, {
@@ -128,6 +129,7 @@ export default function StudyListCard({ study, basePath }: { study: Study; baseP
         {/* Completing is one-way, so it stays out of the card's main action. */}
         <DropdownMenu.Root modal={false}>
           <DropdownMenu.Trigger
+            ref={menuTriggerRef}
             aria-label={`More actions for ${study.name}`}
             className="absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 data-[state=open]:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100 dark:data-[state=open]:bg-slate-800"
           >
@@ -157,6 +159,7 @@ export default function StudyListCard({ study, basePath }: { study: Study; baseP
         onOpenChange={setConfirming}
         studyName={study.name}
         pending={complete.isPending}
+        returnFocusRef={menuTriggerRef}
         onConfirm={onComplete}
       />
     </motion.div>
