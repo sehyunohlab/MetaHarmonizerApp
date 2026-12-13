@@ -29,6 +29,8 @@ export function useMappingReviewController() {
   const { data: studies } = useStudies();
 
   const [mappings, setMappings] = useState<Mapping[]>([]);
+  // The study the loaded mappings belong to; null until a load succeeds.
+  const [mappingsFor, setMappingsFor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -68,17 +70,21 @@ export function useMappingReviewController() {
     getStudyMappings(selectedId)
       .then((fresh) => {
         setMappings(fresh);
+        setMappingsFor(selectedId);
         setFilterStatus(defaultMappingStatusFilter(fresh, requestedStatus));
       })
       .catch((error) => {
         setMappings([]);
+        setMappingsFor(null);
         setLoadError(error);
       })
       .finally(() => setLoading(false));
   }, [requestedStatus, selectedId, reloadKey]);
 
   useEffect(() => {
-    if (!selectedId || !smartOrder) {
+    // Only order a study whose mappings loaded: when that load fails (say the
+    // study was deleted), the page already shows the error.
+    if (!selectedId || !smartOrder || mappingsFor !== selectedId) {
       setGroupInfo({});
       setQueueStats(null);
       return;
@@ -100,9 +106,12 @@ export function useMappingReviewController() {
       .catch((error) => {
         setGroupInfo({});
         setQueueStats(null);
-        toast.error(error instanceof ApiError ? error.message : 'Failed to load smart review order.');
+        // One toast however often the order reloads (it does after each decision).
+        toast.error(error instanceof ApiError ? error.message : 'Failed to load smart review order.', {
+          id: 'review-queue-error',
+        });
       });
-  }, [selectedId, smartOrder, mappings]);
+  }, [selectedId, smartOrder, mappings, mappingsFor]);
 
   const remember = true;
 

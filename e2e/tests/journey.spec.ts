@@ -55,6 +55,47 @@ test.describe('authenticated journey', () => {
     await expect(page.locator('#root')).toBeVisible();
   });
 
+  test('Schema review of a deleted study shows its error once, without toasts', async ({ page, request }) => {
+    test.setTimeout(90_000);
+    const auth = { Authorization: `Bearer ${sharedToken}` };
+    const upload = await request.post('/api/v1/harmonize', {
+      headers: auth,
+      multipart: {
+        file: {
+          name: 'deleted-study.csv',
+          mimeType: 'text/csv',
+          buffer: Buffer.from('participant_id,sex\nP001,Female\n'),
+        },
+        mode: 'schema',
+      },
+    });
+    expect(upload.ok()).toBeTruthy();
+    const { study_id: studyId } = await upload.json();
+    await expect.poll(async () => {
+      const status = await request.get(`/api/v1/jobs/${studyId}`, { headers: auth });
+      return (await status.json()).state;
+    }, { timeout: 60_000 }).toBe('succeeded');
+
+    await page.goto('/login');
+    await page.locator('input[type="email"], input[name="email"]').first().fill(EMAIL!);
+    await page.locator('input[type="password"]').first().fill(PASSWORD!);
+    await page.locator('button[type="submit"]').first().click();
+    await expect(page).not.toHaveURL(/\/login$/, { timeout: 10_000 });
+
+    // A live study loads its smart review order...
+    const order = page.waitForResponse((r) => r.url().endsWith(`/api/v1/mappings/${studyId}/review-queue`));
+    await page.goto(`/review/${studyId}`);
+    expect((await order).status()).toBe(200);
+
+    // ...and once it is deleted, the page says so once, without toasts.
+    expect((await request.delete(`/api/v1/studies/${studyId}`, { headers: auth })).status()).toBe(204);
+    await page.goto(`/review/${studyId}`);
+    await expect(page.getByText("Couldn't load the schema mappings")).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    // Counted once rather than polled: toasts close themselves after a few seconds.
+    expect(await page.locator('[data-sonner-toast]').count()).toBe(0);
+  });
+
   test.describe('authenticated export UI', () => {
     // Sign in once per browser context so the three export/preview UI tests
     // reuse a real rotating refresh-cookie session across fresh tabs instead of
