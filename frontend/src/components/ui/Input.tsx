@@ -1,4 +1,4 @@
-import { forwardRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
+import { forwardRef, useId, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { cn } from '../../lib/cn';
 
@@ -11,7 +11,10 @@ interface Props extends InputHTMLAttributes<HTMLInputElement> {
 
 const Input = forwardRef<HTMLInputElement, Props>(
   ({ label, hint, error, leftIcon, className, id, type = 'text', ...rest }, ref) => {
-    const inputId = id || rest.name;
+    const autoId = useId();
+    const inputId = id || rest.name || autoId;
+    const messageId = error || hint ? `${inputId}-message` : undefined;
+    const describedBy = [rest['aria-describedby'], messageId].filter(Boolean).join(' ') || undefined;
     const isPassword = type === 'password';
     const [reveal, setReveal] = useState(false);
     return (
@@ -39,6 +42,8 @@ const Input = forwardRef<HTMLInputElement, Props>(
               className,
             )}
             {...rest}
+            aria-invalid={error ? true : rest['aria-invalid']}
+            aria-describedby={describedBy}
           />
           {isPassword && (
             <button
@@ -53,9 +58,9 @@ const Input = forwardRef<HTMLInputElement, Props>(
           )}
         </div>
         {error ? (
-          <p className="text-xs text-rose-600">{error}</p>
+          <p id={messageId} role="alert" className="text-xs text-rose-600">{error}</p>
         ) : hint ? (
-          <p className="text-xs text-slate-500 dark:text-slate-400">{hint}</p>
+          <p id={messageId} className="text-xs text-slate-500 dark:text-slate-400">{hint}</p>
         ) : null}
       </div>
     );
