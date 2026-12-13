@@ -238,6 +238,13 @@ jobs:
           done
           echo "Caddy origin did not become ready"; exit 1
 
+      # The audit a production deploy runs after its migrations, here against the
+      # mock engine through Caddy, so a change that breaks it fails before merge.
+      - name: Run the production audit against the stack
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.ci.yml exec -T api \
+            python -m scripts.production_audit --origin http://caddy
+
       - uses: actions/setup-node@v5
         with:
           node-version: "22"
