@@ -677,6 +677,7 @@ export default function UploadPage() {
                           <div className="min-w-0 flex-1">
                             <Link
                               to={`/review/${study.id}`}
+                              title={study.name}
                               className="block truncate text-sm font-medium text-slate-900 hover:text-primary-600 dark:text-slate-100 dark:hover:text-primary-400"
                             >
                               {study.name}
