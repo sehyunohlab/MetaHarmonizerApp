@@ -1297,13 +1297,13 @@ export default function GuidePage() {
       {zoomedStep && (
         <Dialog.Root open onOpenChange={(open) => !open && setZoomedStep(null)}>
           <Dialog.Portal>
-            <Dialog.Overlay className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs animate-fade-in">
+            <Dialog.Overlay className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs animate-fade-in-fast">
               <Dialog.Content
                 onCloseAutoFocus={(e) => {
                   e.preventDefault();
                   zoomButtonRef.current?.focus();
                 }}
-                className="w-full max-w-6xl overflow-hidden rounded-2xl border border-slate-700 bg-white shadow-2xl focus:outline-hidden dark:bg-slate-900"
+                className="w-full max-w-6xl animate-pop-in overflow-hidden rounded-2xl border border-slate-700 bg-white shadow-2xl focus:outline-hidden dark:bg-slate-900"
               >
                 <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-2.5 dark:border-slate-800">
                   <Dialog.Title className="text-xs font-semibold text-slate-700 dark:text-slate-200">

@@ -288,7 +288,7 @@ function AppLayout({ children }: { children: ReactNode }) {
       )}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-4 sm:px-6 sm:py-5 lg:px-8">
         <Suspense fallback={<LoadingBlock />}>
-          <div className="animate-fade-in">{children}</div>
+          {children}
         </Suspense>
       </main>
       <footer className="sticky bottom-0 z-30 border-t border-slate-200/80 bg-white/90 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/90">
