@@ -4,6 +4,7 @@ import Button from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, ErrorState, LoadingBlock } from '../../components/ui/Feedback';
 import type { Role, User } from '../../api/types';
+import { initials } from '../../lib/initials';
 import type { AdminUserStats } from './utils';
 
 const ROLES: Role[] = ['curator', 'admin'];
@@ -184,15 +185,16 @@ export function UsersAccessSection({
                     <tr key={u.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
                       <td className="px-5 py-3">
                         <div className="flex items-center gap-3">
-                          <span className="grid h-9 w-9 place-items-center rounded-xl bg-slate-100 text-xs font-bold text-slate-600 dark:bg-slate-700/60 dark:text-slate-300">
-                            {(u.name || u.email).slice(0, 2).toUpperCase()}
+                          <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-slate-100 text-xs font-bold text-slate-600 dark:bg-slate-700/60 dark:text-slate-300">
+                            {initials(u.name || '') || initials(u.email)}
                           </span>
-                          <div className="min-w-0">
-                            <p className="truncate font-medium text-slate-800 dark:text-slate-200">
-                              {u.name || '—'}
-                              {isSelf && <span className="ml-1.5 text-xs text-slate-400">(you)</span>}
+                          {/* Capped so a long name can't push Role and the actions out of the card. */}
+                          <div className="min-w-0 max-w-64">
+                            <p className="flex items-baseline gap-1.5 font-medium text-slate-800 dark:text-slate-200">
+                              <span className="truncate" title={u.name || undefined}>{u.name || '—'}</span>
+                              {isSelf && <span className="shrink-0 text-xs text-slate-400">(you)</span>}
                             </p>
-                            <p className="truncate text-xs text-slate-500">{u.email}</p>
+                            <p className="truncate text-xs text-slate-500" title={u.email}>{u.email}</p>
                           </div>
                         </div>
                       </td>
