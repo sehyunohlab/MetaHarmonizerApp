@@ -67,19 +67,20 @@ export function MatchedMappingsList({
                       ) : (
                         <>
                           {om.status !== 'accepted' && (
-                            <button title="Accept" onClick={() => handleAccept(om.id)} className="rounded-sm p-1 text-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-500/15 dark:shadow-none">
+                            <button title="Accept" aria-label={`Accept ${om.raw_value}`} onClick={() => handleAccept(om.id)} className="rounded-sm p-1.5 text-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-500/15 dark:shadow-none">
                               <Check className="h-3.5 w-3.5" />
                             </button>
                           )}
                           {om.status !== 'rejected' && (
-                            <button title="Reject" onClick={() => handleReject(om.id)} className="rounded-sm p-1 text-rose-500 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/15 dark:shadow-none">
+                            <button title="Reject" aria-label={`Reject ${om.raw_value}`} onClick={() => handleReject(om.id)} className="rounded-sm p-1.5 text-rose-500 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/15 dark:shadow-none">
                               <X className="h-3.5 w-3.5" />
                             </button>
                           )}
                           <button
                             title="Edit term"
+                            aria-label={`Edit term for ${om.raw_value}`}
                             onClick={() => setEditState({ id: om.id, term: term ?? '', ontId: oid ?? '', raw: om.raw_value })}
-                            className="rounded-sm p-1 text-blue-500 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-500/15 dark:shadow-none"
+                            className="rounded-sm p-1.5 text-blue-500 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-500/15 dark:shadow-none"
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </button>

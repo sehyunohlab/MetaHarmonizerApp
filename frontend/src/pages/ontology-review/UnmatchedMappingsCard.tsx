@@ -101,15 +101,17 @@ export function UnmatchedMappingsCard({
                             </button>
                             <button
                               title="Edit before applying"
+                              aria-label={`Edit the suggestion for ${m.raw_value}`}
                               onClick={() => setEditState({ id: m.id, term: s.term, ontId: s.ontId, raw: m.raw_value })}
-                              className="rounded-sm p-1 text-blue-500 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-500/15 dark:shadow-none"
+                              className="rounded-sm p-1.5 text-blue-500 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-500/15 dark:shadow-none"
                             >
                               <Pencil className="h-3.5 w-3.5" />
                             </button>
                             <button
                               title="Dismiss"
+                              aria-label={`Dismiss the suggestion for ${m.raw_value}`}
                               onClick={() => dismissSuggestion(m)}
-                              className="rounded-sm p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700 dark:hover:text-slate-200 dark:shadow-none"
+                              className="rounded-sm p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700 dark:hover:text-slate-200 dark:shadow-none"
                             >
                               <X className="h-3.5 w-3.5" />
                             </button>

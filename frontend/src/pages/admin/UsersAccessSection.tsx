@@ -198,6 +198,7 @@ export function UsersAccessSection({
                       </td>
                       <td className="px-5 py-3">
                         <select
+                          aria-label={`Role for ${u.name || u.email}`}
                           value={u.role}
                           disabled={isSelf || rolePending}
                           onChange={(e) => onSetRole(u.id, e.target.value as Role)}

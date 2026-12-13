@@ -90,6 +90,8 @@ export function MappingTable({
     );
   }
 
+  const nameOf = (m: Mapping) => storedColumnLabel(m.raw_column, columnNames).text;
+
   return (
     <TableFrame>
       <table className="w-full text-sm">
@@ -98,6 +100,7 @@ export function MappingTable({
             <th className="px-3 py-3 text-left">
               <input
                 type="checkbox"
+                aria-label="Select all shown mappings"
                 checked={selected.size === filteredMappings.length && filteredMappings.length > 0}
                 onChange={onToggleSelectAll}
                 className="checkbox"
@@ -128,6 +131,7 @@ export function MappingTable({
                 <td className="px-3 py-2.5">
                   <input
                     type="checkbox"
+                    aria-label={`Select ${nameOf(m)}`}
                     checked={selected.has(m.id)}
                     onChange={() => onToggleSelect(m.id)}
                     className="checkbox"
@@ -176,6 +180,7 @@ export function MappingTable({
                         onClick={() => onAccept(m.id)}
                         className="p-1 rounded-sm text-green-600 hover:bg-green-100 dark:text-green-400 dark:hover:bg-green-500/15"
                         title="Accept"
+                        aria-label={`Accept ${nameOf(m)}`}
                       >
                         <Check className="w-4 h-4" />
                       </button>
@@ -185,6 +190,7 @@ export function MappingTable({
                         onClick={() => onReject(m.id)}
                         className="p-1 rounded-sm text-red-600 hover:bg-red-100 dark:text-red-400 dark:hover:bg-red-500/15"
                         title="Reject"
+                        aria-label={`Reject ${nameOf(m)}`}
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -193,6 +199,7 @@ export function MappingTable({
                       onClick={() => onOpenEdit(m)}
                       className="p-1 rounded-sm text-blue-600 hover:bg-blue-100 dark:text-blue-400 dark:hover:bg-blue-500/15"
                       title="Edit"
+                      aria-label={`Edit ${nameOf(m)}`}
                     >
                       <Pencil className="w-4 h-4" />
                     </button>
@@ -200,6 +207,8 @@ export function MappingTable({
                       onClick={() => onExpandedRowChange(expandedRow === m.id ? null : m.id)}
                       className="p-1 rounded-sm text-slate-500 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-700"
                       title="Details"
+                      aria-label={`Details for ${nameOf(m)}`}
+                      aria-expanded={expandedRow === m.id}
                     >
                       {expandedRow === m.id ? (
                         <ChevronUp className="w-4 h-4" />
@@ -372,19 +381,24 @@ function SortableHeader({
   mode: MappingSortMode;
   onSort: (k: SortKey) => void;
 }) {
+  const active = mode !== 'smart' && current === sortKey;
   return (
     <th
-      className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase cursor-pointer select-none hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
-      onClick={() => onSort(sortKey)}
-      title={mode === 'smart' ? `Smart review order active. Sort ${label} descending` : `Sort ${label}`}
+      aria-sort={active ? (mode === 'ascending' ? 'ascending' : 'descending') : undefined}
+      className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase dark:text-slate-400"
     >
-      <span className="flex items-center gap-1">
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        title={mode === 'smart' ? `Smart review order active. Sort ${label} descending` : `Sort ${label}`}
+        className="flex items-center gap-1 rounded-sm uppercase select-none hover:text-slate-700 dark:hover:text-slate-200"
+      >
         {label}
-        <ArrowUpDown className="w-3 h-3" />
-        {mode !== 'smart' && current === sortKey && (
-          <span className="text-primary-600 dark:text-primary-300">{mode === 'ascending' ? '↑' : '↓'}</span>
+        <ArrowUpDown className="w-3 h-3" aria-hidden="true" />
+        {active && (
+          <span className="text-primary-600 dark:text-primary-300" aria-hidden="true">{mode === 'ascending' ? '↑' : '↓'}</span>
         )}
-      </span>
+      </button>
     </th>
   );
 }
