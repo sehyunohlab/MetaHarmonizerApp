@@ -1,13 +1,13 @@
 import { useState } from 'react';
-import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
-import { FileSpreadsheet, ArrowRight, CircleCheck, CheckCircle2, AlertTriangle, X } from 'lucide-react';
+import { FileSpreadsheet, ArrowRight, CircleCheck, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Study } from '../api/types';
 import { ApiError } from '../api/http';
 import { Card } from './ui/Card';
 import Badge from './ui/Badge';
+import { CompleteStudyDialog } from './CompleteStudyButton';
 import { useCompleteStudy } from '../hooks/queries';
 import { useJobs } from '../context/JobsContext';
 
@@ -139,54 +139,13 @@ export default function StudyListCard({ study, basePath }: { study: Study; baseP
         </div>
       </Card>
 
-      {/* Confirm before finalizing */}
-      {confirming && createPortal(
-        <div
-          className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 pt-20"
-          onClick={() => setConfirming(false)}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl bg-white p-5 text-left shadow-xl dark:bg-slate-900"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start gap-3">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300">
-                <AlertTriangle className="h-5 w-5" />
-              </span>
-              <div className="min-w-0">
-                <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">Complete this study?</h3>
-                <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-                  Completing <span className="font-semibold">{study.name}</span> finalizes it and
-                  removes it from your active work list. This <span className="font-semibold">cannot be undone</span> from here.
-                </p>
-                <p className="mt-2 text-xs text-slate-500">
-                  Download every export you need <span className="font-semibold">before</span> completing.
-                </p>
-              </div>
-              <button
-                onClick={() => setConfirming(false)}
-                className="ml-auto rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-                aria-label="Cancel"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button onClick={() => setConfirming(false)} className="btn-secondary btn-sm">
-                Cancel
-              </button>
-              <button
-                onClick={onComplete}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700"
-              >
-                <CircleCheck className="h-4 w-4" />
-                Complete study
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body,
-      )}
+      <CompleteStudyDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        studyName={study.name}
+        pending={complete.isPending}
+        onConfirm={onComplete}
+      />
     </motion.div>
   );
 }

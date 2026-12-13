@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
+import * as Dialog from '@radix-ui/react-dialog';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -214,20 +214,6 @@ export default function UploadPage() {
   };
 
   const done = followed && followed.phase === 'done';
-
-  useEffect(() => {
-    if (!previewOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPreviewOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [previewOpen]);
 
   return (
     <div className="space-y-4">
@@ -718,40 +704,36 @@ export default function UploadPage() {
         </div>
       )}
 
-      {previewOpen && preview && file &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs animate-fade-in"
-            onClick={() => setPreviewOpen(false)}
-          >
-            <div
-              className="w-full max-w-6xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-pop dark:border-slate-700 dark:bg-slate-900"
-              onClick={(e) => e.stopPropagation()}
-            >
+      {preview && file && (
+        <Dialog.Root open={previewOpen} onOpenChange={setPreviewOpen}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs animate-fade-in" />
+            <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-6xl -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-pop focus:outline-hidden dark:border-slate-700 dark:bg-slate-900">
               <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
                 <div className="flex min-w-0 items-center gap-2">
                   <Table2 className="h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500" />
-                  <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{file.name}</p>
-                  <span className="shrink-0 text-xs text-slate-500 dark:text-slate-400">
+                  <Dialog.Title className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{file.name}</Dialog.Title>
+                  <Dialog.Description className="shrink-0 text-xs text-slate-500 dark:text-slate-400">
                     {preview.columns.length} columns · {preview.rows.length}{preview.truncated ? '+' : ''} rows
-                  </span>
+                  </Dialog.Description>
                 </div>
-                <button
-                  type="button"
-                  aria-label="Close preview"
-                  onClick={() => setPreviewOpen(false)}
-                  className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                <Dialog.Close asChild>
+                  <button
+                    type="button"
+                    aria-label="Close preview"
+                    className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </Dialog.Close>
               </div>
               <div className="p-4">
                 <PreviewTable columns={preview.columns} rows={preview.rows} heightClass="max-h-[calc(100vh-9rem)]" />
               </div>
-            </div>
-          </div>,
-          document.body,
-        )}
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      )}
     </div>
   );
 }

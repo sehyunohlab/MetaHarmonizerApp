@@ -1,5 +1,4 @@
-import { useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import * as Dialog from '@radix-ui/react-dialog';
 import { Check, CheckCircle2, Layers, Sparkles, X } from 'lucide-react';
 import type { EngineTargetSchema } from '../api/client';
 import { mergeSchemaGuides } from './SchemaGuideData';
@@ -19,53 +18,36 @@ export default function SchemaCompareModal({
   selectedKey,
   onSelect,
 }: Props) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
   const guides = mergeSchemaGuides(liveSchemas);
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-70 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Compare target standards"
-      onClick={onClose}
-    >
-      <div
-        className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
-        onClick={(e) => e.stopPropagation()}
-      >
+  return (
+    <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
+    <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-70 bg-slate-950/60 backdrop-blur-xs" />
+      <Dialog.Content className="fixed left-1/2 top-1/2 z-70 flex max-h-[88vh] w-[calc(100%-2rem)] max-w-4xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl focus:outline-hidden dark:border-slate-700 dark:bg-slate-900">
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
             <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-500/15 dark:text-primary-300">
               <Layers className="h-4 w-4" />
             </span>
             <div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              <Dialog.Title className="text-sm font-bold text-slate-900 dark:text-slate-100">
                 Which target standard should I choose?
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              </Dialog.Title>
+              <Dialog.Description className="text-xs text-slate-500 dark:text-slate-400">
                 Pick the standard that matches your study domain — learned curation rules stay cleanly scoped per standard.
-              </p>
+              </Dialog.Description>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close comparison"
-            className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <Dialog.Close asChild>
+            <button
+              type="button"
+              aria-label="Close comparison"
+              className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </Dialog.Close>
         </div>
 
         <div className="overflow-y-auto p-5">
@@ -164,8 +146,8 @@ export default function SchemaCompareModal({
             })}
           </div>
         </div>
-      </div>
-    </div>,
-    document.body,
+      </Dialog.Content>
+    </Dialog.Portal>
+    </Dialog.Root>
   );
 }
