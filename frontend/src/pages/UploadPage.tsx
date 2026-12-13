@@ -61,6 +61,9 @@ const MODES: { value: HarmonizeMode; label: string; desc: string }[] = [
   { value: 'ontology', label: 'Ontology only', desc: 'Values only' },
 ];
 
+/** Studies listed on the Upload page before "Show all". */
+const STUDY_LIST_PREVIEW = 8;
+
 /** "12 columns · 500+ rows"; "+" when the preview stopped before the end of the file. */
 function previewShape(preview: ParsedPreview): string {
   const rows = preview.truncated
@@ -88,6 +91,7 @@ export default function UploadPage() {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [schemaGuideOpen, setSchemaGuideOpen] = useState(false);
   const [studySearch, setStudySearch] = useState('');
+  const [showAllStudies, setShowAllStudies] = useState(false);
 
   const { data: studies, isError: studiesFailed, error: studiesError, refetch: refetchStudies } = useStudies();
   const { data: engineSchemas } = useQuery({
@@ -120,12 +124,12 @@ export default function UploadPage() {
   // Seeded from the current jobs so opening the page announces nothing.
   const [jobAnnouncement, setJobAnnouncement] = useState(() => nextJobAnnouncement(jobs, null));
   useEffect(() => setJobAnnouncement((prev) => nextJobAnnouncement(jobs, prev)), [jobs]);
-  const recentStudies = useMemo(() => {
+  const matchingStudies = useMemo(() => {
     const list = studies ?? [];
     const q = studySearch.trim().toLowerCase();
-    const filtered = q ? list.filter((s) => s.name.toLowerCase().includes(q)) : list;
-    return filtered.slice(0, 8);
+    return q ? list.filter((s) => s.name.toLowerCase().includes(q)) : list;
   }, [studies, studySearch]);
+  const recentStudies = showAllStudies ? matchingStudies : matchingStudies.slice(0, STUDY_LIST_PREVIEW);
   const selectedSchemaKey = targetSchema ?? engineSchemas?.[0]?.key ?? '';
   const schemaFocusIndex = Math.max(0, engineSchemas?.findIndex((s) => s.key === selectedSchemaKey) ?? 0);
 
@@ -667,7 +671,7 @@ export default function UploadPage() {
                       No studies match &ldquo;{studySearch}&rdquo;.
                     </p>
                   ) : (
-                    <ul className="max-h-44 divide-y divide-slate-100 overflow-y-auto pr-1 dark:divide-slate-800">
+                    <ul className="divide-y divide-slate-100 dark:divide-slate-800">
                       {recentStudies.map((study) => (
                         <li key={study.id} className="flex flex-wrap items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
                           <div className="min-w-0 flex-1">
@@ -705,6 +709,15 @@ export default function UploadPage() {
                         </li>
                       ))}
                     </ul>
+                  )}
+                  {matchingStudies.length > STUDY_LIST_PREVIEW && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllStudies((all) => !all)}
+                      className="text-xs font-medium text-primary-600 hover:underline dark:text-primary-400"
+                    >
+                      {showAllStudies ? 'Show fewer' : `Show all ${formatCount(matchingStudies.length)} studies`}
+                    </button>
                   )}
                 </div>
               )}
