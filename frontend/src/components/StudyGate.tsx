@@ -69,7 +69,7 @@ export default function StudyGate({ study, title, icon }: { study: Study; title:
                                 <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">
                                     Column and value mappings aren’t ready to review yet. This page
                                     will open automatically as soon as processing finishes — you can
-                                    also track progress in the tray at the bottom-right.
+                                    also follow its progress on the Upload page.
                                 </p>
                             </div>
                         </>

@@ -98,8 +98,8 @@ export default function AboutPage() {
     {
       icon: Trash2,
       tone: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
-      title: 'Automatic purge & manual delete',
-      desc: `Guest workspaces delete after ${guestTtl} hours, idle drafts after ${idleDays} days, or anytime via Delete study.`,
+      title: 'Automatic purge',
+      desc: `Guest workspaces are deleted after ${guestTtl} hours or when you leave guest mode; studies left incomplete, after ${idleDays} days.`,
     },
   ];
 
