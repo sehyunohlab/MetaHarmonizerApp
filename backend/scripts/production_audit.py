@@ -145,7 +145,9 @@ async def run(origin: str) -> AuditReport:
 
             home = checked(await client.get("/"))
             require("MetaHarmonizer" in home.text, "SPA root does not contain the app shell")
-            require(home.headers.get("strict-transport-security"), "HSTS header missing")
+            # Browsers ignore HSTS over plain HTTP, so only an https origin must send it.
+            if origin.startswith("https://"):
+                require(home.headers.get("strict-transport-security"), "HSTS header missing")
             require(home.headers.get("content-security-policy"), "CSP header missing")
             report.pass_("HTTPS app shell and security headers")
 

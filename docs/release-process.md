@@ -68,7 +68,9 @@ Protected CI repeats:
 - deployment configuration and image scanning;
 - external PostgreSQL deployment;
 - encrypted dump/encrypt/decrypt/scratch-restore;
-- authenticated browser journey and downloads.
+- authenticated browser journey and downloads;
+- the production audit that every deploy runs, against the same stack with the
+  mock engine (the live audit after a deploy also covers the real engine and KB).
 
 Merge only when every required check passes and review conversations are
 resolved.
