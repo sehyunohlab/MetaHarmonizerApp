@@ -19,3 +19,17 @@ export function formatFileSize(bytes: number): string {
     const mb = bytes / (1024 * 1024);
     return mb >= 1 ? MB.format(mb) : KB.format(bytes / 1024);
 }
+
+const STUDY_STATUS_LABELS: Record<string, string> = {
+    queued: 'Queued',
+    processing: 'Processing',
+    review: 'Ready for review',
+    completed: 'Completed',
+    failed: 'Failed',
+    cancelled: 'Cancelled',
+};
+
+/** Reader-facing study status: "review" → "Ready for review"; unknown values pass through. */
+export function studyStatusLabel(status: string): string {
+    return STUDY_STATUS_LABELS[status.toLowerCase()] ?? status;
+}

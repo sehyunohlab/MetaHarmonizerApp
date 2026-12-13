@@ -10,7 +10,7 @@ import Badge from './ui/Badge';
 import { CompleteStudyDialog } from './CompleteStudyButton';
 import { useCompleteStudy } from '../hooks/queries';
 import { useJobs } from '../context/JobsContext';
-import { pluralize } from '../lib/format';
+import { pluralize, studyStatusLabel } from '../lib/format';
 
 const CONFETTI = ['#22c55e', '#16a34a', '#86efac', '#4ade80', '#bbf7d0', '#34d399'];
 
@@ -109,7 +109,7 @@ export default function StudyListCard({ study, basePath }: { study: Study; baseP
               <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
                 <span>{pluralize(study.row_count, 'row')}</span>·
                 <span>{pluralize(study.column_count, 'column')}</span>
-                {study.status && <Badge tone="slate">{study.status}</Badge>}
+                {study.status && <Badge tone="slate">{studyStatusLabel(study.status)}</Badge>}
               </p>
               {study.upload_date && (
                 <p className="mt-0.5 text-[11px] text-slate-400">Uploaded {timeAgo(study.upload_date)}</p>
@@ -123,7 +123,7 @@ export default function StudyListCard({ study, basePath }: { study: Study; baseP
             work list + job tray; the study itself is kept). */}
         <div className="flex items-center justify-between gap-3 border-t border-slate-100 bg-slate-50/60 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-800/40">
           <p className="text-[11px] leading-tight text-slate-400">
-            Completing files this study away and clears it from your work list.
+            Completing archives this study and clears it from your work list.
             <br className="hidden sm:block" />
             Left incomplete, it auto-deletes in a week.
           </p>

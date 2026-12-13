@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatCount, formatFileSize, pluralize } from './format';
+import { formatCount, formatFileSize, pluralize, studyStatusLabel } from './format';
 
 describe('formatCount', () => {
     it('groups thousands', () => {
@@ -29,5 +29,12 @@ describe('formatFileSize', () => {
 
     it('uses kB below that', () => {
         expect(formatFileSize(12_600)).toBe('12.3 kB');
+    });
+});
+
+describe('studyStatusLabel', () => {
+    it('names the study enum in plain words and passes unknown values through', () => {
+        expect(studyStatusLabel('review')).toBe('Ready for review');
+        expect(studyStatusLabel('archived')).toBe('archived');
     });
 });

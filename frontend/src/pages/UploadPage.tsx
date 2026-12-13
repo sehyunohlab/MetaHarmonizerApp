@@ -24,7 +24,7 @@ import { toast } from 'sonner';
 import FileUploader from '../components/FileUploader';
 import JobsPanel from '../components/JobsPanel';
 import ColumnTokenInput from '../components/ColumnTokenInput';
-import StatusBadge from '../components/StatusBadge';
+import Badge from '../components/ui/Badge';
 import PageHeader from '../components/ui/PageHeader';
 import { Card, CardBody } from '../components/ui/Card';
 import Button from '../components/ui/Button';
@@ -50,7 +50,7 @@ import PhiUploadConsentDialog from '../components/PhiUploadConsentDialog';
 import { hasRememberedPhiConsent, rememberPhiConsent } from '../lib/uploadConsent';
 import { handleRovingKey } from '../lib/rovingFocus';
 import { nextJobAnnouncement } from '../lib/jobPresentation';
-import { formatCount, formatFileSize, pluralize } from '../lib/format';
+import { formatCount, formatFileSize, pluralize, studyStatusLabel } from '../lib/format';
 import type { PublicSample } from '../api/types';
 
 type UploadState = 'idle' | 'uploading' | 'error';
@@ -375,7 +375,7 @@ export default function UploadPage() {
                       value={targetSchema ?? ''}
                       onChange={(e) => setTargetSchema(e.target.value || undefined)}
                     >
-                      <option value="">Default{engineSchemas?.length ? ` (${engineSchemas[0].label})` : ''}</option>
+                      <option value="">{engineSchemas?.length ? `Default: ${engineSchemas[0].label}` : 'Default'}</option>
                       {engineSchemas?.map((s) => (
                         <option key={s.key} value={s.key}>
                           {s.label} — {s.fields} fields
@@ -682,7 +682,7 @@ export default function UploadPage() {
                             </p>
                           </div>
                           <div className="flex items-center gap-1.5">
-                            <StatusBadge status={study.status} />
+                            <Badge tone="slate">{studyStatusLabel(study.status)}</Badge>
                             <Link
                               to={`/review/${study.id}`}
                               className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
