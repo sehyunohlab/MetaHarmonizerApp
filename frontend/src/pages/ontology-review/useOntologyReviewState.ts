@@ -140,7 +140,8 @@ export function useOntologyReviewState() {
     try { setSearchResults(await searchOntology(query)); }
     catch {
       setSearchResults([]);
-      toast.error('Ontology search failed.');
+      // Searches re-run as the curator types: keep one toast, not one per query.
+      toast.error('Ontology search failed.', { id: 'ontology-search-error' });
     }
     finally { setSearching(false); }
   };

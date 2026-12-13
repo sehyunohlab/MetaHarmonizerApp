@@ -194,7 +194,6 @@ export default function UploadPage() {
       const msg = err instanceof ApiError ? err.message : 'Upload failed';
       setError(msg);
       setState('error');
-      toast.error(msg);
     }
   };
 
@@ -220,7 +219,6 @@ export default function UploadPage() {
       const msg = err instanceof ApiError ? err.message : 'Could not run sample dataset';
       setError(msg);
       setState('error');
-      toast.error(msg);
     } finally {
       setRunningSampleId(null);
     }
