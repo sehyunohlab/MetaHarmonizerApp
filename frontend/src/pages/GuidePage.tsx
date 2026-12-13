@@ -37,6 +37,7 @@ import { useTour } from '../components/Walkthrough';
 import { TARGET_SCHEMA_GUIDES } from '../components/SchemaGuideData';
 import { useAutoAcceptThreshold } from '../hooks/queries';
 import { withAutoAccept } from '../lib/confidence';
+import { scrollLockHolds, stepForProgress, type ScrollLock } from '../lib/guideScroll';
 import stepUploadImg from '../assets/guide/step-upload.webp';
 import stepConfigureImg from '../assets/guide/step-configure.webp';
 import stepSchemaImg from '../assets/guide/step-schema.webp';
@@ -713,8 +714,8 @@ export default function GuidePage() {
   const [zoomedStep, setZoomedStep] = useState<GuideStep | null>(null);
   const [mountedImageIds, setMountedImageIds] = useState<ReadonlySet<string>>(() => new Set());
   const activeIndexRef = useRef(0);
-  // Suppresses intermediate scroll-spy ticks while smooth-scrolling to a clicked step.
-  const programmaticScrollUntilRef = useRef<number>(0);
+  // Set while smooth-scrolling to a clicked step, so the spy skips the steps it passes.
+  const scrollLockRef = useRef<ScrollLock | null>(null);
 
   // GPU-driven scroll progress (zero React re-renders per scroll pixel).
   const { scrollYProgress } = useScroll({
@@ -755,24 +756,31 @@ export default function GuidePage() {
     }
   }, []);
 
-  // Only triggers a React state update when crossing into a different step (max 8 times total).
+  // Only triggers a React state update when crossing into a different step.
   useEffect(() => {
-    const cancelLock = () => {
-      programmaticScrollUntilRef.current = 0;
+    const releaseLock = () => {
+      scrollLockRef.current = null;
     };
-    window.addEventListener('wheel', cancelLock, { passive: true });
-    window.addEventListener('touchstart', cancelLock, { passive: true });
-
-    const unsub = scrollYProgress.on('change', (latest) => {
+    const syncStep = () => {
       if (window.innerWidth < 1024) return;
-      if (Date.now() < programmaticScrollUntilRef.current) return;
-      const idx = Math.round(latest * (STEPS.length - 1));
-      selectIndex(idx);
-    });
+      if (scrollLockHolds(scrollLockRef.current, window.scrollY, Date.now())) return;
+      scrollLockRef.current = null;
+      selectIndex(stepForProgress(scrollYProgress.get(), STEPS.length, activeIndexRef.current));
+    };
+    const onScrollEnd = () => {
+      releaseLock();
+      syncStep();
+    };
+    window.addEventListener('wheel', releaseLock, { passive: true });
+    window.addEventListener('touchstart', releaseLock, { passive: true });
+    window.addEventListener('scrollend', onScrollEnd);
+
+    const unsub = scrollYProgress.on('change', syncStep);
     return () => {
       unsub();
-      window.removeEventListener('wheel', cancelLock);
-      window.removeEventListener('touchstart', cancelLock);
+      window.removeEventListener('wheel', releaseLock);
+      window.removeEventListener('touchstart', releaseLock);
+      window.removeEventListener('scrollend', onScrollEnd);
     };
   }, [scrollYProgress, selectIndex]);
 
@@ -785,7 +793,9 @@ export default function GuidePage() {
         const trackTop = window.scrollY + rect.top;
         const scrollable = Math.max(1, rect.height - window.innerHeight);
         const targetY = trackTop + (clamped / Math.max(1, STEPS.length - 1)) * scrollable;
-        programmaticScrollUntilRef.current = Date.now() + 650;
+        // Smooth-scroll length varies by browser, so the lock lasts until the
+        // target or scrollend; the timeout only covers browsers without scrollend.
+        scrollLockRef.current = { targetY, until: Date.now() + 2000 };
         window.scrollTo({ top: targetY, behavior: 'smooth' });
       }
     },
@@ -799,6 +809,8 @@ export default function GuidePage() {
         if (e.key === 'Escape') setZoomedStep(null);
         return;
       }
+      // Alt+Arrow is browser Back/Forward; a prevented event was handled by an overlay.
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'ArrowRight') {
         e.preventDefault();
