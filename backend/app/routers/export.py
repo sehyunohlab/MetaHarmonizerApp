@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.core.storage import get_storage
+from app.core.uploads import read_study_frame
 from app.db.models import User
 from app.repositories import studies as studies_repo
 from app.routers.deps import (
@@ -104,7 +105,6 @@ async def _load_raw_frames(
         )
 
     suffix = Path(key).suffix.lower()
-    sep = "\t" if suffix in (".tsv", ".txt") else ","
     # Exporting is the "done" signal — mark the study so it's cleaned up at the
     # next logout. Pre-export checks and previews pass ``mark_export=False``.
     if mark_export:
@@ -112,9 +112,9 @@ async def _load_raw_frames(
 
     def _read_frames() -> tuple[pd.DataFrame, pd.DataFrame | None]:
         with storage.local(key) as local_csv:
-            df = pd.read_csv(local_csv, sep=sep, low_memory=False)
+            df = read_study_frame(local_csv, suffix)
             text_df = (
-                pd.read_csv(local_csv, sep=sep, dtype=str, keep_default_na=False)
+                read_study_frame(local_csv, suffix, text=True, keep_default_na=False)
                 if with_text
                 else None
             )

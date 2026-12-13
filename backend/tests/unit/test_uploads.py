@@ -4,14 +4,97 @@
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 from fastapi import HTTPException
 
-from app.core.uploads import PayloadTooLargeError, check_upload_size
+from app.core.uploads import PayloadTooLargeError, check_upload_size, read_study_frame
 from app.routers import harmonize as harmonize_router
+from app.services import engine_proposal_cache, exporter
 from app.workers import tasks
+
+# Blank and duplicate headers, a quoted separator, escaped quotes, a quoted
+# line break, NA-like cells, a leading space, and numbers/booleans that type
+# inference changes.
+_STUDY_CSV = (
+    ',sex,sex,notes,age,flag\n'
+    'P1,F,female,"Smith, Jane",61,TRUE\n'
+    'P2,M,,"said ""hi""\nthen left",NA,false\n'
+    'P3,null,male,,1.0,\n'
+    'P4,F,female, spaced,7,TRUE\n'
+)
+_STUDY_TSV = (
+    '\tsex\tsex\tnotes\tage\tflag\n'
+    'P1\tF\tfemale\t"Smith\tJane"\t61\tTRUE\n'
+    'P2\tM\t\t"said ""hi""\nthen left"\tNA\tfalse\n'
+    'P3\tnull\tmale\t\t1.0\t\n'
+    'P4\tF\tfemale\t spaced\t7\tTRUE\n'
+)
+
+
+@pytest.mark.parametrize("name", ["study.csv", "study.tsv", "study.txt", "uploads/STUDY.TSV"])
+def test_read_study_frame_parses_like_each_reader_it_replaced(tmp_path, name):
+    """Every former copy of the study-file reader, as written before
+    read_study_frame, must give the same frame for csv, tsv and txt uploads."""
+    path = tmp_path / Path(name).name
+    path.write_text(_STUDY_CSV if name.endswith(".csv") else _STUDY_TSV, encoding="utf-8")
+    suffix = Path(name).suffix.lower()
+    by_suffix = "\t" if suffix in (".tsv", ".txt") else ","
+    by_path = "\t" if Path(name).suffix.lower() in (".tsv", ".txt") else ","
+    by_key = "\t" if name.lower().endswith((".tsv", ".txt")) else ","
+    wanted = {"sex", "notes", "flag"}.__contains__
+    old_and_new = [
+        # worker, upload shape check, export (typed frame)
+        (pd.read_csv(path, sep=by_suffix, low_memory=False), read_study_frame(path, suffix)),
+        # worker (cell-value fingerprints)
+        (
+            pd.read_csv(path, sep=by_suffix, dtype=str, keep_default_na=True),
+            read_study_frame(path, suffix, text=True),
+        ),
+        # export (exact cell text)
+        (
+            pd.read_csv(path, sep=by_suffix, dtype=str, keep_default_na=False),
+            read_study_frame(path, suffix, text=True, keep_default_na=False),
+        ),
+        # global labeled corpus
+        (pd.read_csv(path, sep=by_path, low_memory=False), read_study_frame(path, Path(name).suffix)),
+        # column context
+        (
+            pd.read_csv(path, sep=by_key, usecols=["notes"], dtype=str),
+            read_study_frame(path, name, text=True, usecols=["notes"]),
+        ),
+        # ontology re-run (uploaded text, then inferred values)
+        (
+            pd.read_csv(path, sep=by_key, usecols=wanted, dtype=str),
+            read_study_frame(path, name, text=True, usecols=wanted),
+        ),
+        (
+            pd.read_csv(path, sep=by_key, usecols=wanted, low_memory=False),
+            read_study_frame(path, name, usecols=wanted),
+        ),
+    ]
+    for old, new in old_and_new:
+        pd.testing.assert_frame_equal(new, old)
+    assert list(old_and_new[0][0].columns) == ["Unnamed: 0", "sex", "sex.1", "notes", "age", "flag"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["study.csv", "study.txt"])
+async def test_study_readers_still_return_the_old_frames(tmp_path, name):
+    path = tmp_path / name
+    path.write_text(_STUDY_CSV if name.endswith(".csv") else _STUDY_TSV, encoding="utf-8")
+    sep = "," if name.endswith(".csv") else "\t"
+    typed = pd.read_csv(path, sep=sep, low_memory=False)
+    text = pd.read_csv(path, sep=sep, dtype=str, keep_default_na=True)
+
+    raw_df, columns, fingerprints = tasks._load_study_table(str(path), path.suffix)
+    pd.testing.assert_frame_equal(raw_df, typed)
+    assert (columns, fingerprints) == engine_proposal_cache.column_signatures_from_df(text)
+    pd.testing.assert_frame_equal(harmonize_router._read_shape(path, path.suffix), typed)
+    pd.testing.assert_frame_equal(await exporter._load_study_raw_df({"file_path": str(path)}), typed)
 
 
 def test_upload_size_within_limit_ok():

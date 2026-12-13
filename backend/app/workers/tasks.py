@@ -31,6 +31,7 @@ from app.core.jobs import (
 )
 from app.core.settings import JOB_FAILURE_MARGIN_SEC, settings
 from app.core.storage import get_storage
+from app.core.uploads import read_study_frame
 from app.db.session import SessionLocal
 from app.engine_adapter import get_engine
 from app.repositories import audit as audit_repo
@@ -89,7 +90,6 @@ async def _set_status(study_id: str, status: str) -> None:
 
 def _load_study_table(file_path: str, suffix: str) -> tuple[pd.DataFrame, list[str], dict[str, str]]:
     """Download, validate, and parse the uploaded table once per harmonize job."""
-    sep = "\t" if suffix in (".tsv", ".txt") else ","
     with get_storage().local(file_path) as local_csv:
         max_bytes = settings.max_upload_mb * 1024 * 1024
         size = local_csv.stat().st_size
@@ -97,13 +97,13 @@ def _load_study_table(file_path: str, suffix: str) -> tuple[pd.DataFrame, list[s
             raise PermanentJobError(
                 f"Stored upload is {size} bytes, exceeding the {max_bytes}-byte limit."
             )
-        raw_df = pd.read_csv(local_csv, sep=sep, low_memory=False)
+        raw_df = read_study_frame(local_csv, suffix)
         if settings.max_upload_rows and len(raw_df) > settings.max_upload_rows:
             raise PermanentJobError(
                 f"Stored upload has {len(raw_df)} rows, exceeding the "
                 f"{settings.max_upload_rows}-row limit."
             )
-        str_df = pd.read_csv(local_csv, sep=sep, dtype=str, keep_default_na=True)
+        str_df = read_study_frame(local_csv, suffix, text=True)
     columns, value_fingerprints = proposal_cache.column_signatures_from_df(str_df)
     return raw_df, columns, value_fingerprints
 
