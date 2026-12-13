@@ -10,6 +10,7 @@ import Badge from './ui/Badge';
 import { CompleteStudyDialog } from './CompleteStudyButton';
 import { useCompleteStudy } from '../hooks/queries';
 import { useJobs } from '../context/JobsContext';
+import { pluralize } from '../lib/format';
 
 const CONFETTI = ['#22c55e', '#16a34a', '#86efac', '#4ade80', '#bbf7d0', '#34d399'];
 
@@ -106,8 +107,8 @@ export default function StudyListCard({ study, basePath }: { study: Study; baseP
             <div className="min-w-0">
               <p className="truncate font-semibold text-slate-900 dark:text-slate-100">{study.name}</p>
               <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                <span>{study.row_count ?? '—'} rows</span>·
-                <span>{study.column_count ?? '—'} columns</span>
+                <span>{pluralize(study.row_count, 'row')}</span>·
+                <span>{pluralize(study.column_count, 'column')}</span>
                 {study.status && <Badge tone="slate">{study.status}</Badge>}
               </p>
               {study.upload_date && (

@@ -50,6 +50,7 @@ import PhiUploadConsentDialog from '../components/PhiUploadConsentDialog';
 import { hasRememberedPhiConsent, rememberPhiConsent } from '../lib/uploadConsent';
 import { handleRovingKey } from '../lib/rovingFocus';
 import { nextJobAnnouncement } from '../lib/jobPresentation';
+import { formatCount, formatFileSize, pluralize } from '../lib/format';
 import type { PublicSample } from '../api/types';
 
 type UploadState = 'idle' | 'uploading' | 'error';
@@ -59,6 +60,14 @@ const MODES: { value: HarmonizeMode; label: string; desc: string }[] = [
   { value: 'schema', label: 'Schema only', desc: 'Columns only' },
   { value: 'ontology', label: 'Ontology only', desc: 'Values only' },
 ];
+
+/** "12 columns · 500+ rows"; "+" when the preview stopped before the end of the file. */
+function previewShape(preview: ParsedPreview): string {
+  const rows = preview.truncated
+    ? `${formatCount(preview.rows.length)}+ rows`
+    : pluralize(preview.rows.length, 'row');
+  return `${pluralize(preview.columns.length, 'column')} · ${rows}`;
+}
 
 export default function UploadPage() {
   const navigate = useNavigate();
@@ -100,7 +109,7 @@ export default function UploadPage() {
   const externalNciEnabled = Boolean(serverConfig?.nci_evs_enabled);
   const effectiveNoEgress = !externalNciEnabled || skipExternalNci;
   const uploadHint = isGuest
-    ? `CSV, TSV, or TXT · up to ${serverConfig?.anonymous_max_upload_mb ?? 5} MB · ${(serverConfig?.anonymous_max_upload_rows ?? 500).toLocaleString()} rows · de-identified only`
+    ? `CSV, TSV, or TXT · up to ${serverConfig?.anonymous_max_upload_mb ?? 5} MB · ${pluralize(serverConfig?.anonymous_max_upload_rows ?? 500, 'row')} · de-identified only`
     : 'CSV, TSV, or TXT · up to 50 MB · de-identified metadata only';
 
   const [currentStudyId, setCurrentStudyId] = useState<string | null>(null);
@@ -257,8 +266,8 @@ export default function UploadPage() {
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{file.name}</p>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {(file.size / 1024).toFixed(1)} KB
-                    {preview ? ` · ${preview.columns.length} columns · ${preview.rows.length}${preview.truncated ? '+' : ''} rows` : ''}
+                    {formatFileSize(file.size)}
+                    {preview ? ` · ${previewShape(preview)}` : ''}
                   </p>
                 </div>
               </div>
@@ -424,7 +433,7 @@ export default function UploadPage() {
                       <Table2 className="h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500" />
                       <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">File preview</p>
                       <span className="truncate text-xs text-slate-500 dark:text-slate-400">
-                        {preview.columns.length} cols · {preview.rows.length}{preview.truncated ? '+' : ''} rows
+                        {previewShape(preview)}
                       </span>
                     </div>
                     <button
@@ -433,7 +442,7 @@ export default function UploadPage() {
                       className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                     >
                       <Maximize2 className="h-3.5 w-3.5" />
-                      {preview.rows.length > COMPACT_PREVIEW_ROWS ? `Expand (${preview.rows.length}${preview.truncated ? '+' : ''})` : 'Expand'}
+                      {preview.rows.length > COMPACT_PREVIEW_ROWS ? `Expand (${formatCount(preview.rows.length)}${preview.truncated ? '+' : ''})` : 'Expand'}
                     </button>
                   </div>
                   <PreviewTable
@@ -564,8 +573,8 @@ export default function UploadPage() {
                       Harmonization complete — {followed.studyName}
                     </h3>
                     <p className="mt-0.5 text-xs text-emerald-700 dark:text-emerald-300">
-                      {followed.rowCount != null ? `${followed.rowCount.toLocaleString()} rows` : ''}
-                      {followed.columnCount != null ? ` · ${followed.columnCount.toLocaleString()} columns` : ''}
+                      {followed.rowCount != null ? pluralize(followed.rowCount, 'row') : ''}
+                      {followed.columnCount != null ? ` · ${pluralize(followed.columnCount, 'column')}` : ''}
                       {followed.message ? ` · ${followed.message}` : ' · Ready for review.'}
                     </p>
                   </div>
@@ -669,7 +678,7 @@ export default function UploadPage() {
                               {study.name}
                             </Link>
                             <p className="text-xs text-slate-400 dark:text-slate-500">
-                              {study.row_count ?? '—'} rows · {study.column_count ?? '—'} cols
+                              {pluralize(study.row_count, 'row')} · {pluralize(study.column_count, 'column')}
                             </p>
                           </div>
                           <div className="flex items-center gap-1.5">
@@ -714,7 +723,7 @@ export default function UploadPage() {
                   <Table2 className="h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500" />
                   <Dialog.Title className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{file.name}</Dialog.Title>
                   <Dialog.Description className="shrink-0 text-xs text-slate-500 dark:text-slate-400">
-                    {preview.columns.length} columns · {preview.rows.length}{preview.truncated ? '+' : ''} rows
+                    {previewShape(preview)}
                   </Dialog.Description>
                 </div>
                 <Dialog.Close asChild>
