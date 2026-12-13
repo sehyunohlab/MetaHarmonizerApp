@@ -19,6 +19,7 @@ import { Card, CardHeader, CardBody } from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
 import { LoadingBlock, EmptyState, ErrorState } from '../components/ui/Feedback';
+import ConfirmDialog from '../components/ConfirmDialog';
 import { useAuth } from '../context/AuthContext';
 import { useGuestLifetime } from '../hooks/queries';
 import {
@@ -29,6 +30,9 @@ import {
   revokeSession,
 } from '../api/auth';
 import type { ApiTokenCreated } from '../api/types';
+import { handleRovingKey } from '../lib/rovingFocus';
+
+const SCOPES = ['read', 'write'] as const;
 
 function timeAgo(iso: string | null): string {
   if (!iso) return '—';
@@ -52,6 +56,7 @@ export default function ProfilePage() {
   const [newToken, setNewToken] = useState<ApiTokenCreated | null>(null);
   const [copied, setCopied] = useState(false);
   const [scope, setScope] = useState<'read' | 'write'>('read');
+  const [revokeTokenId, setRevokeTokenId] = useState<number | null>(null);
 
   const revokeSessionM = useMutation({
     mutationFn: revokeSession,
@@ -199,7 +204,9 @@ export default function ProfilePage() {
                   type="button"
                   role="radio"
                   aria-checked={scope === 'read'}
+                  tabIndex={scope === 'read' ? 0 : -1}
                   onClick={() => setScope('read')}
+                  onKeyDown={(e) => handleRovingKey(e, 0, SCOPES.length, (i) => setScope(SCOPES[i]))}
                   className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition ${
                     scope === 'read'
                       ? 'bg-white text-slate-800 shadow-xs ring-1 ring-slate-200 dark:bg-slate-950 dark:text-slate-100 dark:shadow-none dark:ring-slate-700'
@@ -213,7 +220,9 @@ export default function ProfilePage() {
                   type="button"
                   role="radio"
                   aria-checked={scope === 'write'}
+                  tabIndex={scope === 'write' ? 0 : -1}
                   onClick={() => setScope('write')}
+                  onKeyDown={(e) => handleRovingKey(e, 1, SCOPES.length, (i) => setScope(SCOPES[i]))}
                   className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition ${
                     scope === 'write'
                       ? 'bg-white text-accent-700 shadow-xs ring-1 ring-accent-200 dark:bg-slate-950 dark:text-accent-300 dark:shadow-none dark:ring-accent-500/30'
@@ -295,13 +304,33 @@ export default function ProfilePage() {
                   className="text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/15 dark:shadow-none"
                   icon={<Trash2 className="h-3.5 w-3.5" />}
                   loading={revokeTokenM.isPending && revokeTokenM.variables === t.id}
-                  onClick={() => revokeTokenM.mutate(t.id)}
+                  onClick={() => setRevokeTokenId(t.id)}
                 >
                   Revoke
                 </Button>
               </div>
             ))
           )}
+          <ConfirmDialog
+            open={revokeTokenId !== null}
+            onCancel={() => setRevokeTokenId(null)}
+            title="Revoke this API token?"
+            description={
+              <p>
+                Scripts and CLI sessions that use <span className="font-semibold">Token #{revokeTokenId}</span> stop
+                working immediately. This can’t be undone; create a new token if you still need access.
+              </p>
+            }
+            cancelLabel="Keep token"
+            confirmLabel="Revoke token"
+            tone="danger"
+            pending={revokeTokenM.isPending}
+            onConfirm={() => {
+              if (revokeTokenId !== null) {
+                revokeTokenM.mutate(revokeTokenId, { onSettled: () => setRevokeTokenId(null) });
+              }
+            }}
+          />
         </CardBody>
       </Card>
       )}

@@ -1,15 +1,17 @@
-import { useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { useNavigate } from 'react-router-dom';
-import { FileSpreadsheet, ArrowRight, CircleCheck, CheckCircle2, AlertTriangle, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { FileSpreadsheet, ArrowRight, CircleCheck, CheckCircle2, MoreHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Study } from '../api/types';
 import { ApiError } from '../api/http';
 import { Card } from './ui/Card';
 import Badge from './ui/Badge';
+import { CompleteStudyDialog } from './CompleteStudyButton';
 import { useCompleteStudy } from '../hooks/queries';
 import { useJobs } from '../context/JobsContext';
+import { pluralize, studyStatusLabel } from '../lib/format';
 
 const CONFETTI = ['#22c55e', '#16a34a', '#86efac', '#4ade80', '#bbf7d0', '#34d399'];
 
@@ -41,26 +43,29 @@ function Confetti() {
   );
 }
 
-/** Study card used in the picker list.
- *  Once "Complete" succeeds the card turns green, pops a confetti burst, then
- *  leaves the work list. The study is kept (its work still counts toward
- *  the dashboard) but filed away and dropped from the job-tracking tray.
- *  Studies left incomplete are auto-removed after a week. */
+/** Study card used in the picker list. The card opens the study; "Mark
+ *  complete" sits in its menu behind a confirmation. Once completing succeeds
+ *  the card turns green, pops a confetti burst, then leaves the work list. The
+ *  study is kept (its work still counts toward the dashboard) but archived and
+ *  dropped from the jobs list. */
 export default function StudyListCard({ study, basePath }: { study: Study; basePath: string }) {
-  const navigate = useNavigate();
   const complete = useCompleteStudy();
   const { dismiss } = useJobs();
   const [celebrating, setCelebrating] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
 
   const onComplete = () => {
-    setConfirming(false);
     complete.mutate(study.id, {
       onSuccess: () => {
+        setConfirming(false);
         dismiss(study.id);
         setCelebrating(true);
       },
-      onError: (err) => toast.error(err instanceof ApiError ? err.message : 'Could not complete study'),
+      onError: (err) => {
+        setConfirming(false);
+        toast.error(err instanceof ApiError ? err.message : 'Could not complete study');
+      },
     });
   };
 
@@ -94,99 +99,69 @@ export default function StudyListCard({ study, basePath }: { study: Study; baseP
           )}
         </AnimatePresence>
 
-        {/* Main clickable area */}
-        <button
-          onClick={() => navigate(`${basePath}/${study.id}`)}
-          className="group flex w-full items-center justify-between gap-3 p-4 text-left"
+        {/* The whole card opens the study. */}
+        <Link
+          to={`${basePath}/${study.id}`}
+          className="group flex w-full items-center justify-between gap-3 rounded-2xl p-4 pr-12 text-left focus-visible:ring-inset focus-visible:ring-offset-0"
         >
           <div className="flex min-w-0 items-center gap-3">
             <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-500/15 dark:text-primary-300">
               <FileSpreadsheet className="h-5 w-5" />
             </span>
             <div className="min-w-0">
-              <p className="truncate font-semibold text-slate-900 dark:text-slate-100">{study.name}</p>
-              <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                <span>{study.row_count ?? '—'} rows</span>·
-                <span>{study.column_count ?? '—'} columns</span>
-                {study.status && <Badge tone="slate">{study.status}</Badge>}
+              <p className="truncate font-semibold text-slate-900 dark:text-slate-100" title={study.name}>{study.name}</p>
+              <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <span>{pluralize(study.row_count, 'row')}</span>·
+                <span>{pluralize(study.column_count, 'column')}</span>
+                {study.status && <Badge tone="slate">{studyStatusLabel(study.status)}</Badge>}
               </p>
               {study.upload_date && (
-                <p className="mt-0.5 text-[11px] text-slate-400">Uploaded {timeAgo(study.upload_date)}</p>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">Uploaded {timeAgo(study.upload_date)}</p>
               )}
             </div>
           </div>
-          <ArrowRight className="h-4 w-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-primary-500 dark:text-slate-600" />
-        </button>
+          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-primary-700 dark:text-primary-300">
+            Open
+            <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" />
+          </span>
+        </Link>
 
-        {/* Action footer — completing files the study away (removed from the
-            work list + job tray; the study itself is kept). */}
-        <div className="flex items-center justify-between gap-3 border-t border-slate-100 bg-slate-50/60 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-800/40">
-          <p className="text-[11px] leading-tight text-slate-400">
-            Completing files this study away and clears it from your work list.
-            <br className="hidden sm:block" />
-            Left incomplete, it auto-deletes in a week.
-          </p>
-          <button
-            type="button"
-            onClick={() => setConfirming(true)}
-            disabled={celebrating || complete.isPending}
-            title="Mark complete and remove this study"
-            className="group/btn inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-200 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-700 shadow-xs transition hover:border-emerald-300 hover:bg-emerald-50 hover:shadow-sm active:scale-95 disabled:opacity-60 dark:border-emerald-500/30 dark:bg-slate-900 dark:text-emerald-300 dark:hover:bg-emerald-500/10"
+        {/* Completing is one-way, so it stays out of the card's main action. */}
+        <DropdownMenu.Root modal={false}>
+          <DropdownMenu.Trigger
+            ref={menuTriggerRef}
+            aria-label={`More actions for ${study.name}`}
+            className="absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 data-[state=open]:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100 dark:data-[state=open]:bg-slate-800"
           >
-            <CircleCheck className="h-4 w-4 transition group-hover/btn:scale-110" />
-            {complete.isPending ? 'Completing…' : 'Complete'}
-          </button>
-        </div>
+            <MoreHorizontal className="h-4 w-4" />
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content
+              align="end"
+              sideOffset={4}
+              className="z-50 min-w-44 rounded-xl border border-slate-200 bg-white p-1 shadow-pop dark:border-slate-800 dark:bg-slate-900"
+            >
+              <DropdownMenu.Item
+                disabled={celebrating || complete.isPending}
+                onSelect={() => setConfirming(true)}
+                className="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 outline-hidden focus:bg-slate-100 data-disabled:cursor-not-allowed data-disabled:opacity-50 dark:text-slate-200 dark:focus:bg-slate-800"
+              >
+                <CircleCheck className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+                Mark complete…
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
       </Card>
 
-      {/* Confirm before finalizing */}
-      {confirming && createPortal(
-        <div
-          className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 pt-20"
-          onClick={() => setConfirming(false)}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl bg-white p-5 text-left shadow-xl dark:bg-slate-900"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start gap-3">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300">
-                <AlertTriangle className="h-5 w-5" />
-              </span>
-              <div className="min-w-0">
-                <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">Complete this study?</h3>
-                <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-                  Completing <span className="font-semibold">{study.name}</span> finalizes it and
-                  removes it from your active work list. This <span className="font-semibold">cannot be undone</span> from here.
-                </p>
-                <p className="mt-2 text-xs text-slate-500">
-                  Download every export you need <span className="font-semibold">before</span> completing.
-                </p>
-              </div>
-              <button
-                onClick={() => setConfirming(false)}
-                className="ml-auto rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-                aria-label="Cancel"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button onClick={() => setConfirming(false)} className="btn-secondary btn-sm">
-                Cancel
-              </button>
-              <button
-                onClick={onComplete}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700"
-              >
-                <CircleCheck className="h-4 w-4" />
-                Complete study
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body,
-      )}
+      <CompleteStudyDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        studyName={study.name}
+        pending={complete.isPending}
+        returnFocusRef={menuTriggerRef}
+        onConfirm={onComplete}
+      />
     </motion.div>
   );
 }

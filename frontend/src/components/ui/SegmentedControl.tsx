@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { cn } from '../../lib/cn';
+import { handleRovingKey } from '../../lib/rovingFocus';
 
 export interface Segment<T extends string> {
   value: T;
@@ -54,6 +55,8 @@ export default function SegmentedControl<T extends string>({
   className?: string;
   size?: 'sm' | 'md';
 }) {
+  // Tabs keep one stop in the tab order; the arrow keys move between them.
+  const focusIndex = Math.max(0, segments.findIndex((s) => s.value === value));
   return (
     <div
       role="tablist"
@@ -62,7 +65,7 @@ export default function SegmentedControl<T extends string>({
         className,
       )}
     >
-      {segments.map((s) => {
+      {segments.map((s, i) => {
         const active = s.value === value;
         return (
           <button
@@ -70,7 +73,9 @@ export default function SegmentedControl<T extends string>({
             type="button"
             role="tab"
             aria-selected={active}
+            tabIndex={i === focusIndex ? 0 : -1}
             onClick={() => onChange(s.value)}
+            onKeyDown={(e) => handleRovingKey(e, i, segments.length, (next) => onChange(segments[next].value))}
             className={cn(
               'inline-flex items-center gap-1.5 rounded-lg font-medium transition',
               size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-3 py-1.5 text-sm',

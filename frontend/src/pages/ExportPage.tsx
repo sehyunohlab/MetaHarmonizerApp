@@ -4,6 +4,7 @@ import { useStudies } from '../hooks/queries';
 import PageHeader from '../components/ui/PageHeader';
 import SegmentedControl from '../components/ui/SegmentedControl';
 import StudyPicker from '../components/StudyPicker';
+import { pluralize } from '../lib/format';
 import { ChangePreview } from './export/ChangePreview';
 import { ExportDownloads } from './export/ExportDownloads';
 
@@ -42,7 +43,7 @@ export default function ExportPage() {
       >
         {study && (
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            {study.row_count} rows · {study.column_count} columns
+            {pluralize(study.row_count, 'row')} · {pluralize(study.column_count, 'column')}
           </p>
         )}
       </PageHeader>

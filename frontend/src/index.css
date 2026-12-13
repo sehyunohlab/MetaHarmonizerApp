@@ -152,8 +152,9 @@
   If we ever want to remove these styles, we need to add an explicit border
   color utility to any element that depends on these defaults.
 
-  The placeholder colour and button cursor rules below likewise keep the v3
-  Preflight defaults (Tailwind upgrade guide, "Preflight changes").
+  The button cursor rule below likewise keeps the v3 Preflight default
+  (Tailwind upgrade guide, "Preflight changes"). Placeholders are one shade
+  darker than v3's gray-400 so they keep 4.5:1 contrast on white.
 */
 @layer base {
   *,
@@ -166,6 +167,10 @@
 
   input::placeholder,
   textarea::placeholder {
+    color: var(--color-gray-500);
+  }
+  html.dark input::placeholder,
+  html.dark textarea::placeholder {
     color: var(--color-gray-400);
   }
 
@@ -191,9 +196,9 @@
 
 @utility field {
   @apply w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900
-      placeholder:text-slate-400 shadow-xs transition
-      focus:border-primary-500 focus:ring-2 focus:ring-primary-500/30
-      dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500;
+      placeholder:text-slate-500 shadow-xs transition
+      focus:border-primary-500
+      dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-400;
 }
 
 @utility btn {
@@ -333,6 +338,14 @@
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
     color-scheme: light;
+    /* Keep focused or scrolled-to content clear of the sticky header and footer. */
+    scroll-padding-top: 6.5rem;
+    scroll-padding-bottom: 3rem;
+  }
+  @media (min-width: 64rem) {
+    html {
+      scroll-padding-top: 5rem;
+    }
   }
   html.dark {
     color-scheme: dark;
@@ -359,7 +372,7 @@
   }
 
   :focus-visible {
-    @apply outline-hidden ring-2 ring-primary-500/60 ring-offset-2 ring-offset-white dark:ring-offset-slate-950;
+    @apply outline-hidden ring-2 ring-primary-600 ring-offset-2 ring-offset-white dark:ring-primary-400 dark:ring-offset-slate-950;
   }
 }
 

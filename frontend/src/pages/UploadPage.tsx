@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
+import * as Dialog from '@radix-ui/react-dialog';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -24,7 +24,7 @@ import { toast } from 'sonner';
 import FileUploader from '../components/FileUploader';
 import JobsPanel from '../components/JobsPanel';
 import ColumnTokenInput from '../components/ColumnTokenInput';
-import StatusBadge from '../components/StatusBadge';
+import Badge from '../components/ui/Badge';
 import PageHeader from '../components/ui/PageHeader';
 import { Card, CardBody } from '../components/ui/Card';
 import Button from '../components/ui/Button';
@@ -48,6 +48,9 @@ import { ApiError } from '../api/http';
 import { COMPACT_PREVIEW_ROWS, compactPreviewRows } from '../lib/previewRows';
 import PhiUploadConsentDialog from '../components/PhiUploadConsentDialog';
 import { hasRememberedPhiConsent, rememberPhiConsent } from '../lib/uploadConsent';
+import { handleRovingKey } from '../lib/rovingFocus';
+import { nextJobAnnouncement } from '../lib/jobPresentation';
+import { formatCount, formatFileSize, pluralize, studyStatusLabel } from '../lib/format';
 import type { PublicSample } from '../api/types';
 
 type UploadState = 'idle' | 'uploading' | 'error';
@@ -57,6 +60,17 @@ const MODES: { value: HarmonizeMode; label: string; desc: string }[] = [
   { value: 'schema', label: 'Schema only', desc: 'Columns only' },
   { value: 'ontology', label: 'Ontology only', desc: 'Values only' },
 ];
+
+/** Studies listed on the Upload page before "Show all". */
+const STUDY_LIST_PREVIEW = 8;
+
+/** "12 columns · 500+ rows"; "+" when the preview stopped before the end of the file. */
+function previewShape(preview: ParsedPreview): string {
+  const rows = preview.truncated
+    ? `${formatCount(preview.rows.length)}+ rows`
+    : pluralize(preview.rows.length, 'row');
+  return `${pluralize(preview.columns.length, 'column')} · ${rows}`;
+}
 
 export default function UploadPage() {
   const navigate = useNavigate();
@@ -77,6 +91,7 @@ export default function UploadPage() {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [schemaGuideOpen, setSchemaGuideOpen] = useState(false);
   const [studySearch, setStudySearch] = useState('');
+  const [showAllStudies, setShowAllStudies] = useState(false);
 
   const { data: studies, isError: studiesFailed, error: studiesError, refetch: refetchStudies } = useStudies();
   const { data: engineSchemas } = useQuery({
@@ -98,7 +113,7 @@ export default function UploadPage() {
   const externalNciEnabled = Boolean(serverConfig?.nci_evs_enabled);
   const effectiveNoEgress = !externalNciEnabled || skipExternalNci;
   const uploadHint = isGuest
-    ? `CSV, TSV, or TXT · up to ${serverConfig?.anonymous_max_upload_mb ?? 5} MB · ${(serverConfig?.anonymous_max_upload_rows ?? 500).toLocaleString()} rows · de-identified only`
+    ? `CSV, TSV, or TXT · up to ${serverConfig?.anonymous_max_upload_mb ?? 5} MB · ${pluralize(serverConfig?.anonymous_max_upload_rows ?? 500, 'row')} · de-identified only`
     : 'CSV, TSV, or TXT · up to 50 MB · de-identified metadata only';
 
   const [currentStudyId, setCurrentStudyId] = useState<string | null>(null);
@@ -106,13 +121,17 @@ export default function UploadPage() {
     () => (currentStudyId ? jobs.find((j) => j.studyId === currentStudyId) ?? null : null),
     [currentStudyId, jobs],
   );
-  const recentStudies = useMemo(() => {
+  // Seeded from the current jobs so opening the page announces nothing.
+  const [jobAnnouncement, setJobAnnouncement] = useState(() => nextJobAnnouncement(jobs, null));
+  useEffect(() => setJobAnnouncement((prev) => nextJobAnnouncement(jobs, prev)), [jobs]);
+  const matchingStudies = useMemo(() => {
     const list = studies ?? [];
     const q = studySearch.trim().toLowerCase();
-    const filtered = q ? list.filter((s) => s.name.toLowerCase().includes(q)) : list;
-    return filtered.slice(0, 8);
+    return q ? list.filter((s) => s.name.toLowerCase().includes(q)) : list;
   }, [studies, studySearch]);
+  const recentStudies = showAllStudies ? matchingStudies : matchingStudies.slice(0, STUDY_LIST_PREVIEW);
   const selectedSchemaKey = targetSchema ?? engineSchemas?.[0]?.key ?? '';
+  const schemaFocusIndex = Math.max(0, engineSchemas?.findIndex((s) => s.key === selectedSchemaKey) ?? 0);
 
   const acceptFile = (f: File) => {
     setFile(f);
@@ -209,20 +228,6 @@ export default function UploadPage() {
 
   const done = followed && followed.phase === 'done';
 
-  useEffect(() => {
-    if (!previewOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPreviewOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [previewOpen]);
-
   return (
     <div className="space-y-4">
       <PageHeader
@@ -230,6 +235,8 @@ export default function UploadPage() {
         description="Drop a clinical metadata table to map column headers to curated standards and resolve values to biomedical ontologies."
         icon={<Upload className="h-6 w-6" />}
       />
+
+      <p role="status" className="sr-only">{jobAnnouncement?.text}</p>
 
       <PhiUploadConsentDialog
         open={pendingFile !== null}
@@ -263,18 +270,18 @@ export default function UploadPage() {
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{file.name}</p>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {(file.size / 1024).toFixed(1)} KB
-                    {preview ? ` · ${preview.columns.length} columns · ${preview.rows.length}${preview.truncated ? '+' : ''} rows` : ''}
+                    {formatFileSize(file.size)}
+                    {preview ? ` · ${previewShape(preview)}` : ''}
                   </p>
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800">
+                <label className="relative inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary-600 has-[:focus-visible]:ring-offset-2 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:has-[:focus-visible]:ring-primary-400 dark:has-[:focus-visible]:ring-offset-slate-950">
                   <Upload className="h-3.5 w-3.5" />
                   Replace
                   <input
                     type="file"
-                    className="hidden"
+                    className="sr-only"
                     accept=".csv,.tsv,.txt"
                     disabled={state === 'uploading'}
                     onChange={(e) => {
@@ -309,7 +316,7 @@ export default function UploadPage() {
           </Card>
 
           {state === 'error' && error && (
-            <Card className="border-rose-200 bg-rose-50/50 dark:border-rose-500/30 dark:bg-rose-500/10">
+            <Card role="alert" className="border-rose-200 bg-rose-50/50 dark:border-rose-500/30 dark:bg-rose-500/10">
               <CardBody className="flex items-start gap-3 p-3.5">
                 <AlertCircle className="mt-0.5 h-5 w-5 text-rose-600 dark:text-rose-400" />
                 <div>
@@ -324,20 +331,27 @@ export default function UploadPage() {
             <Card className={preview ? 'h-full lg:col-span-5' : 'h-full'}>
               <CardBody className="space-y-3.5 p-4">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Run mode</p>
-                  <div className="mt-2 grid grid-cols-3 gap-2">
-                    {MODES.map((m) => (
+                  <p id="run-mode-label" className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Run mode</p>
+                  <div role="radiogroup" aria-labelledby="run-mode-label" className="mt-2 grid grid-cols-3 gap-2">
+                    {MODES.map((m, i) => (
                       <button
                         key={m.value}
                         type="button"
+                        role="radio"
+                        aria-checked={mode === m.value}
+                        tabIndex={mode === m.value ? 0 : -1}
                         onClick={() => setMode(m.value)}
+                        onKeyDown={(e) => handleRovingKey(e, i, MODES.length, (next) => setMode(MODES[next].value))}
                         className={`rounded-xl border px-2.5 py-2 text-left transition ${
                           mode === m.value
                             ? 'border-primary-400 bg-primary-50 ring-1 ring-primary-200 dark:border-primary-500/60 dark:bg-primary-500/15 dark:ring-primary-500/30'
                             : 'border-slate-200 hover:border-slate-300 dark:border-slate-700 dark:hover:border-slate-600'
                         }`}
                       >
-                        <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100">{m.label}</span>
+                        <span className="flex items-center justify-between gap-1 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {m.label}
+                          {mode === m.value && <CheckCircle2 aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary-600 dark:text-primary-400" />}
+                        </span>
                         <span className="mt-0.5 block truncate text-[11px] text-slate-500 dark:text-slate-400">{m.desc}</span>
                       </button>
                     ))}
@@ -365,7 +379,7 @@ export default function UploadPage() {
                       value={targetSchema ?? ''}
                       onChange={(e) => setTargetSchema(e.target.value || undefined)}
                     >
-                      <option value="">Default{engineSchemas?.length ? ` (${engineSchemas[0].label})` : ''}</option>
+                      <option value="">{engineSchemas?.length ? `Default: ${engineSchemas[0].label}` : 'Default'}</option>
                       {engineSchemas?.map((s) => (
                         <option key={s.key} value={s.key}>
                           {s.label} — {s.fields} fields
@@ -423,7 +437,7 @@ export default function UploadPage() {
                       <Table2 className="h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500" />
                       <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">File preview</p>
                       <span className="truncate text-xs text-slate-500 dark:text-slate-400">
-                        {preview.columns.length} cols · {preview.rows.length}{preview.truncated ? '+' : ''} rows
+                        {previewShape(preview)}
                       </span>
                     </div>
                     <button
@@ -432,7 +446,7 @@ export default function UploadPage() {
                       className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                     >
                       <Maximize2 className="h-3.5 w-3.5" />
-                      {preview.rows.length > COMPACT_PREVIEW_ROWS ? `Expand (${preview.rows.length}${preview.truncated ? '+' : ''})` : 'Expand'}
+                      {preview.rows.length > COMPACT_PREVIEW_ROWS ? `Expand (${formatCount(preview.rows.length)}${preview.truncated ? '+' : ''})` : 'Expand'}
                     </button>
                   </div>
                   <PreviewTable
@@ -473,13 +487,16 @@ export default function UploadPage() {
                   >
                     {engineSchemas.map((schema, idx) => {
                       const active = selectedSchemaKey === schema.key;
+                      const pick = (i: number) => setTargetSchema(i === 0 ? undefined : engineSchemas[i].key);
                       return (
                         <button
                           key={schema.key}
                           type="button"
                           role="radio"
                           aria-checked={active}
-                          onClick={() => setTargetSchema(idx === 0 ? undefined : schema.key)}
+                          tabIndex={idx === schemaFocusIndex ? 0 : -1}
+                          onClick={() => pick(idx)}
+                          onKeyDown={(e) => handleRovingKey(e, idx, engineSchemas.length, pick)}
                           className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-medium transition ${
                             active
                               ? 'border-primary-300 bg-primary-50 text-primary-800 ring-1 ring-inset ring-primary-200 dark:border-primary-500/50 dark:bg-primary-500/15 dark:text-primary-200 dark:ring-primary-500/30'
@@ -560,8 +577,8 @@ export default function UploadPage() {
                       Harmonization complete — {followed.studyName}
                     </h3>
                     <p className="mt-0.5 text-xs text-emerald-700 dark:text-emerald-300">
-                      {followed.rowCount != null ? `${followed.rowCount.toLocaleString()} rows` : ''}
-                      {followed.columnCount != null ? ` · ${followed.columnCount.toLocaleString()} columns` : ''}
+                      {followed.rowCount != null ? pluralize(followed.rowCount, 'row') : ''}
+                      {followed.columnCount != null ? ` · ${pluralize(followed.columnCount, 'column')}` : ''}
                       {followed.message ? ` · ${followed.message}` : ' · Ready for review.'}
                     </p>
                   </div>
@@ -582,7 +599,7 @@ export default function UploadPage() {
           )}
 
           {state === 'error' && error && (
-            <Card className="border-rose-200 bg-rose-50/50 dark:border-rose-500/30 dark:bg-rose-500/10">
+            <Card role="alert" className="border-rose-200 bg-rose-50/50 dark:border-rose-500/30 dark:bg-rose-500/10">
               <CardBody className="flex items-start gap-3 p-4">
                 <AlertCircle className="mt-0.5 h-5 w-5 text-rose-600 dark:text-rose-400" />
                 <div>
@@ -654,22 +671,23 @@ export default function UploadPage() {
                       No studies match &ldquo;{studySearch}&rdquo;.
                     </p>
                   ) : (
-                    <ul className="max-h-44 divide-y divide-slate-100 overflow-y-auto pr-1 dark:divide-slate-800">
+                    <ul className="divide-y divide-slate-100 dark:divide-slate-800">
                       {recentStudies.map((study) => (
                         <li key={study.id} className="flex flex-wrap items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
                           <div className="min-w-0 flex-1">
                             <Link
                               to={`/review/${study.id}`}
+                              title={study.name}
                               className="block truncate text-sm font-medium text-slate-900 hover:text-primary-600 dark:text-slate-100 dark:hover:text-primary-400"
                             >
                               {study.name}
                             </Link>
-                            <p className="text-xs text-slate-400 dark:text-slate-500">
-                              {study.row_count ?? '—'} rows · {study.column_count ?? '—'} cols
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                              {pluralize(study.row_count, 'row')} · {pluralize(study.column_count, 'column')}
                             </p>
                           </div>
                           <div className="flex items-center gap-1.5">
-                            <StatusBadge status={study.status} />
+                            <Badge tone="slate">{studyStatusLabel(study.status)}</Badge>
                             <Link
                               to={`/review/${study.id}`}
                               className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
@@ -693,6 +711,15 @@ export default function UploadPage() {
                       ))}
                     </ul>
                   )}
+                  {matchingStudies.length > STUDY_LIST_PREVIEW && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllStudies((all) => !all)}
+                      className="text-xs font-medium text-primary-600 hover:underline dark:text-primary-400"
+                    >
+                      {showAllStudies ? 'Show fewer' : `Show all ${formatCount(matchingStudies.length)} studies`}
+                    </button>
+                  )}
                 </div>
               )}
             </CardBody>
@@ -700,40 +727,36 @@ export default function UploadPage() {
         </div>
       )}
 
-      {previewOpen && preview && file &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs animate-fade-in"
-            onClick={() => setPreviewOpen(false)}
-          >
-            <div
-              className="w-full max-w-6xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-pop dark:border-slate-700 dark:bg-slate-900"
-              onClick={(e) => e.stopPropagation()}
-            >
+      {preview && file && (
+        <Dialog.Root open={previewOpen} onOpenChange={setPreviewOpen}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs animate-fade-in" />
+            <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-6xl -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-pop focus:outline-hidden dark:border-slate-700 dark:bg-slate-900">
               <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
                 <div className="flex min-w-0 items-center gap-2">
                   <Table2 className="h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500" />
-                  <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{file.name}</p>
-                  <span className="shrink-0 text-xs text-slate-500 dark:text-slate-400">
-                    {preview.columns.length} columns · {preview.rows.length}{preview.truncated ? '+' : ''} rows
-                  </span>
+                  <Dialog.Title className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{file.name}</Dialog.Title>
+                  <Dialog.Description className="shrink-0 text-xs text-slate-500 dark:text-slate-400">
+                    {previewShape(preview)}
+                  </Dialog.Description>
                 </div>
-                <button
-                  type="button"
-                  aria-label="Close preview"
-                  onClick={() => setPreviewOpen(false)}
-                  className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                <Dialog.Close asChild>
+                  <button
+                    type="button"
+                    aria-label="Close preview"
+                    className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </Dialog.Close>
               </div>
               <div className="p-4">
                 <PreviewTable columns={preview.columns} rows={preview.rows} heightClass="max-h-[calc(100vh-9rem)]" />
               </div>
-            </div>
-          </div>,
-          document.body,
-        )}
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      )}
     </div>
   );
 }

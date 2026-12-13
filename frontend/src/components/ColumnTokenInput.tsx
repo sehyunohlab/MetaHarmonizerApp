@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { computePopoverPosition, type PopoverPosition } from '../lib/popoverPosition';
+import { columnSuggestions } from '../lib/columnSuggestions';
 
 interface Props {
   /** Columns already selected (shown as chips). */
@@ -14,10 +15,11 @@ interface Props {
 }
 
 /**
- * Tag/chip input with type-ahead. The user types a column name; matching
- * columns from the uploaded file appear in a viewport-aware portaled dropdown
- * that flips upward when space below is tight so it never clips or overlaps
- * footers. Enter / comma / click confirms.
+ * Tag/chip input with type-ahead (an ARIA combobox). The user types a column
+ * name; matching columns from the uploaded file appear in a viewport-aware
+ * portaled listbox that flips upward when space below is tight so it never
+ * clips or overlaps footers. Enter / comma / click confirms, preferring the
+ * exact column name.
  */
 export default function ColumnTokenInput({
   value,
@@ -33,15 +35,14 @@ export default function ColumnTokenInput({
   const boxRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listId = useId();
+  const optionId = (i: number) => `${listId}-${i}`;
 
-  const suggestions = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const chosen = new Set(value.map((v) => v.toLowerCase()));
-    return options
-      .filter((c) => !chosen.has(c.toLowerCase()))
-      .filter((c) => !q || c.toLowerCase().includes(q))
-      .slice(0, 12);
-  }, [query, options, value]);
+  const suggestions = useMemo(
+    () => columnSuggestions(options, value, query),
+    [query, options, value],
+  );
+  const listOpen = open && suggestions.length > 0 && position !== null;
 
   const updatePosition = useCallback(() => {
     const box = boxRef.current;
@@ -102,6 +103,10 @@ export default function ColumnTokenInput({
 
   const remove = (col: string) => onChange(value.filter((v) => v !== col));
 
+  useEffect(() => {
+    if (listOpen) document.getElementById(optionId(active))?.scrollIntoView({ block: 'nearest' });
+  }, [active, listOpen, listId]);
+
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if ((e.key === 'Enter' || e.key === ',') && (suggestions[active] || query.trim())) {
       e.preventDefault();
@@ -110,11 +115,12 @@ export default function ColumnTokenInput({
       remove(value[value.length - 1]);
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setActive((a) => Math.min(a + 1, suggestions.length - 1));
+      if (!open) setOpen(true);
+      else setActive((a) => Math.min(a + 1, suggestions.length - 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setActive((a) => Math.max(a - 1, 0));
-    } else if (e.key === 'Escape') {
+    } else if (e.key === 'Escape' || e.key === 'Tab') {
       setOpen(false);
     }
   };
@@ -149,6 +155,11 @@ export default function ColumnTokenInput({
           id={id}
           ref={inputRef}
           type="text"
+          role="combobox"
+          aria-expanded={listOpen}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={listOpen ? optionId(active) : undefined}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -162,12 +173,13 @@ export default function ColumnTokenInput({
         />
       </div>
 
-      {open &&
-        suggestions.length > 0 &&
-        position &&
+      {listOpen &&
         createPortal(
           <ul
             ref={listRef}
+            id={listId}
+            role="listbox"
+            aria-label="Matching columns"
             style={{
               position: 'fixed',
               left: position.left,
@@ -179,22 +191,23 @@ export default function ColumnTokenInput({
             className="z-50 overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white py-1 shadow-xl dark:border-slate-700 dark:bg-slate-900"
           >
             {suggestions.map((c, i) => (
-              <li key={c}>
-                <button
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    add(c);
-                  }}
-                  onMouseEnter={() => setActive(i)}
-                  className={`block w-full truncate px-3 py-1.5 text-left font-mono text-xs ${
-                    i === active
-                      ? 'bg-primary-50 text-primary-700 dark:bg-primary-500/15 dark:text-primary-300'
-                      : 'text-slate-700 dark:text-slate-300'
-                  }`}
-                >
-                  {c}
-                </button>
+              <li
+                key={c}
+                id={optionId(i)}
+                role="option"
+                aria-selected={i === active}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  add(c);
+                }}
+                onMouseEnter={() => setActive(i)}
+                className={`cursor-pointer truncate px-3 py-1.5 font-mono text-xs ${
+                  i === active
+                    ? 'bg-primary-50 text-primary-700 dark:bg-primary-500/15 dark:text-primary-300'
+                    : 'text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {c}
               </li>
             ))}
           </ul>,

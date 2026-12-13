@@ -1,6 +1,6 @@
 import { Routes, Route, NavLink, Link, Navigate, useLocation } from 'react-router-dom';
 import { Upload, Table2, BarChart3, Download, Shield, Activity, BookOpen } from 'lucide-react';
-import { lazy, Suspense, useState, type ComponentType, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import Brand from './components/Brand';
 import UserMenu from './components/UserMenu';
 import NotificationBell from './components/NotificationBell';
@@ -12,6 +12,7 @@ import type { GuestExitTarget } from './components/GuestExitDialog';
 import { LoadingBlock } from './components/ui/Feedback';
 import { useAuth } from './context/AuthContext';
 import { useGuestLifetime } from './hooks/queries';
+import { routeTitle } from './lib/routeTitle';
 import type { Role } from './api/types';
 
 // Eager: login entry page. Lazy: secondary auth & feature routes (code-split).
@@ -197,10 +198,11 @@ function TopNav({ onLeaveGuest }: { onLeaveGuest: (target: GuestExitTarget) => v
         </div>
       </div>
 
-      {/* Tablet / mobile secondary tab strip (includes Admin & Activity when applicable) */}
+      {/* Tablet / mobile secondary tab strip (includes Admin & Activity when applicable).
+          The sticky end fade shows that more tabs scroll in from the right. */}
       <nav
         aria-label="Mobile navigation"
-        className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 px-3 py-1.5 lg:hidden dark:border-slate-800"
+        className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 px-3 py-1.5 after:pointer-events-none after:sticky after:right-0 after:w-8 after:shrink-0 after:self-stretch after:bg-linear-to-l after:from-white lg:hidden dark:border-slate-800 dark:after:from-slate-900"
       >
         {visibleNav.map(({ to, icon: Icon, label, end }) => (
           <NavLink
@@ -259,6 +261,16 @@ function AppLayout({ children }: { children: ReactNode }) {
       <div className="pointer-events-none fixed inset-0 -z-10 bg-mesh-primary" />
       <SquaresBackdrop className="fixed inset-0 -z-10" />
 
+      <a
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById('main')?.focus();
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-white focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-primary-700 focus:shadow-pop dark:focus:bg-slate-900 dark:focus:text-primary-300"
+      >
+        Skip to main content
+      </a>
       <TopNav onLeaveGuest={setGuestExit} />
       {isGuest && (
         <div className="border-b border-slate-200/80 bg-slate-100/80 px-4 py-1 text-center text-xs text-slate-600 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-300">
@@ -286,12 +298,12 @@ function AppLayout({ children }: { children: ReactNode }) {
           <GuestExitDialog target={guestExit} onStay={() => setGuestExit(null)} />
         </Suspense>
       )}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-4 sm:px-6 sm:py-5 lg:px-8">
+      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-7xl flex-1 px-4 py-4 focus-visible:ring-0 focus-visible:ring-offset-0 sm:px-6 sm:py-5 lg:px-8">
         <Suspense fallback={<LoadingBlock />}>
           {children}
         </Suspense>
       </main>
-      <footer className="sticky bottom-0 z-30 border-t border-slate-200/80 bg-white/90 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/90">
+      <footer className="z-30 border-t border-slate-200/80 bg-white/90 backdrop-blur-md sm:sticky sm:bottom-0 dark:border-slate-800/80 dark:bg-slate-900/90">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2 text-xs text-slate-500 sm:px-6 lg:px-8 dark:text-slate-400">
           <span className="truncate">MetaHarmonizer · De-identified metadata only · Local server processing</span>
           <nav className="flex shrink-0 items-center gap-x-4">
@@ -347,6 +359,11 @@ function PublicOnly({ children }: { children: ReactNode }) {
 }
 
 export default function App() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    document.title = routeTitle(pathname);
+  }, [pathname]);
+
   return (
     <Routes>
       <Route path="/login" element={<PublicOnly><LoginPage /></PublicOnly>} />

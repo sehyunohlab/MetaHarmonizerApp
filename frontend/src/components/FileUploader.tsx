@@ -46,7 +46,7 @@ export default function FileUploader({
 
   return (
       <label
-      className={`flex w-full cursor-pointer rounded-2xl border-2 border-dashed transition
+      className={`relative flex w-full cursor-pointer rounded-2xl border-2 border-dashed transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary-600 has-[:focus-visible]:ring-offset-2 dark:has-[:focus-visible]:ring-primary-400 dark:has-[:focus-visible]:ring-offset-slate-950
         ${selectedName ? 'items-center gap-3 px-4 py-3' : 'h-full min-h-[124px] flex-col items-center justify-center px-5 py-4'}
         ${dragActive ? 'border-primary-500 bg-primary-50 dark:bg-primary-500/10' : 'border-slate-300 bg-white hover:border-primary-300 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:border-primary-500 dark:hover:bg-slate-800'}
         ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
@@ -80,7 +80,7 @@ export default function FileUploader({
       )}
       <input
         type="file"
-        className="hidden"
+        className="sr-only"
         accept={accept}
         onChange={handleChange}
         disabled={disabled}
