@@ -138,7 +138,7 @@ jobs:
           If any \`*_schema.csv\` dictionary changed, **Knowledge Base Refresh** (\`schema_only=true\`) then rebuilds the updated per-field ontology corpora into \`kb-latest\`. The new schemas reach production at the next app deploy.
           EOF
           cat > "$RUNNER_TEMP/confirm_note.md" <<'EOF'
-          Opening the pull request confirms the schema update: it merges itself when the required checks pass. If `main` has moved on since, it first asks you to click **Update branch** once. If a data dictionary changed, Knowledge Base Refresh then rebuilds its corpora and sends you the new knowledge base to confirm the same way. Production gets the new schemas only at the next app deploy.
+          Opening the pull request confirms the schema update: it merges itself when the required checks pass. If a data dictionary changed, Knowledge Base Refresh then rebuilds its corpora and sends you the new knowledge base to confirm the same way. Production gets the new schemas only at the next app deploy.
           EOF
 
           bash scripts/open_automation_pr.sh --base main --head "$BRANCH" \

@@ -18,10 +18,7 @@ name: Confirm Automation PR
 #
 # Auto-merge turned on with the workflow token merges as github-actions, and
 # that push starts no workflows, so this workflow starts Knowledge Base Refresh
-# itself (compare_to: the commit before the merge). For the same reason it
-# can't bring a branch that is behind main up to date: checks it started on the
-# new commit wouldn't count for branch protection, so it asks a maintainer to
-# click "Update branch" instead.
+# itself (compare_to: the commit before the merge).
 
 on:
   pull_request:

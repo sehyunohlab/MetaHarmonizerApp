@@ -168,17 +168,14 @@ has comments "@AhmedOsamaAli The real-engine regression didn't pass"
 has comments '[This run](https://github.com/o/r/actions/runs/99)'
 lacks log 'pr merge'
 
-start asks_once_to_update_a_branch_behind_main
+start turns_on_auto_merge_for_a_branch_behind_main
 kb_files
-pr_lines 'open false - behind false head1 -' 'open false - behind false head1 -' 'open false - behind false head1 -' \
-  'open false - blocked false head2 -' 'open false - blocked true head2 -' 'closed true github-actions[bot] clean true head2 merged1'
+pr_lines 'open false - behind false head1 -' 'open false - behind false head1 -' 'open false - behind true head1 -' \
+  'closed true github-actions[bot] clean true head1 merged1'
 merge kb-refresh/sha-0123456789ab || fail "exit $?"
-has comments '@AhmedOsamaAli It'"'"'s behind `main`, and branch protection merges only up-to-date branches. Click **Update branch** once'
-[[ $(grep -c 'Update branch' "$MOCK_GH_DIR/comments") == 1 ]] || fail 'asked more than once'
-has log 'gh api repos/o/r/compare/main...head2'
-has log 'gh pr merge 7 --auto --squash --delete-branch --match-head-commit head2'
-lacks log 'match-head-commit head1'
+has log 'gh pr merge 7 --auto --squash --delete-branch --match-head-commit head1'
 has comments 'Auto-merge is on'
+lacks comments 'Update branch'
 
 start pins_auto_merge_again_when_the_head_moves
 schema_files
@@ -230,7 +227,7 @@ lacks log 'pr merge 7 --auto'
 
 start stops_after_waiting_too_long
 schema_files
-pr_lines 'open false - behind false head1 -'
+pr_lines 'open false - unknown false head1 -'
 if WAIT_MINUTES=0 merge chore/schema-registry-sync; then fail "must fail after the wait"; fi
 has comments "@AhmedOsamaAli It hasn't merged after 0 minutes"
 lacks log 'disable-auto'

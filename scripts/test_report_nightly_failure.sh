@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # backticks in single quotes are Markdown code spans
+set -Eeuo pipefail
+
+source_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+script="$source_root/scripts/report_nightly_failure.sh"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/bin"
+
+# gh stand-in: logs "gh <args>", keeps issue and comment bodies, and answers
+# from files in $MOCK_GH_DIR, already shaped the way the script's --jq prints them.
+cat >"$tmp/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+dir=${MOCK_GH_DIR:?}
+printf 'gh %s\n' "$*" >>"$dir/log"
+case "$*" in
+  "issue list --state open --author github-actions[bot] "*) cat "$dir/issues" 2>/dev/null || true ;;
+  "issue create --title "*)
+    if [[ $* == *" --assignee "* && -f $dir/refuse_assign ]]; then exit 1; fi
+    printf 'new %s: %s\n' "$4" "$6" >>"$dir/posted"
+    echo https://github.com/o/r/issues/12
+    ;;
+  "issue comment "*)
+    printf '#%s %s\n' "$3" "$5" >>"$dir/posted"
+    echo "https://github.com/o/r/issues/$3#issuecomment-1"
+    ;;
+  *)
+    echo "unexpected gh call: $*" >&2
+    exit 64
+    ;;
+esac
+EOF
+chmod +x "$tmp/bin/gh"
+
+export PATH="$tmp/bin:$PATH"
+export GH_REPO=o/r WORKFLOW='Application CI' RUN_URL=https://github.com/o/r/actions/runs/5
+export HEAD_SHA=0123456789abcdef0123456789abcdef01234567
+unset AUTOMATION_MAINTAINERS
+
+fail() {
+  printf 'FAIL [%s]: %s\n' "$case_name" "$*" >&2
+  for file in log out err posted summary; do
+    if [[ -f $MOCK_GH_DIR/$file ]]; then printf -- '--- %s\n' "$file" >&2; cat "$MOCK_GH_DIR/$file" >&2; fi
+  done
+  exit 1
+}
+start() {
+  case_name=$1
+  export MOCK_GH_DIR="$tmp/$1"
+  export GITHUB_STEP_SUMMARY="$MOCK_GH_DIR/summary"
+  mkdir -p "$MOCK_GH_DIR"
+  : >"$MOCK_GH_DIR/log"
+}
+report() { bash "$script" >"$MOCK_GH_DIR/out" 2>"$MOCK_GH_DIR/err"; }
+has() { grep -qF -- "$2" "$MOCK_GH_DIR/$1" || fail "$1 lacks: $2"; }
+lacks() { ! grep -qF -- "$2" "$MOCK_GH_DIR/$1" 2>/dev/null || fail "$1 has: $2"; }
+
+start opens_an_issue_for_the_first_failure
+printf '3\tNightly run failed: Security Gates\n' >"$MOCK_GH_DIR/issues"
+report || fail "exit $?"
+has posted 'new Nightly run failed: Application CI: @AhmedOsamaAli The nightly run of **Application CI** on `main` failed at `0123456789ab`: https://github.com/o/r/actions/runs/5'
+has posted 'Fix `main`, then close this issue.'
+has log '--assignee AhmedOsamaAli'
+lacks log 'issue comment'
+has summary 'Reported the failed nightly run in https://github.com/o/r/issues/12.'
+
+start comments_while_the_issue_is_open
+printf '3\tNightly run failed: Security Gates\n9\tNightly run failed: Application CI\n' >"$MOCK_GH_DIR/issues"
+report || fail "exit $?"
+has posted '#9 @AhmedOsamaAli The nightly run of **Application CI** on `main` failed at `0123456789ab`'
+lacks log 'issue create'
+
+start opens_it_unassigned_when_assignment_fails
+touch "$MOCK_GH_DIR/refuse_assign"
+report || fail "exit $?"
+has err "Couldn't assign AhmedOsamaAli; the issue only @mentions them."
+[[ $(grep -c '^gh issue create' "$MOCK_GH_DIR/log") == 2 ]] || fail 'did not open it without the assignee'
+has posted 'new Nightly run failed: Application CI: @AhmedOsamaAli The nightly run'
+
+start mentions_the_logins_in_the_variable
+AUTOMATION_MAINTAINERS='alice, @bob' report || fail "exit $?"
+has log '--assignee alice,bob'
+has posted ': @alice @bob The nightly run'
+
+printf 'nightly failure report tests passed\n'

@@ -9,10 +9,9 @@
 #        AUTOMATION_MAINTAINERS opened it from this repository and its head
 #        commit changes only what that automation writes. Otherwise it prints
 #        nothing and says why in the step summary.
-# merge  waits for the merge (at most WAIT_MINUTES, default 180). Once the
-#        branch is up to date, it checks the head the same way and turns on
-#        squash auto-merge for exactly that commit; it comments whenever the
-#        pull request needs a maintainer.
+# merge  waits for the merge (at most WAIT_MINUTES, default 180). It checks the
+#        head the same way and turns on squash auto-merge for exactly that
+#        commit; it comments whenever the pull request needs a maintainer.
 #        An auto-merge by the workflow token pushes as github-actions, which
 #        starts no workflows, so after a schema or engine merge this starts
 #        Knowledge Base Refresh itself.
@@ -148,7 +147,7 @@ pr_state() {
 }
 
 merge() {
-  local wait_minutes=${WAIT_MINUTES:-180} asked='' parent='' deadline failed note behind
+  local wait_minutes=${WAIT_MINUTES:-180} parent='' deadline failed note
   poll=${POLL_SECONDS:-60} checked='' pinned='' announced=''
   pr_state
   check_head
@@ -166,9 +165,8 @@ merge() {
     schema) note+=' This workflow then starts Knowledge Base Refresh: if a data dictionary changed, it rebuilds those corpora and sends you the new knowledge base to confirm the same way. Production gets the new schemas at the next app deploy.' ;;
     engine) note="The real-engine regression passed. $note This workflow then starts Knowledge Base Refresh, which rebuilds the knowledge base only if upstream changed code it depends on. Production runs the new engine only after the next app deploy." ;;
   esac
-  behind="$mention It's behind \`$BASE_REF\`, and branch protection merges only up-to-date branches. Click **Update branch** once: the checks then run again, and it merges itself when they pass."
-  # Auto-merge only ever stays on for a head checked here: it is turned on once
-  # the branch is up to date, and pinned again when the head moves under it.
+  # Auto-merge only ever stays on for a head checked here: it is pinned again
+  # when the head moves under it.
   deadline=$((SECONDS + wait_minutes * 60))
   while :; do
     if pr_state; then
@@ -183,17 +181,11 @@ merge() {
         stop "Required checks failed ($failed), so auto-merge is off now. Fix them and merge it yourself, or close and reopen it to try again."
       fi
       case $merge_state in
-        behind)
-          if [[ $asked != "$head" ]]; then
-            say "$behind"
-            asked=$head
-          fi
-          ;;
         dirty)
           turn_off_auto_merge
           stop "It conflicts with \`$BASE_REF\`, so auto-merge is off now. Resolve the conflict and merge it yourself, or close it."
           ;;
-        blocked | clean | unstable | has_hooks)
+        behind | blocked | clean | unstable | has_hooks)
           if [[ $auto == true ]]; then
             if [[ $head != "${pinned:-$checked}" ]]; then
               turn_off_auto_merge

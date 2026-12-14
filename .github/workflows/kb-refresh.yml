@@ -615,7 +615,7 @@ jobs:
           git push --force -u origin "$BR"
           echo "[This KB refresh]($RUN_URL) republished \`kb-latest\`. New sha256: \`${SHA}\`. Merging this PR rolls the bundle out: production installs only the bundle pinned on main, within the hour." > "$RUNNER_TEMP/pr_body.md"
           cat > "$RUNNER_TEMP/confirm_note.md" <<'EOF'
-          Opening the pull request confirms the new knowledge base: it merges itself when the required checks pass. If `main` has moved on since, it first asks you to click **Update branch** once. After it merges, production switches to the new knowledge base within about an hour, with no deploy. If the new bundle fails its checks on the server, production keeps the current one.
+          Opening the pull request confirms the new knowledge base: it merges itself when the required checks pass. After it merges, production switches to the new knowledge base within about an hour, with no deploy. If the new bundle fails its checks on the server, production keeps the current one.
           EOF
           PR_URL=$(bash scripts/open_automation_pr.sh --base main --head "$BR" \
             --title "Refresh KB bundle (bump sha256)" \

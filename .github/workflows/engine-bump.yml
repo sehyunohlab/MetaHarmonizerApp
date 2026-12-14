@@ -318,7 +318,7 @@ jobs:
             echo "Production changes only when an operator deploys the merged commit (docs/release-process.md)."
           } > "$RUNNER_TEMP/pr_body.md"
           cat > "$RUNNER_TEMP/confirm_note.md" <<'EOF'
-          Opening the pull request confirms the upgrade: it merges itself once the real-engine regression and the required checks pass. If `main` has moved on since, it first asks you to click **Update branch** once. If upstream changed code the knowledge base depends on, Knowledge Base Refresh then rebuilds it and sends you the new knowledge base to confirm the same way. Production runs the new engine only after the next app deploy.
+          Opening the pull request confirms the upgrade: it merges itself once the real-engine regression and the required checks pass. If upstream changed code the knowledge base depends on, Knowledge Base Refresh then rebuilds it and sends you the new knowledge base to confirm the same way. Production runs the new engine only after the next app deploy.
           EOF
           PR_URL=$(bash scripts/open_automation_pr.sh --base "$BASE" --head "$BR" \
             --title "Bump engine to upstream ${NEW:0:12}" \

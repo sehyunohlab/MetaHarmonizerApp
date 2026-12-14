@@ -1,0 +1,44 @@
+name: Nightly Alert
+
+# Application CI, Container Deployment Smoke and Security Gates, the workflows
+# behind the required checks, also run on main every night: branch protection
+# doesn't make a pull request catch up with main before it merges, so the
+# nightly run is the first to test merged pull requests together. When one of
+# those scheduled runs fails or is cancelled (a job that reaches its time limit
+# ends cancelled), this opens an issue assigned to the AUTOMATION_MAINTAINERS
+# logins (default AhmedOsamaAli) that @mentions them, or comments on the open
+# one, so GitHub emails them (scripts/report_nightly_failure.sh).
+
+on:
+  workflow_run:
+    workflows: ["Application CI", "Container Deployment Smoke", "Security Gates"]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  report:
+    name: Report a Failed Nightly Run
+    if: >-
+      github.event.workflow_run.event == 'schedule' &&
+      contains(fromJSON('["failure", "cancelled", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # open, assign and comment on the issue
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Open or comment on the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          AUTOMATION_MAINTAINERS: ${{ vars.AUTOMATION_MAINTAINERS }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: bash scripts/report_nightly_failure.sh
