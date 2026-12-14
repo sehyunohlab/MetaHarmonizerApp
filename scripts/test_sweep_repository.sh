@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016 # backticks in single quotes are Markdown code spans
 set -Eeuo pipefail
 
 source_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -8,25 +7,14 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin"
 
-# gh stand-in: logs "gh <args>", keeps posted comments, and answers from files in
-# $MOCK_GH_DIR, already shaped the way the script's --jq filters print them.
+# gh stand-in: logs "gh <args>" and answers from files in $MOCK_GH_DIR, already
+# shaped the way the script's --jq filters print them.
 cat >"$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 dir=${MOCK_GH_DIR:?}
 printf 'gh %s\n' "$*" >>"$dir/log"
 case "$*" in
-  "pr list --state open --author app/dependabot"*) cat "$dir/behind_prs" 2>/dev/null || true ;;
-  "api repos/o/r/compare/"*)
-    sha=${2#repos/o/r/compare/}
-    cat "$dir/since_${sha%%...*}" 2>/dev/null || true
-    ;;
-  "api repos/o/r/issues/"*"/comments"*)
-    number=${2#repos/o/r/issues/}
-    cat "$dir/comments_${number%%/*}" 2>/dev/null || true
-    ;;
-  "pr edit "*) [[ ! -f $dir/refuse_assign ]] ;;
-  "pr comment "*) printf '#%s %s\n' "$3" "${@: -1}" >>"$dir/posted" ;;
   "api repos/o/r --jq .default_branch") echo main ;;
   "api repos/o/r/pulls?"*) cat "$dir/prs" ;;
   "api repos/o/r/branches?"*) cat "$dir/branches" ;;
@@ -43,14 +31,10 @@ chmod +x "$tmp/bin/gh"
 
 export PATH="$tmp/bin:$PATH"
 export GH_REPO=o/r
-unset AUTOMATION_MAINTAINERS
-
-days_ago=$(date -u -d '-2 days' +%Y-%m-%dT%H:%M:%SZ)
-hours_ago=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
 
 fail() {
   printf 'FAIL [%s]: %s\n' "$case_name" "$*" >&2
-  for file in log out err posted summary; do
+  for file in log out err summary; do
     if [[ -f $MOCK_GH_DIR/$file ]]; then printf -- '--- %s\n' "$file" >&2; cat "$MOCK_GH_DIR/$file" >&2; fi
   done
   exit 1
@@ -65,63 +49,6 @@ start() {
 sweep() { bash "$script" "$@" >"$MOCK_GH_DIR/out" 2>"$MOCK_GH_DIR/err"; }
 has() { grep -qF -- "$2" "$MOCK_GH_DIR/$1" || fail "$1 lacks: $2"; }
 lacks() { ! grep -qF -- "$2" "$MOCK_GH_DIR/$1" 2>/dev/null || fail "$1 has: $2"; }
-behind() {
-  local pr
-  for pr in "$@"; do printf '%s\t%s\tmain\n' "${pr%%:*}" "${pr#*:}"; done >"$MOCK_GH_DIR/behind_prs"
-}
-
-start asks_about_a_pr_behind_for_more_than_a_day
-behind 11:head11 12:head12
-echo "$days_ago" >"$MOCK_GH_DIR/since_head11"
-echo "$hours_ago" >"$MOCK_GH_DIR/since_head12"
-sweep behind-dependency-prs || fail "exit $?"
-has log 'gh pr edit 11 --add-assignee AhmedOsamaAli'
-has posted '#11 @AhmedOsamaAli, this dependency update has been behind `main` for more than a day, and branch protection merges only up-to-date branches. Click **Update branch** once; it merges itself when checks pass.'
-has posted '<!-- behind-reminder head11 -->'
-lacks log 'pr edit 12'
-lacks posted '#12'
-has summary "Asked @AhmedOsamaAli to update #11, behind \`main\` since $days_ago."
-
-start asks_once_per_head_commit
-behind 11:head11
-echo "$days_ago" >"$MOCK_GH_DIR/since_head11"
-printf 'other comment\n<!-- behind-reminder head11 -->\n' >"$MOCK_GH_DIR/comments_11"
-sweep behind-dependency-prs || fail "exit $?"
-lacks log 'pr edit'
-lacks log 'pr comment'
-# A new head commit that is behind again is worth one more email.
-behind 11:head11b
-echo "$days_ago" >"$MOCK_GH_DIR/since_head11b"
-sweep behind-dependency-prs || fail "exit $?"
-has posted '<!-- behind-reminder head11b -->'
-
-start ignores_a_pr_that_caught_up
-behind 11:head11
-: >"$MOCK_GH_DIR/since_head11"
-sweep behind-dependency-prs || fail "exit $?"
-lacks log 'pr comment'
-
-start mentions_when_assignment_fails
-behind 11:head11
-echo "$days_ago" >"$MOCK_GH_DIR/since_head11"
-touch "$MOCK_GH_DIR/refuse_assign"
-sweep behind-dependency-prs || fail "exit $?"
-has err "Couldn't assign #11 to AhmedOsamaAli"
-has posted '#11 @AhmedOsamaAli, this dependency update'
-
-start asks_the_logins_in_the_variable
-behind 11:head11
-echo "$days_ago" >"$MOCK_GH_DIR/since_head11"
-AUTOMATION_MAINTAINERS='alice, @bob' sweep behind-dependency-prs || fail "exit $?"
-has log 'gh pr edit 11 --add-assignee alice,bob'
-has posted '#11 @alice, @bob, this dependency update'
-
-start asks_nobody_without_a_valid_login
-behind 11:head11
-echo "$days_ago" >"$MOCK_GH_DIR/since_head11"
-AUTOMATION_MAINTAINERS='bad_login!' sweep behind-dependency-prs || fail "exit $?"
-has err 'no valid login'
-lacks log 'pr list'
 
 start deletes_only_branches_of_finished_prs
 printf '%s\n' \

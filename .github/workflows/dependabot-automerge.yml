@@ -5,13 +5,8 @@ name: Dependency Auto-Merge
 #
 # Uses `workflow_run` (not `pull_request_target`, which GitHub restricts on
 # public repositories and fails at startup) plus a daily sweep
-# (scripts/sweep_repository.sh) that:
-#   - emails the AUTOMATION_MAINTAINERS when a labeled Dependabot PR has been
-#     behind `main` for more than a day: strict branch protection merges only
-#     up-to-date branches, and Dependabot ignores `@dependabot rebase` from the
-#     workflow token, so one click on "Update branch" is needed;
-#   - deletes the branches of merged and closed PRs, which auto-merges done for
-#     the workflow token leave behind.
+# (scripts/sweep_repository.sh) that deletes the branches of merged and closed
+# PRs, which auto-merges done for the workflow token leave behind.
 # Untrusted PR code is never checked out or executed.
 
 on:
@@ -25,7 +20,6 @@ on:
 permissions:
   contents: write # delete branches of merged and closed PRs
   pull-requests: write
-  issues: write # assign and mention the maintainers on a stuck PR
 
 concurrency:
   group: dependabot-automerge
@@ -74,14 +68,6 @@ jobs:
         if: github.event_name != 'workflow_run'
         with:
           persist-credentials: false
-
-      - name: Email the maintainers about dependency PRs stuck behind main
-        if: github.event_name != 'workflow_run'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          AUTOMATION_MAINTAINERS: ${{ vars.AUTOMATION_MAINTAINERS }}
-        run: bash scripts/sweep_repository.sh behind-dependency-prs
 
       - name: Delete branches of merged and closed PRs
         if: github.event_name != 'workflow_run'

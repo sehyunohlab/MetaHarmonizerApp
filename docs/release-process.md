@@ -149,14 +149,10 @@ turns on squash auto-merge. Nothing else needs a click:
 | Schema sync: `chore/schema-registry-sync`, only `backend/data/schema/registry/` | the required checks pass | Knowledge Base Refresh rebuilds the corpora of changed dictionaries and opens its own checksum PR to confirm | gets the new schemas at the next app deploy |
 | Engine bump: `engine-bump/<hex>`, only `backend/vendor/` and `backend/requirements.txt` | the real-engine regression and the required checks pass | Knowledge Base Refresh rebuilds the KB only if upstream changed code it depends on | runs the new engine after the next app deploy |
 
-Branch protection merges only branches that are up to date with `main`. If
-`main` moved after the branch was pushed, the workflow comments asking you to
-click **Update branch** once. It can't update the branch itself: GitHub starts
-no workflows for the workflow token's pushes, and checks from workflows it
-dispatches don't count for branch protection. For the same reason an
-auto-merge starts no push workflows, so the workflow starts Knowledge Base
-Refresh itself, with `compare_to` set to the commit before the merge; a merge
-by a person starts it through its push trigger.
+GitHub starts no workflows for the workflow token's pushes, so an auto-merge
+starts no push workflows: the workflow starts Knowledge Base Refresh itself,
+with `compare_to` set to the commit before the merge; a merge by a person
+starts it through its push trigger.
 
 If the regression or a required check fails, the PR conflicts with `main`,
 auto-merge is turned off, the PR is closed, or it hasn't merged after three
@@ -167,15 +163,12 @@ PR confirms it again.
 #### Dependency updates and leftover branches
 
 Dependency Auto-Merge turns on squash auto-merge for Dependabot's labeled minor
-and patch updates. Branch protection merges only up-to-date branches, and
-Dependabot ignores `@dependabot rebase` from the workflow token, so its daily
-sweep (06:17 UTC) assigns and @mentions the maintainers on a PR that has been
-behind `main` for more than a day, once per head commit: click **Update
-branch** once, and it merges itself when the checks pass.
+and patch updates, so each merges itself when its required checks pass.
 
 A merge that auto-merge makes for the workflow token doesn't delete the head
-branch, unlike a merge by a person. The same sweep deletes the branches whose
-PRs are all merged or closed and that still point at one of those PRs' heads.
+branch, unlike a merge by a person. Its daily sweep (06:17 UTC) deletes the
+branches whose PRs are all merged or closed and that still point at one of
+those PRs' heads.
 It keeps `main`, protected branches, branches an open PR uses, and branches
 without a PR, such as an automation branch waiting for its PR to be opened.
 **Restore branch** on a closed PR's page brings its deleted branch back.
