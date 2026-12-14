@@ -5,7 +5,9 @@
 # The first failed night of a workflow opens an issue titled "Nightly run
 # failed: <workflow>", assigned to the maintainers and @mentioning them, so
 # GitHub emails them. While that issue is open, each later failure of the same
-# workflow comments on it and mentions them again.
+# workflow comments on it and mentions them again. Only issues the workflow
+# token opened count, so an issue someone else opens with that title can't take
+# the alerts over.
 #
 # Environment: GH_TOKEN, GH_REPO (owner/name), WORKFLOW, RUN_URL, HEAD_SHA and,
 # optionally, AUTOMATION_MAINTAINERS.
@@ -20,7 +22,7 @@ failed="${maintainers:+@${maintainers// / @} }The nightly run of **$WORKFLOW** o
 number=''
 while IFS=$'\t' read -r found found_title; do
   if [[ $found_title == "$title" ]]; then number=$found; fi
-done < <(gh issue list --state open --limit 100 --json number,title \
+done < <(gh issue list --state open --author 'github-actions[bot]' --limit 100 --json number,title \
   --jq '.[] | "\(.number)\t\(.title)"' </dev/null)
 
 if [[ -n $number ]]; then

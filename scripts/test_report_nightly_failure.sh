@@ -16,7 +16,7 @@ set -Eeuo pipefail
 dir=${MOCK_GH_DIR:?}
 printf 'gh %s\n' "$*" >>"$dir/log"
 case "$*" in
-  "issue list --state open "*) cat "$dir/issues" 2>/dev/null || true ;;
+  "issue list --state open --author github-actions[bot] "*) cat "$dir/issues" 2>/dev/null || true ;;
   "issue create --title "*)
     if [[ $* == *" --assignee "* && -f $dir/refuse_assign ]]; then exit 1; fi
     printf 'new %s: %s\n' "$4" "$6" >>"$dir/posted"

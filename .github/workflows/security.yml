@@ -9,7 +9,9 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: security-${{ github.ref }}
+  # A push or manual run must not cancel a scheduled run: Nightly Alert
+  # wouldn't hear about its failure.
+  group: security-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
   cancel-in-progress: true
 
 permissions:
