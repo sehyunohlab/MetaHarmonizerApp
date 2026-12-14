@@ -73,14 +73,14 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
       # The bundle is published in parts under GitHub's 2 GiB asset limit; the
-      # script joins them, and the checksum covers the joined bundle.
+      # script joins them and fetches the checksum, which covers the joined
+      # bundle, retrying a dropped download.
       - name: Fetch and verify the published KB bundle
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           bash scripts/fetch_kb_release.sh "$RUNNER_TEMP/kb"
-          gh release download kb-latest -p kb_offline_bundle.sha256 -D "$RUNNER_TEMP/kb" --clobber
           cd "$RUNNER_TEMP/kb"
           sha256sum --check kb_offline_bundle.sha256
       - name: Seed and probe the offline bundle
