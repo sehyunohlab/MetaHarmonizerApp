@@ -75,6 +75,16 @@ Protected CI repeats:
 Merge only when every required check passes and review conversations are
 resolved.
 
+Branch protection doesn't require a pull request to be up to date with
+`main`, so nobody has to click **Update branch**. Two PRs that pass on their
+own can still break `main` together, so Application CI, Container Deployment
+Smoke and Security Gates, the workflows behind the required checks, also run
+on `main` every night. When one fails, **Nightly Alert** opens an issue that
+assigns and @mentions the maintainers (see
+[Confirming an automation pull request](#confirming-an-automation-pull-request)),
+or comments on the one already open, so GitHub emails them. Fix `main`, then
+close the issue.
+
 ## 3. What happens after merge?
 
 ### Application code

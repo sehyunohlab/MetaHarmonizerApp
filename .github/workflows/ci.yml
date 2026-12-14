@@ -1,12 +1,16 @@
 name: Application CI
 
-# Lint/typecheck/test/build gate for every push + PR.
+# Lint/typecheck/test/build gate for every push + PR, and nightly on main
+# (nightly-alert.yml reports a failure).
 # The engine boundary + mock smoke test live in engine-boundary.yml.
 
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "37 2 * * *" # nightly 02:37 UTC
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
