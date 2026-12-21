@@ -5,11 +5,11 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    - cron: "17 4 * * *" # nightly 04:17 UTC; scheduled-run-alert.yml reports a failure
+    - cron: "17 4 * * *" # nightly 04:17 UTC; automatic-run-alert.yml reports a failure
   workflow_dispatch:
 
 concurrency:
-  # A push or manual run must not cancel a scheduled run: Scheduled Run Alert
+  # A push or manual run must not cancel a scheduled run: Automatic Run Alert
   # wouldn't hear about its failure.
   group: security-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
   cancel-in-progress: true

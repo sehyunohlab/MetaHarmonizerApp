@@ -79,16 +79,18 @@ Branch protection doesn't require a pull request to be up to date with
 `main`, so nobody has to click **Update branch**. Two PRs that pass on their
 own can still break `main` together, so Application CI, Container Deployment
 Smoke and Security Gates, the workflows behind the required checks, also run
-on `main` every night. When a scheduled run of any workflow fails or is
-cancelled (a job that reaches its time limit ends cancelled), **Scheduled Run
-Alert** opens an issue titled `Scheduled run failed: <workflow>` that assigns
-and @mentions the maintainers (see
+on `main` every night. When a scheduled run fails or is cancelled (a job that
+reaches its time limit ends cancelled), or a run the automation starts itself
+does, such as the Knowledge Base Refresh after a schema or engine merge,
+**Automatic Run Alert** opens an issue titled `Automatic run failed: <workflow>`
+that assigns and @mentions the maintainers (see
 [Confirming an automation pull request](#confirming-an-automation-pull-request)),
 or comments on the one already open, so GitHub emails them. Besides the
 nightly runs, that covers Real Engine Regression, Schema Registry Sync,
-Knowledge Base Refresh, Engine Watch and Dependency Auto-Merge. Fix the cause,
-then close the issue. A new workflow with a schedule goes on the alert's list
-too: the script tests fail without it.
+Knowledge Base Refresh, Engine Watch and Dependency Auto-Merge; Engine Upgrade
+opens its own issue when an attempt fails. Fix the cause, then close the issue.
+A new workflow with a schedule, or one the automation starts, goes on the
+alert's list too: the script tests fail without it.
 
 ## 3. What happens after merge?
 

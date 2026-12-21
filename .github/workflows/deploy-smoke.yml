@@ -32,13 +32,13 @@ on:
       - "scripts/test_confirm_automation_pr.sh"
       - "scripts/sweep_repository.sh"
       - "scripts/test_sweep_repository.sh"
-      - "scripts/report_scheduled_failure.sh"
-      - "scripts/test_report_scheduled_failure.sh"
+      - "scripts/report_automatic_failure.sh"
+      - "scripts/test_report_automatic_failure.sh"
       - "deploy/systemd/metaharmonizer-kb-update.service"
       - ".github/workflows/deploy-smoke.yml"
   pull_request:
   schedule:
-    - cron: "47 2 * * *" # nightly 02:47 UTC; scheduled-run-alert.yml reports a failure
+    - cron: "47 2 * * *" # nightly 02:47 UTC; automatic-run-alert.yml reports a failure
   workflow_dispatch:
 
 permissions:
@@ -74,9 +74,9 @@ jobs:
           bash -n scripts/sweep_repository.sh
           bash -n scripts/test_sweep_repository.sh
           bash scripts/test_sweep_repository.sh
-          bash -n scripts/report_scheduled_failure.sh
-          bash -n scripts/test_report_scheduled_failure.sh
-          bash scripts/test_report_scheduled_failure.sh
+          bash -n scripts/report_automatic_failure.sh
+          bash -n scripts/test_report_automatic_failure.sh
+          bash scripts/test_report_automatic_failure.sh
 
       # Minimal env the api/worker/seed services read via `env_file: .env`.
       - name: Write .env

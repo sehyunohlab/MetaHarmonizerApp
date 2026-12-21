@@ -11,7 +11,7 @@ name: Real Engine Regression
 # Confirm Automation PR also calls it on an engine upgrade PR, which merges only
 # if both jobs pass. Each ref has its own concurrency group, and the weekly run
 # its own, so neither that run nor a manual run on main cancels the weekly one
-# (Scheduled Run Alert would report it as a failure).
+# (Automatic Run Alert would report it as a failure).
 
 on:
   workflow_dispatch: {}
