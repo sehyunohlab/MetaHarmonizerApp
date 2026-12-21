@@ -88,64 +88,105 @@ def test_fields_without_a_corpus_the_engine_can_use(row):
     assert fc.field_corpus(row) is None
 
 
-def test_the_lab_dictionaries_derive_their_units():
-    cbio = fc.field_corpora("omicsmlprepo_cbio")
-    expected_cbio = {
-        "age_group",
-        "body_site",
-        "cancer_type",
-        "cancer_type_detailed",
-        "country",
-        "disease_type",
-        "histological_subtype",
-        "molecular_subtype",
-        "sample_type",
-        "sex",
-        "specimen_type",
-        "target_condition",
-        "treatment_name",
-        "treatment_type",
-        "tumor_staging_ajcc",
-        "vital_status",
-    }
-    # Upstream >= 37066cc7 resolves SNOMED via OLS4, adding the `smoker` field.
-    if fc.ontology_of("SNOMED:77176002") is not None:
-        expected_cbio.add("smoker")
-    assert set(cbio) == expected_cbio
-    # omicsmlrepo_cbio 0.5.0 replaced obsolete EFO:0000408 with MONDO:0000001
-    # and narrowed disease roots.
-    assert [unit.key for unit in cbio["target_condition"].units] == [
-        "ncit_c2991_descendant",
-        "ncit_c100104_descendant",
-        "ncit_c36278_descendant",
-        "mondo_0000001_descendant",
-    ]
-    assert [unit.key for unit in cbio["country"].units] == ["ncit_c25464_descendant"]
-    # dynamic.enum.exclude on body_site and specimen_type produces an excluded
-    # unit (never aliased to an un-excluded official corpus).
-    body_unit = cbio["body_site"].units[0]
-    assert body_unit.root == "NCIT:C12219"
-    assert body_unit.exclude == ("NCIT:C21599", "NCIT:C34070")
-    assert body_unit.official is None
-    assert "_ex_" in body_unit.key
-    assert cbio["cancer_type"].units[0].official == ("disease", "ncit")
+def _codes(row, column):
+    """The OBO ids of a list cell, split and normalized as the engine reads them."""
+    from metaharmonizer.knowledge_db.combined_corpus_builder import _split_enum_field, normalize_obo_id
 
-    cmd = fc.field_corpora("cmd")
-    assert [unit.ontology for unit in cmd["disease"].units] == [
-        "ncit",
-        "ncit",
-        "ncit",
-        "mondo",
-        "ncit",
-    ]
-    assert {unit.ontology for unit in cmd["body_site"].units} == {"uberon"}
-    assert cmd["body_site_details"].units[0].official == ("bodysite", "uberon")
-    assert [unit.key for unit in cmd["treatment"].units][0] == "ncit_c1908_descendant"
+    return [normalize_obo_id(code) for code in _split_enum_field(row.get(column))]
 
-    # cBioPortal v0.2.0 includes static NCIt enum corpora for 3 clinical fields;
-    # GDC has no data dictionary CSV.
-    assert set(fc.field_corpora("cbioportal")) == {"dfs_status", "os_status", "treatment_type"}
-    assert fc.field_corpora("gdc") == {}
+
+def _check_entry(row, corpus):
+    """A dictionary entry's units account for every root and static id it names
+    (a unit, or a reason it was left out) and apply its exclusions."""
+    from metaharmonizer.knowledge_db.combined_corpus_builder import normalize_obo_id
+
+    from app.engine_adapter.kb_assets import KB_ONTOLOGY_TUPLES
+
+    name = corpus.field
+    roots, static, excludes = (_codes(row, column) for column in ("dynamic.enum", "static.enum", "dynamic.enum.exclude"))
+    left_out = {reason.split(": ", 1)[0] for reason in corpus.left_out}
+    unit_roots = {unit.root for unit in corpus.units if unit.root}
+    term_ids = {code for unit in corpus.units for code, _label in unit.terms}
+    assert unit_roots <= set(roots) and set(roots) <= unit_roots | left_out, name
+    assert term_ids <= set(static) and set(static) <= term_ids | left_out, name
+    for unit in corpus.units:
+        assert all(fc.ontology_of(code) == unit.ontology for code, _label in unit.terms), name
+        if not unit.root:
+            continue
+        assert set(unit.exclude) == {code for code in excludes if fc.ontology_of(code) == unit.ontology}, name
+        assert ("_ex_" in unit.key) == bool(unit.exclude), name
+        if unit.official:
+            # Only an unexcluded branch of an engine corpus the KB installs reuses it.
+            assert unit.official in KB_ONTOLOGY_TUPLES and not unit.exclude and unit.prop == "descendant", name
+            assert normalize_obo_id(fc._upstream_corpus_registry()[unit.official]) == unit.root, name
+
+
+def test_each_installed_dictionary_entry_becomes_its_field_corpus():
+    from app.engine_adapter import _schema_registry
+
+    schemas = _schema_registry._discover()
+    assert _schema_registry.default_key() in schemas
+    for key, schema in schemas.items():
+        if not schema["dictionary_path"]:  # a schema without a data dictionary, such as GDC
+            assert fc.field_corpora(key) == {}, key
+            continue
+        rows = fc._dictionary_rows(schema["dictionary_path"])
+        assert rows and {"col.name", "dynamic.enum", "static.enum"} <= set(rows[0]), key
+        expected = {}
+        for row in rows:
+            corpus = fc.field_corpus(row)
+            if corpus is None:
+                # Only a numeric or pattern field, or one naming nothing the KB
+                # can build, has no corpus.
+                buildable = [
+                    code
+                    for code in _codes(row, "dynamic.enum") + _codes(row, "static.enum")
+                    if fc.ontology_of(code) and code not in fc._UNBUILT_ROOTS
+                ]
+                assert (
+                    not buildable
+                    or (row.get("col.class") or "").strip().lower() in fc._NUMERIC_CLASSES
+                    or "regexp" in (row.get("corpus.type") or "")
+                ), (key, row["col.name"])
+                continue
+            _check_entry(row, corpus)
+            expected[corpus.field.lower()] = corpus
+        assert fc.field_corpora(key) == expected, key
+
+
+def test_exclusions_apply_to_every_root_of_their_ontology_only():
+    corpus = fc.field_corpus(
+        _row(
+            dynamic_enum="NCIT:C12219|NCIT:C13442|MONDO:0000001",
+            **{"dynamic.enum.exclude": "NCIT:C34070|NCIT:C21599"},
+        )
+    )
+
+    body, qualifier, mondo = corpus.units
+    assert body.exclude == qualifier.exclude == ("NCIT:C21599", "NCIT:C34070")
+    assert "_ex_" in body.key and body.official is None
+    assert (mondo.exclude, mondo.key) == ((), "mondo_0000001_descendant")
+
+
+def test_a_root_of_an_engine_corpus_the_kb_installs_reuses_that_corpus():
+    from app.engine_adapter.kb_assets import KB_ONTOLOGY_TUPLES
+
+    registry = fc._upstream_corpus_registry()
+    assert set(KB_ONTOLOGY_TUPLES) <= set(registry)
+    for corpus_key, root in registry.items():
+        (unit,) = fc.field_corpus(_row(dynamic_enum=root)).units
+        assert unit.official == (corpus_key if corpus_key in KB_ONTOLOGY_TUPLES else None), corpus_key
+
+
+def test_a_field_with_roots_and_static_ids_gets_both_layers():
+    corpus = fc.field_corpus(_row(dynamic_enum="NCIT:C2991|MONDO:0000001", static_enum="NCIT:C115935"))
+
+    assert [(unit.ontology, unit.root) for unit in corpus.units] == [
+        ("ncit", "NCIT:C2991"),
+        ("mondo", "MONDO:0000001"),
+        ("ncit", ""),
+    ]
+    assert corpus.units[-1].terms == (("NCIT:C115935", ""),)
 
 
 def test_dynamic_enum_exclude_hashes_key_disables_official_and_passes_to_builder(monkeypatch):
