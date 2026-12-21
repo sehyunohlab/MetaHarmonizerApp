@@ -84,11 +84,12 @@ AUTOMATION_MAINTAINERS='alice, @bob' report || fail "exit $?"
 has log '--assignee alice,bob'
 has posted ': @alice @bob The automatic run'
 
-# Automatic Run Alert watches workflows by name: every workflow with a schedule,
-# and every one the automation starts with `gh workflow run` (except Engine
-# Upgrade, which opens its own issue when an attempt fails), is on its list,
-# and every name on it is a workflow's.
-start the_alert_watches_every_automatic_workflow
+# Automatic Run Alert watches workflows by name: every workflow with a schedule
+# is on its list, and every name on it is a workflow's. A run the automation
+# starts with `gh workflow run` sends no workflow_run event, so that workflow
+# has a job that reports its own failure: one that runs on failure and files
+# an issue.
+start every_automatic_run_reports_its_failure
 workflows="$source_root/.github/workflows"
 watched=$(awk '{sub(/\r$/, "")} /^    workflows:/ {list = 1; next} list && sub(/^      - /, "") {print; next} {list = 0}' \
   "$workflows/automatic-run-alert.yml")
@@ -106,9 +107,12 @@ done
 started=$(grep -ohE 'gh workflow run [A-Za-z0-9._-]+\.ya?ml' "$source_root"/scripts/*.sh "$workflows"/*.y*ml |
   awk '{print $4}' | sort -u) || fail 'found no workflow the automation starts'
 while IFS= read -r file; do
-  [[ $file != engine-bump.yml ]] || continue
-  name=$(name_of "$workflows/$file")
-  grep -qxF -- "$name" <<<"$watched" || fail "the automation starts $file, but Automatic Run Alert doesn't watch '$name'"
+  awk '{sub(/\r$/, "")} /^jobs:/ {jobs = 1; next}
+    jobs && /^  [A-Za-z0-9_-]+:/ {reports = reports || (on_failure && files); on_failure = files = 0}
+    jobs && /failure\(\)|needs\.\*\.result/ {on_failure = 1}
+    jobs && /report_automatic_failure\.sh|gh issue create/ {files = 1}
+    END {exit !(reports || (on_failure && files))}' "$workflows/$file" ||
+    fail "the automation starts $file, but no job of it reports its failure"
 done <<<"$started"
 while IFS= read -r name; do
   grep -qxF -- "$name" <<<"$names" || fail "Automatic Run Alert watches '$name', which no workflow is named"

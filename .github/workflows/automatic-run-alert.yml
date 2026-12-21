@@ -1,20 +1,22 @@
 name: Automatic Run Alert
 
 # A failed run on main that nobody started by hand needs its own alert: GitHub
-# emails a scheduled run's failure only to whoever last edited its schedule,
-# and nobody about a run the automation starts with the workflow token
-# (github-actions[bot]), such as the Knowledge Base Refresh that Confirm
-# Automation PR starts after a schema or engine merge. The scheduled runs
-# include Application CI, Container Deployment Smoke and Security Gates, the
-# workflows behind the required checks, every night: branch protection doesn't
-# make a pull request catch up with main before it merges, so these runs are
-# the first to test merged pull requests together. When such a run fails or is
-# cancelled (a job that reaches its time limit ends cancelled), this opens an
-# issue assigned to the AUTOMATION_MAINTAINERS logins (default AhmedOsamaAli)
-# that @mentions them, or comments on the open one, so GitHub emails them
-# (scripts/report_automatic_failure.sh). Its test fails when a workflow with a
-# schedule, or one the automation starts, is missing from the list below.
-# Engine Upgrade isn't on it: it opens its own issue when an attempt fails.
+# emails a scheduled run's failure only to whoever last edited its schedule.
+# The scheduled runs include Application CI, Container Deployment Smoke and
+# Security Gates, the workflows behind the required checks, every night:
+# branch protection doesn't make a pull request catch up with main before it
+# merges, so these runs are the first to test merged pull requests together.
+# When a scheduled run fails or is cancelled (a job that reaches its time limit
+# ends cancelled), this opens an issue assigned to the AUTOMATION_MAINTAINERS
+# logins (default AhmedOsamaAli) that @mentions them, or comments on the open
+# one, so GitHub emails them (scripts/report_automatic_failure.sh).
+#
+# A run the automation starts with the workflow token (github-actions[bot])
+# sends no workflow_run event, so this never hears of it. Such a workflow
+# reports its own failure: Knowledge Base Refresh files the same issue, and
+# Engine Upgrade opens its own. Its test fails when a workflow with a schedule
+# is missing from the list below, or a workflow the automation starts doesn't
+# report its own failure.
 
 on:
   workflow_run:
@@ -35,11 +37,8 @@ permissions: {}
 jobs:
   report:
     name: Report a Failed Automatic Run
-    # triggering_actor started this attempt: a person who re-runs a failed run
-    # is already watching it.
     if: >-
-      (github.event.workflow_run.event == 'schedule' ||
-       github.event.workflow_run.triggering_actor.login == 'github-actions[bot]') &&
+      github.event.workflow_run.event == 'schedule' &&
       contains(fromJSON('["failure", "cancelled", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion)
     runs-on: ubuntu-latest
     timeout-minutes: 5
