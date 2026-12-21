@@ -169,7 +169,9 @@ turns on squash auto-merge. Nothing else needs a click:
 GitHub starts no workflows for the workflow token's pushes, so an auto-merge
 starts no push workflows: the workflow starts Knowledge Base Refresh itself,
 with `compare_to` set to the commit before the merge; a merge by a person
-starts it through its push trigger.
+starts it through its push trigger. Nor does GitHub close the confirm issue or
+delete the branch after such a merge, so the workflow does both; if either
+fails, its run fails after Knowledge Base Refresh has started.
 
 If the regression or a required check fails, the PR conflicts with `main`,
 auto-merge is turned off, the PR is closed, or it hasn't merged after three

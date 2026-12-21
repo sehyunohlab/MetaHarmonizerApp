@@ -19,11 +19,16 @@ printf 'gh %s\n' "$*" >>"$dir/log"
 case "$*" in
   "api repos/o/r/compare/"*patch*) cat "$dir/patch" ;;
   "api repos/o/r/compare/"*) cat "$dir/files" ;;
+  "api repos/o/r/pulls/7 --jq .body"*) cat "$dir/body" 2>/dev/null || true ;;
   "api repos/o/r/pulls/7 "*)
     head -n 1 "$dir/pr"
     if (($(wc -l <"$dir/pr") > 1)); then sed -i 1d "$dir/pr"; fi
     ;;
   "api repos/o/r/commits/merged1 "*) echo parent1 ;;
+  "api repos/o/r/issues/"*) cat "$dir/issue_${2##*/}" ;;
+  "issue close "*) [[ ! -f $dir/refuse_close ]] ;;
+  "api repos/o/r/git/matching-refs/heads/"*) cat "$dir/tip" 2>/dev/null || true ;;
+  "api -X DELETE repos/o/r/git/refs/heads/"*) ;;
   "pr checks"*) cat "$dir/failed" 2>/dev/null || true ;;
   "pr comment 7 --body "*) printf '%s\n' "${@: -1}" >>"$dir/comments" ;;
   "pr merge 7 --auto"*) [[ ! -f $dir/refuse_merge ]] ;;
@@ -159,6 +164,48 @@ REGRESSION=success merge engine-bump/0123456789ab || fail "exit $?"
 has comments 'The real-engine regression passed.'
 lacks log 'workflow run'
 has summary 'A person merged it, so its push to `main` starts Knowledge Base Refresh.'
+
+start closes_the_issue_and_deletes_the_branch_after_an_auto_merge
+kb_files
+pr_lines 'open false - blocked true head1 -' 'closed true github-actions[bot] clean true head1 merged1'
+printf 'The new knowledge base.\r\n\r\nCloses #12\r\n' >"$MOCK_GH_DIR/body"
+echo open >"$MOCK_GH_DIR/issue_12"
+echo head1 >"$MOCK_GH_DIR/tip"
+merge kb-refresh/sha-0123456789ab || fail "exit $?"
+has log 'gh issue close 12 --comment Merged in #7.'
+has log 'gh api -X DELETE repos/o/r/git/refs/heads/kb-refresh/sha-0123456789ab'
+has summary 'Closed #12.'
+has summary 'Deleted the branch `kb-refresh/sha-0123456789ab`.'
+
+start leaves_a_closed_issue_and_a_deleted_branch_alone
+schema_files
+pr_lines 'open false - blocked true head1 -' 'closed true github-actions[bot] clean true head1 merged1'
+printf 'Closes #12\n' >"$MOCK_GH_DIR/body"
+echo closed >"$MOCK_GH_DIR/issue_12"
+merge chore/schema-registry-sync || fail "exit $?"
+lacks log 'issue close'
+lacks log 'DELETE'
+has log 'gh workflow run kb-refresh.yml --ref main -f compare_to=parent1'
+
+start keeps_a_branch_pushed_again_after_the_merge
+schema_files
+pr_lines 'open false - blocked true head1 -' 'closed true github-actions[bot] clean true head1 merged1'
+echo head2 >"$MOCK_GH_DIR/tip"
+merge chore/schema-registry-sync || fail "exit $?"
+lacks log 'DELETE'
+has summary 'Kept the branch `chore/schema-registry-sync`: it was pushed again after the merge.'
+
+start starts_the_kb_refresh_even_when_closing_the_issue_fails
+schema_files
+pr_lines 'open false - blocked true head1 -' 'closed true github-actions[bot] clean true head1 merged1'
+printf 'Closes #12\n' >"$MOCK_GH_DIR/body"
+echo open >"$MOCK_GH_DIR/issue_12"
+touch "$MOCK_GH_DIR/refuse_close"
+if merge chore/schema-registry-sync; then fail "must fail when the issue stays open"; fi
+has log 'gh workflow run kb-refresh.yml --ref main -f compare_to=parent1'
+has summary 'Started Knowledge Base Refresh with compare_to=parent1.'
+has err "::warning::Couldn't close issue #12."
+has err '::error::It merged, but its issue or branch'
 
 start stops_when_the_regression_fails
 printf '1\nbackend/vendor/ENGINE_REF\n' >"$MOCK_GH_DIR/files"
