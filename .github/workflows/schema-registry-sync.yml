@@ -118,6 +118,14 @@ jobs:
           git checkout -B "$BRANCH"
           git add backend/data/schema/registry
           git commit -m "chore(schemas): sync target schemas to MetaHarmonizerSchemaRegistry@${SHORT}"
+          # GitHub won't let the workflow token push a branch whose workflow
+          # files differ from main's, so move the commit onto main as it is now.
+          git fetch --no-tags origin main
+          if ! git rebase --onto FETCH_HEAD HEAD~1; then
+            echo "::error::main changed backend/data/schema/registry since this run started; start Schema Registry Sync again."
+            git rebase --abort
+            exit 1
+          fi
           git push --force-with-lease origin "HEAD:refs/heads/${BRANCH}" || git push --force origin "HEAD:refs/heads/${BRANCH}"
 
           SUMMARY=$(python -c "

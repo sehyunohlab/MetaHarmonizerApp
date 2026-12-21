@@ -79,7 +79,8 @@ jobs:
           OLD=$(grep -v '^#' backend/vendor/ENGINE_REF 2>/dev/null | head -n1 | tr -d '[:space:]' || true)
           echo "new=$NEW" >> "$GITHUB_OUTPUT"
           echo "old=$OLD" >> "$GITHUB_OUTPUT"
-          # Both later jobs check out this commit, so the PR carries what was tested.
+          # Both later jobs check out this commit; the PR job then moves its
+          # one commit onto the latest default branch.
           echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           if [ "$NEW" = "$OLD" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -307,6 +308,15 @@ jobs:
           git checkout -b "$BR"
           git add backend/vendor backend/requirements.txt
           git commit -m "chore(engine): bump vendored metaharmonizer wheel to ${NEW:0:12}"
+          # GitHub won't let the workflow token push a branch whose workflow
+          # files differ from the default branch's, so move the commit onto it
+          # as it is now.
+          git fetch --no-tags origin "$BASE"
+          if ! git rebase --onto FETCH_HEAD HEAD~1; then
+            echo "::error::$BASE changed backend/vendor or backend/requirements.txt since this run started; start Engine Upgrade again."
+            git rebase --abort
+            exit 1
+          fi
           git push --force -u origin "$BR"
           {
             echo "Automated engine upgrade: upstream \`shbrief/MetaHarmonizer\` from \`${OLD:-unknown}\` to \`$NEW\` (wheel \`$WHEEL\`)."

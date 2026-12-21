@@ -612,6 +612,14 @@ jobs:
           git checkout -b "$BR"
           git add .env.example
           git commit -m "chore(kb): bump KB_BUNDLE_SHA256 after KB refresh"
+          # GitHub won't let the workflow token push a branch whose workflow
+          # files differ from main's, so move the commit onto main as it is now.
+          git fetch --no-tags origin main
+          if ! git rebase --onto FETCH_HEAD HEAD~1; then
+            echo "::error::main changed .env.example near the KB_BUNDLE_SHA256 line since this run started. kb-latest is already republished: pin ${SHA} on main by hand."
+            git rebase --abort
+            exit 1
+          fi
           git push --force -u origin "$BR"
           echo "[This KB refresh]($RUN_URL) republished \`kb-latest\`. New sha256: \`${SHA}\`. Merging this PR rolls the bundle out: production installs only the bundle pinned on main, within the hour." > "$RUNNER_TEMP/pr_body.md"
           cat > "$RUNNER_TEMP/confirm_note.md" <<'EOF'
