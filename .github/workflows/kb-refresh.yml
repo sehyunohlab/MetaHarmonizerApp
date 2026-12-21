@@ -634,3 +634,34 @@ jobs:
             MAINTAINERS=$(bash scripts/automation_maintainers.sh)
             gh pr comment "$PR_URL" --body "${MAINTAINERS:+@${MAINTAINERS// / @} }Opened with the workflow token, which doesn't start other workflows. **Close and reopen this PR to confirm it**: the required checks then run, and it merges itself when they pass."
           fi
+
+  report:
+    name: Report a Failed Automatic Run
+    needs: [decide, build, fields, fields-more, publish]
+    # GitHub tells no other workflow when a run the workflow token started
+    # ends, so a run Confirm Automation PR started (after a schema or engine
+    # merge) reports its own failure. Automatic Run Alert reports scheduled runs.
+    if: >-
+      always()
+      && github.event_name != 'schedule'
+      && github.triggering_actor == 'github-actions[bot]'
+      && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # check out the report script
+      issues: write # open, assign and comment on the issue
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Open or comment on the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          AUTOMATION_MAINTAINERS: ${{ vars.AUTOMATION_MAINTAINERS }}
+          WORKFLOW: ${{ github.workflow }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          HEAD_SHA: ${{ github.sha }}
+        run: bash scripts/report_automatic_failure.sh

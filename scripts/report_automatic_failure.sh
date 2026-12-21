@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Tell the AUTOMATION_MAINTAINERS logins (default: AhmedOsamaAli) that a run on
 # main that nobody started by hand failed: a scheduled run, or one the
-# automation started. .github/workflows/automatic-run-alert.yml runs this.
+# automation started. .github/workflows/automatic-run-alert.yml runs this for a
+# scheduled run; Knowledge Base Refresh runs it itself when the automation
+# started it.
 #
 # A workflow's first failed automatic run opens an issue titled "Automatic run
 # failed: <workflow>", assigned to the maintainers and @mentioning them, so
