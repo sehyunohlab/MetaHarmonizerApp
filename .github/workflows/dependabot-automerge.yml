@@ -22,7 +22,10 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: dependabot-automerge
+  # A scheduled sweep gets its own group: queued behind the runs that CI
+  # completions start, it could be replaced and end cancelled, which Scheduled
+  # Run Alert would report as a failure.
+  group: dependabot-automerge${{ github.event_name == 'schedule' && '-schedule' || '' }}
   cancel-in-progress: false
 
 jobs:

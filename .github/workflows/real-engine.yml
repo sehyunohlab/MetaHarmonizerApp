@@ -9,8 +9,9 @@ name: Real Engine Regression
 # assets offline, and runs a real UBERON mapping.
 #
 # Confirm Automation PR also calls it on an engine upgrade PR, which merges only
-# if both jobs pass. Each ref has its own concurrency group, so that run and the
-# weekly one never cancel each other.
+# if both jobs pass. Each ref has its own concurrency group, and the weekly run
+# its own, so neither that run nor a manual run on main cancels the weekly one
+# (Scheduled Run Alert would report it as a failure).
 
 on:
   workflow_dispatch: {}
@@ -19,7 +20,7 @@ on:
     - cron: "0 4 * * 1" # weekly — Monday 04:00 UTC
 
 concurrency:
-  group: real-engine-${{ github.ref }}
+  group: real-engine-${{ github.event_name == 'schedule' && 'schedule' || github.ref }}
   cancel-in-progress: true
 
 jobs:

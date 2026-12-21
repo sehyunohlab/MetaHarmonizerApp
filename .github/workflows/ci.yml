@@ -1,7 +1,7 @@
 name: Application CI
 
 # Lint/typecheck/test/build gate for every push + PR, and nightly on main
-# (nightly-alert.yml reports a failure).
+# (scheduled-run-alert.yml reports a failure).
 # The engine boundary + mock smoke test live in engine-boundary.yml.
 
 on:
@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # A push or manual run must not cancel a scheduled run: Nightly Alert
+  # A push or manual run must not cancel a scheduled run: Scheduled Run Alert
   # wouldn't hear about its failure.
   group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
   cancel-in-progress: true
