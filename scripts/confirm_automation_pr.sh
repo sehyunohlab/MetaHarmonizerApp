@@ -14,7 +14,10 @@
 #        commit; it comments whenever the pull request needs a maintainer.
 #        An auto-merge by the workflow token pushes as github-actions, which
 #        starts no workflows, so after a schema or engine merge this starts
-#        Knowledge Base Refresh itself.
+#        Knowledge Base Refresh itself. Nor does GitHub close the issue the
+#        pull request's "Closes #N" line names, or delete its branch, after
+#        such a merge, so this does both; if either fails, the run fails after
+#        Knowledge Base Refresh has started.
 #
 # Environment: GH_TOKEN, GH_REPO (owner/name), HEAD_REPO, HEAD_REF, BASE_REF,
 # SENDER, SENDER_TYPE and AUTOMATION_MAINTAINERS; check also HEAD_SHA; merge
@@ -146,8 +149,48 @@ pr_state() {
     read -r state merged merged_by merge_state auto head merge_sha <<<"$info"
 }
 
+# Close the issues the "Closes #N" lines name (open_automation_pr.sh writes
+# one) and delete the branch if it still holds the merged head. Reports each
+# step that failed, and fails if one did.
+tidy_up() {
+  local body number issue_state tip problem
+  local -a problems=()
+  if body=$(gh api "repos/$GH_REPO/pulls/$PR" --jq '.body // ""'); then
+    for number in $(sed -nE 's/^[[:space:]]*Closes #([0-9]+)[[:space:]]*$/\1/p' <<<"$body"); do
+      if ! issue_state=$(gh api "repos/$GH_REPO/issues/$number" --jq .state); then
+        problems+=("Couldn't read issue #$number, so it may still be open.")
+      elif [[ $issue_state == open ]]; then
+        if gh issue close "$number" --comment "Merged in #$PR." >/dev/null; then
+          echo "Closed #$number." >>"$summary"
+        else
+          problems+=("Couldn't close issue #$number.")
+        fi
+      fi
+    done
+  else
+    problems+=("Couldn't read the pull request, so the issue it closes may still be open.")
+  fi
+  if ! tip=$(gh api "repos/$GH_REPO/git/matching-refs/heads/$HEAD_REF" \
+    --jq ".[] | select(.ref == \"refs/heads/$HEAD_REF\") | .object.sha"); then
+    problems+=("Couldn't look up the branch \`$HEAD_REF\`, so it may still exist.")
+  elif [[ $tip == "$head" ]]; then
+    if gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$HEAD_REF" >/dev/null; then
+      echo "Deleted the branch \`$HEAD_REF\`." >>"$summary"
+    else
+      problems+=("Couldn't delete the branch \`$HEAD_REF\`.")
+    fi
+  elif [[ -n $tip ]]; then
+    echo "Kept the branch \`$HEAD_REF\`: it was pushed again after the merge." >>"$summary"
+  fi
+  for problem in "${problems[@]}"; do
+    echo "::warning::$problem" >&2
+    echo "$problem" >>"$summary"
+  done
+  ((${#problems[@]} == 0))
+}
+
 merge() {
-  local wait_minutes=${WAIT_MINUTES:-180} parent='' deadline failed note
+  local wait_minutes=${WAIT_MINUTES:-180} parent='' deadline failed note tidied=0
   poll=${POLL_SECONDS:-60} checked='' pinned='' announced=''
   pr_state
   check_head
@@ -213,16 +256,20 @@ merge() {
   done
 
   echo "Merged as $merge_sha by @$merged_by." >>"$summary"
-  if [[ $kind == kb ]]; then return; fi
-  if [[ $merged_by != 'github-actions[bot]' ]]; then
+  tidy_up || tidied=1
+  if [[ $kind != kb && $merged_by != 'github-actions[bot]' ]]; then
     echo "A person merged it, so its push to \`$BASE_REF\` starts Knowledge Base Refresh." >>"$summary"
-    return
+  elif [[ $kind != kb ]]; then
+    if ! parent=$(gh api "repos/$GH_REPO/commits/$merge_sha" --jq '.parents[0].sha') ||
+      ! gh workflow run kb-refresh.yml --ref "$BASE_REF" -f compare_to="$parent"; then
+      stop "It merged, but Knowledge Base Refresh didn't start. Start it from the Actions tab with \`compare_to\` set to the commit before the merge${parent:+ (\`$parent\`)}."
+    fi
+    echo "Started Knowledge Base Refresh with compare_to=$parent." >>"$summary"
   fi
-  if ! parent=$(gh api "repos/$GH_REPO/commits/$merge_sha" --jq '.parents[0].sha') ||
-    ! gh workflow run kb-refresh.yml --ref "$BASE_REF" -f compare_to="$parent"; then
-    stop "It merged, but Knowledge Base Refresh didn't start. Start it from the Actions tab with \`compare_to\` set to the commit before the merge${parent:+ (\`$parent\`)}."
+  if ((tidied)); then
+    echo "::error::It merged, but its issue or branch wasn't cleaned up; the warnings above say what failed." >&2
+    exit 1
   fi
-  echo "Started Knowledge Base Refresh with compare_to=$parent." >>"$summary"
 }
 
 case ${1:-} in

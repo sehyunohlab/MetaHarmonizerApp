@@ -18,7 +18,8 @@ name: Confirm Automation PR
 #
 # Auto-merge turned on with the workflow token merges as github-actions, and
 # that push starts no workflows, so this workflow starts Knowledge Base Refresh
-# itself (compare_to: the commit before the merge).
+# itself (compare_to: the commit before the merge). Nor does GitHub then close
+# the confirm issue or delete the branch, so this workflow does both.
 
 on:
   pull_request:
@@ -81,8 +82,9 @@ jobs:
       group: automation-confirm-${{ github.event.pull_request.number }}
       cancel-in-progress: true
     permissions:
-      contents: write # merge the pull request
+      contents: write # merge the pull request and delete its branch
       pull-requests: write # turn on auto-merge and comment
+      issues: write # close the issue the pull request's "Closes #N" names
       actions: write # start Knowledge Base Refresh
       checks: read # see whether a required check failed
       statuses: read # with the checks, GitHub lists commit statuses
