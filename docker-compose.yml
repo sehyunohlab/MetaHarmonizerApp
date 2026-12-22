@@ -83,7 +83,8 @@ services:
       - ./metadata_samples:/metadata_samples:ro    # curated_meta.csv reference (CURATED_PATH); lives at repo root, outside the backend build context
     # Run migrations on startup, then serve (idempotent). Postgres is healthy
     # via depends_on, so a compose-based run needs no separate migrate step.
-    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+    # `exec` makes uvicorn PID 1, so `docker stop` reaches it (sh ignores SIGTERM).
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
     depends_on:
       postgres:
         condition: service_healthy
