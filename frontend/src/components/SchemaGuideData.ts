@@ -18,17 +18,20 @@ export interface TargetSchemaGuideEntry {
  * Curator-facing decision guide grounded in the installed MetaHarmonizer
  * SchemaRegistry artifacts (shbrief/MetaHarmonizerSchemaRegistry). Live field
  * counts and ontology-dictionary metadata are merged from `/api/v1/target-schemas`.
+ * A field is ontology-rooted when its data dictionary's dynamic.enum or
+ * static.enum names an ontology term; the lists name ontologies used by two or
+ * more such fields.
  */
 export const TARGET_SCHEMA_GUIDES: TargetSchemaGuideEntry[] = [
   {
     key: 'omicsmlprepo_cbio',
     shortName: 'cBioPortal curated (lab vocabulary)',
     badge: 'Recommended default',
-    domain: 'Cancer clinical metadata (OmicsMLRepo v0.5.0)',
+    domain: 'Cancer clinical metadata (OmicsMLRepo v3.4.0)',
     namingStyle: 'snake_case (e.g. cancer_type, body_site, age_at_diagnosis)',
     defaultFields: 44,
     ontologyCoverage:
-      '20 of 44 fields ontology-rooted (NCIt, MONDO, HANCESTRO, SNOMED) with dynamic.enum.exclude filtering',
+      '22 of 44 fields ontology-rooted (NCIt, MONDO, HANCESTRO) with dynamic.enum.exclude filtering',
     hasOntologyDictDefault: true,
     whenToUse:
       'Best starting choice for most cancer clinical studies when you want harmonized snake_case fields plus high-precision ontology CURIEs across diagnosis, anatomy, ancestry, and treatment.',
@@ -48,7 +51,7 @@ export const TARGET_SCHEMA_GUIDES: TargetSchemaGuideEntry[] = [
     whenToUse:
       'Choose when importing directly into a cBioPortal instance that expects native UPPERCASE clinical attribute headers (AGE, OS_STATUS, DFS_MONTHS, AGENT, ASCN.*) for validateData.py.',
     difference:
-      'Targets native cBioPortal UPPERCASE header IDs (863 aliases) with minimal per-field ontology roots (3/52 vs 20/44 in cBioPortal curated).',
+      'Targets native cBioPortal UPPERCASE header IDs (863 aliases) with minimal per-field ontology roots (3/52 vs 22/44 in cBioPortal curated).',
     bestExports: 'cBioPortal TSV & Study Folder ZIP (ready for validateData.py)',
   },
   {
@@ -73,12 +76,12 @@ export const TARGET_SCHEMA_GUIDES: TargetSchemaGuideEntry[] = [
     namingStyle: 'snake_case microbiome fields (e.g. body_site, westernized, control)',
     defaultFields: 71,
     ontologyCoverage:
-      '41 of 71 fields ontology-rooted (NCIt, UBERON, MONDO, EFO, HANCESTRO, SNOMED)',
+      '33 of 71 fields ontology-rooted (NCIt, UBERON, MONDO, HANCESTRO, SNOMED)',
     hasOntologyDictDefault: true,
     whenToUse:
       'Choose for non-cancer human microbiome studies (gut/stool, oral, skin, vaginal cohorts with antibiotics, BMI, country, sequencing platform, and case/control disease status).',
     difference:
-      'Dedicated microbiome schema with the broadest per-field ontology coverage (41/71 fields, 31 Stage-2 value dicts) tuned for non-oncology cohorts.',
+      'Dedicated microbiome schema with the most ontology-rooted fields (33/71, 31 Stage-2 value dicts) tuned for non-oncology cohorts.',
     bestExports: 'Harmonized CSV, SSSOM TSV, Labeled corpus',
   },
 ];
