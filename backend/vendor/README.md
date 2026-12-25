@@ -5,8 +5,8 @@ Pre-built wheels we install instead of fetching from git, so
 
 ## `metaharmonizer-0.4.1-py3-none-any.whl`
 
-Built from [`shbrief/MetaHarmonizer`](https://github.com/shbrief/MetaHarmonizer)
-commit `5e66ac2` (2026-07-23), with only the `src/` package tree checked out.
+Built from the [`shbrief/MetaHarmonizer`](https://github.com/shbrief/MetaHarmonizer)
+commit recorded in `ENGINE_REF`, with only the `src/` package tree checked out.
 Every engine source file in the wheel is identical to that commit, including
 the KB export/import CLI (`metaharmonizer/scripts/knowledge_db.py`) that
 `scripts.seed_kb` and `scripts.package_kb` call.
@@ -33,9 +33,9 @@ therefore fails on Windows. We check out only `src/` + `pyproject.toml` +
 `README.md` (all the build needs) and build the wheel from that.
 
 **FAISS**: engine >=0.4.0 no longer bundles `faiss-cpu` (libomp clash with
-torch on macOS). `backend/requirements.txt` installs it separately
-(`faiss-cpu>=1.11.0`); on macOS use conda-forge. The ontology path
-(`OntoMapEngine`) needs FAISS; `SchemaMapEngine` does not.
+torch on macOS). `backend/requirements.txt` installs `faiss-cpu` separately;
+on macOS use conda-forge. The ontology path (`OntoMapEngine`) needs FAISS;
+`SchemaMapEngine` does not.
 
 ## Rebuilding by hand
 

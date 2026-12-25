@@ -198,14 +198,21 @@ columns whose accepted target field has a term vocabulary:
 
    | Target schema | Target field | Terms |
    | --- | --- | --- |
-   | OmicsMLRepo cBioPortal (default) | `disease_type`, `target_condition` | NCIt Disease or Disorder |
+   | OmicsMLRepo cBioPortal (default) | `disease_type`, `target_condition` | NCIt Disease or Disorder, Sign or Symptom, and Finding by Site or System, plus MONDO diseases |
+   | | `cancer_type`, `cancer_type_detailed` | NCIt Neoplasm and MONDO neoplasms |
+   | | `histology` | NCIt Neoplasm by Morphology and Disease Morphology Qualifier, and the NCIt terms the dictionary lists |
+   | | `molecular_subtype` | NCIt Cytogenetic Abnormality, Molecular Sequence Variation, Clinical Test Result, and Gene |
+   | | `body_site`, `metastatic_site`, `specimen_type` | NCIt Anatomic Structure, System, or Substance, and the other NCIt branches and terms the dictionary names (such as Specimen for `specimen_type`) |
+   | | `treatment_name`, `treatment_type` | NCIt Pharmacologic Substance and Clinical Intervention or Procedure (and NCIt None for `treatment_name`) |
    | | `country` | NCIt Country |
-   | | `age_group` | the NCIt terms the dictionary lists |
-   | curatedMetagenomicData | `disease`, `disease_details`, `target_condition` | NCIt Disease or Disorder, MONDO diseases, and the NCIt terms the dictionary lists (such as Healthy) |
+   | | `smoker` | the SNOMED CT terms the dictionary lists, and NCIt Unknown |
+   | | `age_group`, `sex`, `ancestry`, `ethnicity`, `sample_type`, `vital_status`, `tumor_staging_ajcc`, `treatment_reason` | the NCIt terms the dictionary lists |
+   | cBioPortal clinical attributes | `DFS_STATUS`, `OS_STATUS`, `TREATMENT_TYPE` | the NCIt terms the dictionary lists |
+   | curatedMetagenomicData | `disease`, `disease_details`, `target_condition` | NCIt Disease or Disorder, Sign or Symptom, and Finding by Site or System, plus MONDO diseases and the NCIt terms the dictionary lists (such as Healthy) |
    | | `body_site` | the UBERON terms the dictionary lists |
    | | `body_site_details` | UBERON anatomical entities |
    | | `treatment` | NCIt Drug, Food, Chemical or Biomedical Material, and the NCIt terms the dictionary lists |
-   | | `country`, `sex`, `age_group`, and its other listed-term fields | NCIt |
+   | | `country`, `sex`, `age_group`, and its other listed-term fields | NCIt, and the SNOMED CT terms the dictionary lists for `smoker` and `feces_phenotype` |
 
 2. **Other disease, body-site, and treatment fields**, by name, in any target
    schema (GDC included):
@@ -218,7 +225,7 @@ columns whose accepted target field has a term vocabulary:
 
 Anything else falls back to the value dictionary, which covers far less. That
 includes fields whose dictionary names an ontology the engine cannot search
-yet, such as ancestry (HANCESTRO), so the
+yet, such as `ancestry_details` (HANCESTRO), so the
 Ontology stage can show only a handful of rows for a study whose columns all
 mapped. That is the current coverage, not a failed run.
 

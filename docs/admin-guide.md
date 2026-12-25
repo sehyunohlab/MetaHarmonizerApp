@@ -132,13 +132,16 @@ per run, which is what makes a mapping reproducible.
 | NCIt disease | NCI EVS REST | Quarterly, automatically |
 | NCIt treatment | NCI EVS REST | Quarterly, automatically |
 | UBERON body site | OLS4 | Quarterly, automatically |
-| Per-field corpora of the schemas' data dictionaries (NCIt branches and terms, MONDO, UBERON terms) | NCI EVS REST, OLS4 | Quarterly, automatically |
+| Per-field corpora of the schemas' data dictionaries (NCIt branches and terms, MONDO, UBERON terms, SNOMED CT terms) | NCI EVS REST, OLS4 | Quarterly, automatically |
 | EFO phenotype | Supplied corpus | Carried forward unchanged |
 
 The refresh runs on the first day of January, April, July, and October at 03:00
 UTC. It rebuilds the corpora, benchmarks the new bundle against the previous
 one, and **republishes only if accuracy has not regressed** and the new bundle
 is a superset. A refresh that loses accuracy fails instead of shipping.
+The refresh also runs after an engine upgrade or a change to a target schema's
+data dictionary is merged, if that changed what the KB is built from; a
+dictionary change rebuilds only the per-field corpora.
 
 To refresh sooner, run the *Knowledge Base Refresh* workflow manually. Full
 detail, including the accuracy thresholds, is in
@@ -149,7 +152,7 @@ detail, including the accuracy thresholds, is in
 Value-to-ontology mapping runs strictly offline against the local pre-indexed
 FAISS/SQLite knowledge base. During Stage-2 schema mapping, live lookups against
 the public NCI EVS REST API (`api-evsrest.nci.nih.gov`) are disabled by default
-in the latest engine (`def79159`) and can be strictly blocked at two levels:
+in the vendored engine and can be strictly blocked at two levels:
 
 - **Instance-wide (`NCI_OFFLINE_ONLY=true`)**: turns the engine's NCI EVS
   matcher off for every run, so no request reaches NCI EVS (cached NCI hits
