@@ -7,6 +7,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User
 
+# The deploy check's accounts (scripts/production_audit.py) live at this domain.
+# They are kept between runs, disabled while idle, and never counted as real
+# accounts; registration refuses the domain.
+DEPLOY_CHECK_DOMAIN = "deploy-check.example.com"
+
+
+def is_deploy_check(email: str | None) -> bool:
+    return bool(email) and email.lower().endswith(f"@{DEPLOY_CHECK_DOMAIN}")
+
 
 async def get_by_email(db: AsyncSession, email: str) -> User | None:
     stmt = select(User).where(func.lower(User.email) == email.lower())
@@ -27,7 +36,13 @@ async def is_anonymous(db: AsyncSession, user_id: int | None) -> bool:
 
 
 async def count_users(db: AsyncSession, *, include_anonymous: bool = False) -> int:
-    stmt = select(func.count()).select_from(User)
+    """Count accounts, leaving out the deploy check's, which must not stop a
+    fresh instance's first sign-up from becoming its admin."""
+    stmt = (
+        select(func.count())
+        .select_from(User)
+        .where(~func.lower(User.email).endswith(f"@{DEPLOY_CHECK_DOMAIN}"))
+    )
     if not include_anonymous:
         stmt = stmt.where(User.is_anonymous.is_(False))
     return await db.scalar(stmt) or 0

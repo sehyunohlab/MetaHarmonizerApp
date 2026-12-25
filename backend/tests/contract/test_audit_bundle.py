@@ -95,3 +95,29 @@ async def test_rows_say_what_acted_and_keep_a_bounded_reason(session_maker):
     assert [row.details["actor_kind"] for row in rows] == ["person", "rule"]
     assert rows[0].details["reason"] == note[: audit_repo.MAX_REASON_CHARS]
     assert "reason" not in rows[1].details
+
+
+async def test_rows_by_the_deploy_check_account_are_marked_as_tests(session_maker):
+    from app.db.models import User
+    from app.repositories import audit as audit_repo
+    from app.repositories import users as users_repo
+
+    study_id = f"audittest_{uuid.uuid4().hex[:8]}"
+    async with session_maker() as s:
+        check = User(email=f"admin-1@{users_repo.DEPLOY_CHECK_DOMAIN}", role="admin")
+        person = User(email=f"person_{uuid.uuid4().hex[:8]}@example.com", role="curator")
+        s.add_all([check, person])
+        await s.flush()
+        for actor in (check, person):
+            await audit_repo.add_audit_entry(s, study_id=study_id, action="accept", actor_id=actor.id)
+        await s.commit()
+
+    async with session_maker() as s:
+        rows = list(
+            await s.scalars(
+                sa.select(AuditEvent)
+                .where(AuditEvent.study_id == study_id)
+                .order_by(AuditEvent.id)
+            )
+        )
+    assert [row.details.get("test") for row in rows] == [True, None]

@@ -261,7 +261,9 @@ async def register(
     body: RegisterRequest,
     db: AsyncSession = Depends(get_db),
 ) -> MessageResponse:
-    if await users_repo.get_by_email(db, body.email):
+    # The deploy check's domain is reserved, so nobody can plant an account it
+    # would adopt or one that hides from the first-admin count.
+    if await users_repo.get_by_email(db, body.email) or users_repo.is_deploy_check(body.email):
         raise EmailTakenError("An account with this email already exists.")
 
     # Reject passwords known to be compromised (HIBP, fail-open on network error).
