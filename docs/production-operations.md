@@ -24,8 +24,10 @@ the previous release. Quarterly growth must therefore be measured from each
 release rather than inferred from ontology term count alone.
 
 `Reclaimable` means Docker may safely discard unused build cache; it does not
-mean the space has already been freed. No automatic cache prune runs in
-production. See `docs/capacity-report-2026-08-15.md` for the measured
+mean the space has already been freed. The daily cleanup trims it, and the
+5-minute check also reclaims it once the filesystem reaches 70% (see
+[Reported capacity and automatic cleanup](#reported-capacity-and-automatic-cleanup)).
+See `docs/capacity-report-2026-08-15.md` for the measured
 distinct-user breakpoint and OCI resize assessment.
 
 ## Release headroom
@@ -43,7 +45,8 @@ or KB data and can explain high filesystem use without implying product growth.
 
 ## Automated checks and reports
 
-Two systemd timers run independently of the application containers:
+These systemd timers check and report on the host, independently of the
+application containers:
 
 | Timer | Frequency | Output |
 |---|---|---|

@@ -1,7 +1,7 @@
 # KB lifecycle: build → publish → consume → refresh
 
 The engine's knowledge base (FAISS + SQLite indexes over NCIt / UBERON / MONDO /
-EFO) and the embedding models are large and built **out-of-band**, then shipped as
+EFO / SNOMED CT) and the embedding models are large and built **out-of-band**, then shipped as
 one offline bundle (`kb_offline_bundle.tar.gz`). Running instances **seed** that
 bundle — they never build it.
 
@@ -24,7 +24,7 @@ extraction and verifies the installed assets afterward.
   and the candidates are merged by score (the engine's `merge_match_results`).
   Units are optional at runtime: until the KB holds a field's units, the field
   keeps its engine corpus or the value dictionary. Ontologies the engine cannot
-  fetch at the vendored commit (HANCESTRO, SNOMED CT) and obsolete roots are
+  fetch at the vendored commit (such as HANCESTRO) and obsolete roots are
   left out.
 
 ## Refresh pipeline (`.github/workflows/kb-refresh.yml`)
@@ -60,7 +60,9 @@ flowchart LR
   limit (`kb_offline_bundle.tar.gz.part00`, …, listed in order by
   `kb_offline_bundle.tar.gz.parts`) with `kb_offline_bundle.sha256`, the whole
   bundle's checksum (`gh release upload --clobber`; the previous publication's
-  leftover assets are deleted). A PR then bumps `KB_BUNDLE_SHA256`. Production
+  leftover assets are deleted). A PR then bumps `KB_BUNDLE_SHA256` on top of the
+  latest `main`; if `main` changed `.env.example` near that line since the run
+  started, the run fails and names the checksum to pin on `main` by hand. Production
   installs the new bundle only after that PR is merged: its hourly updater takes
   the expected checksum from `main`, not from the release. If the bundle then
   fails validation, or the switch is interrupted, the updater switches API/worker
@@ -96,7 +98,9 @@ dictionary change merges, and it refreshes only if the upgrade changed upstream
 code the KB build depends on (a full refresh) or a `*_schema.csv` dictionary
 changed (the per-field corpora only). An auto-merge by Confirm Automation PR
 starts no push workflows, so that workflow starts the run with `compare_to`,
-the commit before the merge, which decides the same way.
+the commit before the merge, which decides the same way. A failed run started
+that way, or by the quarterly schedule, opens an issue assigned to the
+maintainers (see [release process](release-process.md#2-open-and-review-a-pull-request)).
 
 ## Consume (every instance, local or prod)
 
