@@ -41,7 +41,7 @@ from app.routers.deps import (
 )
 from app.schemas.harmonize import HarmonizeAccepted
 from app.schemas.studies import StudyOut
-from app.services import engine_status, schema_catalog
+from app.services import audit_trail, engine_status, schema_catalog
 from app.services.harmonizer import generate_study_id
 from app.workers.queue import enqueue_harmonize, has_capacity
 
@@ -438,6 +438,7 @@ async def _submit_harmonize(
             error_code=error_code,
             error_message="The upload could not be stored or submitted to the worker queue.",
         )
+        await audit_trail.record_job_end(db_session, job)
         await db_session.commit()
         save_path.unlink(missing_ok=True)
         try:

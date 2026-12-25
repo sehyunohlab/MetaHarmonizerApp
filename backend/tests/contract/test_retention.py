@@ -259,6 +259,35 @@ async def test_run_retention_runs_every_step_then_fails(retention_db, tmp_path, 
         await retention.run_retention()
     async with retention_db() as s:  # the step after the failing one still ran
         assert await s.scalar(sa.select(sa.func.count()).select_from(EngineProposal)) == 0
+        [summary] = await s.scalars(
+            sa.select(AuditEvent.details).where(AuditEvent.action == "retention.purged")
+        )
+    assert (summary["failed"], summary["counts"]["engine_proposals"]) == (["audit"], 1)
+
+
+async def test_run_retention_records_what_it_purged(retention_db, tmp_path, monkeypatch):
+    monkeypatch.setattr(retention, "UPLOADS_DIR", tmp_path)
+
+    async def summaries() -> list[AuditEvent]:
+        async with retention_db() as s:
+            return list(
+                await s.scalars(
+                    sa.select(AuditEvent).where(AuditEvent.action == "retention.purged")
+                )
+            )
+
+    await retention.run_retention()  # nothing to purge, nothing to record
+    async with retention_db() as s:
+        s.add(AuditEvent(action="old", created_at=datetime.now(timezone.utc) - timedelta(days=400)))
+        await s.commit()
+    await retention.run_retention(dry_run=True)
+    assert await summaries() == []
+
+    counts = await retention.run_retention()
+    [row] = await summaries()
+    assert counts["audit"] == 1
+    assert row.details == {"actor_kind": "system", "counts": counts, "failed": []}
+    assert (row.actor_id, row.study_id, row.new_value) == (None, None, str(sum(counts.values())))
 
 
 async def _wait_for_row_lock(maker) -> None:

@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.core.settings as settings_mod
 import app.db.session as db_session
-from app.db.models import JobRun, SchemaVersion, Study, User
+from app.db.models import AuditEvent, JobRun, SchemaVersion, Study, User
 
 from _authflow import register_and_login
 
@@ -303,6 +303,12 @@ async def test_storage_failure_fails_the_study_and_releases_dedup(env, monkeypat
             sa.select(JobRun).where(JobRun.study_id == failed_study.id)
         )
         assert (failed_job.state, failed_job.error_code) == ("failed", "storage_unavailable")
+        [failure] = await s.scalars(
+            sa.select(AuditEvent).where(AuditEvent.study_id == failed_study.id)
+        )
+    assert (failure.action, failure.new_value, failure.actor_id) == (
+        "job.failed", "storage_unavailable", user["user"]["id"],
+    )
     assert not (harmonize_mod.UPLOAD_DIR / failed_study.file_path).exists()
     assert stored == {retried.json()["study_id"] + ".csv"}
 

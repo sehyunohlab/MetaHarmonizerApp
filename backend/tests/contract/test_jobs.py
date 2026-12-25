@@ -439,6 +439,70 @@ async def test_reaper_fails_jobs_arq_will_never_finish(env, monkeypatch):
     assert await _outcome(dropped) == ("failed", "failed", 1)
     assert await _outcome(live) == ("running", "processing", 0)
     assert await _outcome(waiting) == ("queued", "queued", 0)
+    async with db_session.SessionLocal() as s:
+        reaped = set(
+            await s.scalars(sa.select(AuditEvent.study_id).where(AuditEvent.action == "job.failed"))
+        )
+    assert reaped == {f"{prefix}_lost", f"{prefix}_review", f"{prefix}_dropped"}
+
+
+async def test_final_failure_and_cancellation_are_audited_for_the_owner(
+    env, hung_pipeline, monkeypatch
+):
+    from app.core import jobs as jobcore
+    from app.workers import tasks
+
+    run, _started = hung_pipeline
+    _make_client, domain = env
+    async with db_session.SessionLocal() as s:
+        owner = User(email=f"owner@{domain}", name="owner", role="curator", is_active=True)
+        s.add(owner)
+        await s.commit()
+        owner_id = owner.id
+
+    def unreadable(*_args, **_kwargs):
+        raise tasks.PermanentJobError("unreadable upload")
+
+    def flaky(*_args, **_kwargs):
+        raise RuntimeError("engine hiccup")
+
+    monkeypatch.setattr(tasks.settings, "job_max_attempts", 3, raising=False)
+    prefix = f"jobtest_{uuid.uuid4().hex[:8]}"
+    failed, retried, cancelled = (f"{prefix}_{name}" for name in ("failed", "retried", "cancelled"))
+    job_ids = {sid: await _seed_job(sid) for sid in (failed, retried, cancelled)}
+    async with db_session.SessionLocal() as s:
+        await s.execute(
+            sa.update(Study).where(Study.id.like(f"{prefix}_%")).values(owner_id=owner_id)
+        )
+        await s.commit()
+
+    monkeypatch.setattr(tasks, "_run_pipeline", unreadable)
+    await run(job_ids[failed], failed)
+    monkeypatch.setattr(tasks, "_run_pipeline", flaky)
+    with pytest.raises(tasks.RetryableJobError):
+        await run(job_ids[retried], retried)
+    await jobcore.request_cancel(cancelled)
+    await run(job_ids[cancelled], cancelled)
+
+    async def audited(study_id: str) -> list[tuple]:
+        async with db_session.SessionLocal() as s:
+            rows = await s.scalars(sa.select(AuditEvent).where(AuditEvent.study_id == study_id))
+            return [(row.action, row.actor_id, row.details) for row in rows]
+
+    assert await audited(failed) == [(
+        "job.failed",
+        owner_id,
+        {
+            "actor_kind": "system", "job_id": job_ids[failed], "attempt": 1,
+            "error_code": "ENGINE_ERROR",
+        },
+    )]
+    assert await audited(retried) == []  # another attempt is still due
+    assert await audited(cancelled) == [(
+        "job.cancelled",
+        owner_id,
+        {"actor_kind": "system", "job_id": job_ids[cancelled], "attempt": 1},
+    )]
 
 
 async def test_harmonize_completion_is_recorded_as_the_engines_work(env, monkeypatch, tmp_path):

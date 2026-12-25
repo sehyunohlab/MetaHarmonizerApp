@@ -12,6 +12,9 @@ long-lived instance's storage/DB stay bounded:
   - audit/activity events older than RETENTION_AUDIT_DAYS (default 365;
     0 = keep forever)
 
+A run that deletes anything, or has a step fail, records its counts in one
+``retention.purged`` audit row.
+
 Idempotent and safe: no-ops on empty dirs / no matching rows. Completed studies
 (with their uploads) and, by default, recent audit history are never touched:
 an upload is deleted only together with its study.
@@ -37,6 +40,7 @@ from app.core.storage import LocalStorage, delete_keys
 from app.db.models import AuditEvent, EngineProposal
 from app.db.models import Session as SessionModel
 from app.db.session import SessionLocal
+from app.repositories import audit as audit_repo
 from app.repositories import studies as studies_repo
 
 logger = logging.getLogger("app.retention")
@@ -193,9 +197,28 @@ async def run_retention(*, dry_run: bool = False) -> dict[str, int]:
         "engine_proposals",
         _purge_engine_proposals(settings.retention_engine_proposals_days, dry_run=dry_run),
     )
+    if not dry_run and (any(counts.values()) or failed):
+        try:
+            await _record_purge(counts, failed)
+        except Exception:
+            logger.exception("Recording the retention summary failed")
+            failed.append("audit_record")
     if failed:
         raise RuntimeError(f"Retention failed in: {', '.join(failed)}; other counts: {counts}")
     return counts
+
+
+async def _record_purge(counts: dict[str, int], failed: list[str]) -> None:
+    async with SessionLocal() as db:
+        await audit_repo.add_audit_entry(
+            db,
+            study_id=None,
+            action="retention.purged",
+            new_value=str(sum(counts.values())),
+            actor_kind="system",
+            details={"counts": counts, "failed": failed},
+        )
+        await db.commit()
 
 
 def main() -> None:
