@@ -42,7 +42,7 @@ async def federation_export(
     bundle = await fed_repo.build_export_bundle(db)
     await audit_repo.add_audit_entry(
         db,
-        study_id="",
+        study_id=None,
         action="federation_export",
         new_value=str(len(bundle["payload"]["mappings"])),
         actor_id=admin.id,
@@ -94,7 +94,7 @@ async def federation_import(
 
     await audit_repo.add_audit_entry(
         db,
-        study_id="",
+        study_id=None,
         action="federation_import",
         new_value=f"{source}:{summary['mapping_count']}",
         actor_id=admin.id,
@@ -163,7 +163,7 @@ async def _review_import(
         await fed_repo.promote_imported_decisions(db, import_id, admin_id=admin.id)
     await audit_repo.add_audit_entry(
         db,
-        study_id="",
+        study_id=None,
         action=f"federation_{status}",
         new_value=str(import_id),
         actor_id=admin.id,

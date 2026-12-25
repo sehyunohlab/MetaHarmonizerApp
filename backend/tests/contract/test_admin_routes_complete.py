@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 import app.core.settings as settings_mod
 import app.db.session as db_session
 from app.db.models import (
+    AuditEvent,
     LearnedDecision,
     LearnedDecisionDismissal,
     SchemaVersion,
@@ -263,6 +264,55 @@ async def test_admin_alias_entry_lifecycle_and_schema_version_promote(admin_env)
         v1 = next((v for v in versions if v["label"] == "v1"), None)
         if v1:
             await c.post(f"/api/v1/admin/schema-versions/{v1['id']}/promote", headers=hdr)
+
+
+async def test_audit_names_the_version_a_promote_replaced_and_the_removed_alias(admin_env):
+    make_client, domain, created_labels, _ = admin_env
+    async with make_client() as c:
+        admin = await register_and_login(c, f"root@{domain}")
+        hdr = {"Authorization": f"Bearer {admin['access_token']}"}
+        labels = [f"vtest-{uuid.uuid4().hex[:6]}" for _ in range(3)]
+        created_labels.extend(labels)
+        ids = []
+        for label, promote in zip(labels, ("true", "true", "false")):
+            r = await c.post(
+                "/api/v1/admin/schema-versions",
+                params={"label": label, "target_schema": "cbioportal", "promote": promote},
+                files={"file": ("schema.csv", b"col.name,col.class\nAGE,numeric\n", "text/csv")},
+                headers=hdr,
+            )
+            assert r.status_code == 201
+            ids.append(r.json()["id"])
+        r = await c.post(f"/api/v1/admin/schema-versions/{ids[2]}/promote", headers=hdr)
+        assert r.status_code == 200
+
+        field = (await c.get("/api/v1/admin/schema-fields", headers=hdr)).json()["fields"][0]
+        alias = {"source": f"custom_col_{uuid.uuid4().hex[:8]}", "field_name": field}
+        r = await c.post("/api/v1/admin/schema-aliases/entry", json=alias, headers=hdr)
+        assert r.status_code == 201
+        r = await c.delete("/api/v1/admin/schema-aliases/entry", params=alias, headers=hdr)
+        assert r.status_code == 200
+
+    async with db_session.SessionLocal() as s:
+        uploaded = await s.scalar(
+            sa.select(AuditEvent).where(
+                AuditEvent.action == "schema_version_upload",
+                AuditEvent.new_value == f"cbioportal/{labels[1]} (promoted)",
+            )
+        )
+        promoted = await s.scalar(
+            sa.select(AuditEvent).where(AuditEvent.action == "schema_version_promote")
+        )
+        removed = await s.scalar(
+            sa.select(AuditEvent).where(AuditEvent.action == "schema_alias_remove")
+        )
+    # Uploading with promote and promoting later both name the version replaced.
+    for row, before, after in ((uploaded, 0, 1), (promoted, 1, 2)):
+        assert (row.old_value, row.details["target_schema"]) == (labels[before], "cbioportal")
+        assert row.details["before"] == {"id": ids[before], "label": labels[before]}
+        assert row.details["after"] == {"id": ids[after], "label": labels[after]}
+    assert promoted.new_value == labels[2]
+    assert (removed.old_value, removed.new_value) == (f"{alias['source']} -> {field}", None)
 
 
 async def test_admin_alias_dictionary_upload_is_parsed_off_the_event_loop(admin_env, monkeypatch):
