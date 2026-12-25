@@ -65,6 +65,11 @@ async def get_ontology_mappings(db: AsyncSession, study_id: str) -> list[dict]:
     return [_to_dict(o) for o in await db.scalars(stmt)]
 
 
+async def get_ontology_mapping(db: AsyncSession, mapping_id: int) -> dict | None:
+    o = await db.get(OntologyMapping, mapping_id)
+    return _to_dict(o) if o else None
+
+
 async def update_ontology_mapping(
     db: AsyncSession,
     mapping_id: int,

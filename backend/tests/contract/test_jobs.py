@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.core.settings as settings_mod
 import app.db.session as db_session
-from app.db.models import JobFailure, JobRun, Study, User
+from app.db.models import AuditEvent, JobFailure, JobRun, Study, User
 
 from _authflow import register_and_login
 
@@ -439,6 +439,39 @@ async def test_reaper_fails_jobs_arq_will_never_finish(env, monkeypatch):
     assert await _outcome(dropped) == ("failed", "failed", 1)
     assert await _outcome(live) == ("running", "processing", 0)
     assert await _outcome(waiting) == ("queued", "queued", 0)
+
+
+async def test_harmonize_completion_is_recorded_as_the_engines_work(env, monkeypatch, tmp_path):
+    from app.workers import tasks
+
+    upload = tmp_path / "study.csv"
+    upload.write_text("SEX\nMale\n")
+
+    def quick_pipeline(*_args, **_kwargs):
+        return {
+            "schema_results": [], "onto_results": [], "cache_schema_results": [],
+            "mode": "schema", "columns": 0, "rows": 1, "ontology_values": 0,
+            "schema_cache_hit": False, "ontology_cache_hit": False,
+        }
+
+    monkeypatch.setattr(tasks, "SessionLocal", db_session.SessionLocal)
+    monkeypatch.setattr(tasks, "_run_pipeline", quick_pipeline)
+    study_id = f"jobtest_{uuid.uuid4().hex[:8]}"
+    job_id = await _seed_job(study_id)
+
+    await tasks.run_harmonize(
+        job_id=job_id, study_id=study_id, file_path=str(upload), suffix=".csv",
+        curated_path=str(upload), mode="schema",
+    )
+
+    assert (await _outcome(job_id))[0] == "succeeded"
+    async with db_session.SessionLocal() as s:
+        details = await s.scalar(
+            sa.select(AuditEvent.details).where(
+                AuditEvent.study_id == study_id, AuditEvent.action == "harmonize.completed"
+            )
+        )
+    assert details["actor_kind"] == "engine"
 
 
 async def test_finished_jobs_are_neither_rerun_nor_failed_again(env, hung_pipeline):

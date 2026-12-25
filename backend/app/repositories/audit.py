@@ -37,9 +37,15 @@ def _to_dict(a: AuditEvent) -> dict:
     }
 
 
+# The audit log keeps every row unchanged until retention deletes it, so it
+# stores at most this much of a note. A schema note also stays whole on its
+# mapping row; an ontology note is kept only here.
+MAX_REASON_CHARS = 2000
+
+
 async def add_audit_entry(
     db: AsyncSession,
-    study_id: str,
+    study_id: str | None,
     action: str,
     mapping_id: int | None = None,
     old_value: str | None = None,
@@ -47,11 +53,19 @@ async def add_audit_entry(
     actor_id: int | None = None,
     curator: str | None = None,
     details: dict | None = None,
+    *,
+    actor_kind: str = "person",
+    reason: str | None = None,
 ) -> None:
     """Record one decision. ``actor_id`` is the authoritative "who" (the user's
     id, used by admin oversight); ``curator`` is an optional display label kept
     in ``details`` for human-readable rows. ``details`` may carry extra
     structured provenance (e.g. the engine bundle that produced a study).
+
+    ``details['actor_kind']`` says what made the change: a ``person``, a
+    learned ``rule`` or the ``engine``; for a rule or the engine ``actor_id``
+    is the account the work was done for. ``reason`` is the curator's note,
+    kept up to ``MAX_REASON_CHARS`` characters.
 
     Ephemeral anonymous guest sessions are intentionally excluded from the
     permanent append-only ``audit_events`` table so guest uploads and values
@@ -59,9 +73,11 @@ async def add_audit_entry(
     """
     if await users_repo.is_anonymous(db, actor_id):
         return
-    merged: dict | None = dict(details) if details else None
+    merged = {**(details or {}), "actor_kind": actor_kind}
     if curator:
-        merged = {**(merged or {}), "curator": curator}
+        merged["curator"] = curator
+    if reason:
+        merged["reason"] = reason[:MAX_REASON_CHARS]
     db.add(
         AuditEvent(
             study_id=study_id,

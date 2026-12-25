@@ -31,7 +31,7 @@ from app.schemas.mappings import (
     MappingEditRequest,
     MappingOut,
 )
-from app.services import active_learning
+from app.services import active_learning, audit_trail
 from app.services.learned_apply import resolve_study_target_schema
 from app.services.llm_rematch import LLMMatchUnavailable, llm_suggestions
 from app.services.ontology_rerun import rerun_column_ontology
@@ -113,6 +113,7 @@ async def accept_mapping(
         new_value="accepted",
         actor_id=user.id,
         curator=_actor_label(user),
+        details=audit_trail.schema_change(mapping, result),
     )
     # The accepted field is the one the review page shows: the curator's edit,
     # else the suggestion. Anonymous sessions do not persist learned KB rules.
@@ -172,6 +173,7 @@ async def reject_mapping(
         new_value="rejected",
         actor_id=user.id,
         curator=_actor_label(user),
+        details=audit_trail.schema_change(mapping, result),
     )
     if remember and mapping.get("raw_column") and not getattr(user, "is_anonymous", False):
         ts = await resolve_study_target_schema(db, study)
@@ -233,6 +235,8 @@ async def edit_mapping(
         new_value=body.new_field,
         actor_id=user.id,
         curator=_actor_label(user),
+        details=audit_trail.schema_change(mapping, result),
+        reason=body.note,
     )
     if remember and mapping.get("raw_column") and not getattr(user, "is_anonymous", False):
         ts = await resolve_study_target_schema(db, study)
@@ -321,19 +325,27 @@ async def batch_update_mappings(
                 origin_study_id=mapping["study_id"],
             )
 
-    # Audit log for batch
-    if body.mapping_ids:
-        first = await mappings_repo.get_mapping(db, body.mapping_ids[0])
-        if first:
-            await audit_repo.add_audit_entry(
-                db,
-                study_id=first["study_id"],
-                action=f"batch_{body.action}",
-                old_value=f"{len(body.mapping_ids)} mappings",
-                new_value=body.action,
-                actor_id=user.id,
-                curator=_actor_label(user),
-            )
+    # One audit row per study, listing what changed for each of its mappings.
+    by_study: dict[str, list[dict]] = {}
+    for mapping in {m["id"]: m for m in mappings}.values():
+        by_study.setdefault(mapping["study_id"], []).append(mapping)
+    for sid, rows in by_study.items():
+        await audit_repo.add_audit_entry(
+            db,
+            study_id=sid,
+            action=f"batch_{body.action}",
+            old_value=f"{len(rows)} mappings",
+            new_value=body.action,
+            actor_id=user.id,
+            curator=_actor_label(user),
+            details={
+                "mapping_ids": [m["id"] for m in rows],
+                "changes": [
+                    audit_trail.schema_change(m, {**m, "status": body.action})
+                    for m in rows
+                ],
+            },
+        )
 
     await db.commit()
 
@@ -412,6 +424,7 @@ async def llm_rematch(
         new_value=suggestions[0]["field"] if suggestions else None,
         actor_id=user.id,
         curator=_actor_label(user),
+        details={"target": audit_trail.schema_target(mapping)},
     )
     await db.commit()
 

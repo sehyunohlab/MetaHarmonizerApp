@@ -19,7 +19,15 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.core.settings as settings_mod
 import app.db.session as db_session
-from app.db.models import Mapping, OntologyMapping, OntologySnapshot, SchemaVersion, Study, User
+from app.db.models import (
+    AuditEvent,
+    Mapping,
+    OntologyMapping,
+    OntologySnapshot,
+    SchemaVersion,
+    Study,
+    User,
+)
 from app.repositories import learned_decisions as ld_repo
 from app.repositories import studies as studies_repo
 from app.services.learned_apply import apply_learned_decisions
@@ -294,6 +302,11 @@ async def test_llm_rematch_suggests_from_the_study_schema_version(app_env, monke
 
     assert response.status_code == 200, response.text
     assert calls == [("cbioportal", "/data/custom_v2.csv")]
+    async with db_session.SessionLocal() as s:
+        [row] = await s.scalars(
+            sa.select(AuditEvent).where(AuditEvent.study_id == sid, AuditEvent.action == "llm_rematch")
+        )
+    assert row.details["target"] == {"type": "schema_mapping", "id": mapping.id, "label": "Gender"}
 
 
 async def test_anonymous_session_isolation_caps_samples_and_ttl_purge(app_env, monkeypatch):
