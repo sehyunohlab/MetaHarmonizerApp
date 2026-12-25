@@ -3,13 +3,14 @@ import { activeJobMessage, nextJobAnnouncement } from './jobPresentation';
 
 describe('activeJobMessage', () => {
     it('describes queued work without claiming progress', () => {
-        expect(activeJobMessage('queued')).toBe('Waiting for an available worker…');
+        expect(activeJobMessage({ phase: 'queued', message: 'Starting…' })).toBe('Waiting for an available worker…');
     });
 
-    it('describes processing without a misleading percentage', () => {
-        const message = activeJobMessage('processing');
-        expect(message).toBe('Processing…');
-        expect(message).not.toContain('%');
+    it("shows the worker's current step while the job runs", () => {
+        expect(activeJobMessage({ phase: 'processing', message: 'Resolving ontology terms (3 of 21 fields)' })).toBe(
+            'Resolving ontology terms (3 of 21 fields)',
+        );
+        expect(activeJobMessage({ phase: 'processing', message: ' ' })).toBe('Processing…');
     });
 });
 

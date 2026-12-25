@@ -1,9 +1,10 @@
 import type { JobPhase, TrackedJob } from '../context/JobsContext';
 
-export function activeJobMessage(phase: JobPhase): string {
-    return phase === 'queued'
-        ? 'Waiting for an available worker…'
-    : 'Processing…';
+/** The line under an active job's progress bar: the worker's current step
+ *  once the job runs. */
+export function activeJobMessage(job: Pick<TrackedJob, 'phase' | 'message'>): string {
+    if (job.phase === 'queued') return 'Waiting for an available worker…';
+    return job.message?.trim() || 'Processing…';
 }
 
 const PHASE_ANNOUNCEMENT: Record<JobPhase, string> = {

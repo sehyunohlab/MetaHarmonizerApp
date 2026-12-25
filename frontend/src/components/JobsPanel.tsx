@@ -141,14 +141,29 @@ function JobRow({
                 )}
             </div>
 
-            {/* Progress bar while active */}
+            {/* Progress bar while active: the worker's current step once it runs */}
             {active && (
                 <div className="mt-2">
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                        <div className="job-progress-indeterminate h-full w-1/3 rounded-full bg-primary-500" />
+                    <div
+                        role="progressbar"
+                        aria-label={`Harmonization of ${job.studyName}`}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={job.phase === 'processing' ? job.pct : undefined}
+                        aria-valuetext={activeJobMessage(job)}
+                        className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800"
+                    >
+                        {job.phase === 'processing' ? (
+                            <div
+                                className="h-full rounded-full bg-primary-500 transition-[width] duration-500 motion-reduce:transition-none"
+                                style={{ width: `${Math.min(100, Math.max(5, job.pct))}%` }}
+                            />
+                        ) : (
+                            <div className="job-progress-indeterminate h-full w-1/3 rounded-full bg-primary-500" />
+                        )}
                     </div>
                     <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                        {activeJobMessage(job.phase)}
+                        {activeJobMessage(job)}
                     </p>
                 </div>
             )}

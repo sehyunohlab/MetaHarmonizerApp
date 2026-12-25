@@ -18,7 +18,7 @@ import shutil
 import tempfile
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 import pandas as pd
 
@@ -385,6 +385,7 @@ class MetaHarmonizerAdapter:
         raw_df: pd.DataFrame,
         schema_mappings: list[dict[str, Any]],
         target_schema: str | None = None,
+        progress: Callable[[int, int], None] | None = None,
     ) -> list[dict[str, Any]]:
         # Value-to-ontology mapping (F-11). Through OntoMapEngine when
         # ONTOLOGY_ENGINE=1: fields whose target schema's dictionary names a
@@ -401,7 +402,7 @@ class MetaHarmonizerAdapter:
         try:
             pkg = _require_pkg()
             engine_rows, handled = _ontology.map_values_via_engine(
-                pkg, raw_df, schema_mappings, target_schema
+                pkg, raw_df, schema_mappings, target_schema, progress
             )
         except Exception:  # noqa: BLE001 — never let the engine path break mapping
             return run_ontology_mapping(raw_df, schema_mappings)

@@ -14,6 +14,7 @@ for full guidance.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, Protocol, runtime_checkable
 
 import pandas as pd
@@ -65,11 +66,14 @@ class EngineProtocol(Protocol):
         raw_df: pd.DataFrame,
         schema_mappings: list[dict[str, Any]],
         target_schema: str | None = None,
+        progress: Callable[[int, int], None] | None = None,
     ) -> list[dict[str, Any]]:
         """
         Map raw cell values to canonical ontology terms (NCIT / UBERON / …).
         ``target_schema`` is the study's target schema: its data dictionary
         names the corpus of some fields (the default schema when ``None``).
+        ``progress``, when given, is called as ``progress(done, total)`` while
+        the values are mapped, e.g. after each field.
 
         Returns dicts with keys::
 
