@@ -1,10 +1,10 @@
 """Integration gate: run cBioPortal's real ``validateData.py`` on our export.
 
 This is the G9 "final gate" — the source of truth for whether a generated
-study folder is cBioPortal-ingestible. It does NOT vendor the validator (that
-lives in ``cBioPortal/datahub-study-curation-tools`` /
-``cBioPortal/cbioportal``); instead it invokes whatever validator the host
-points at, so CI can wire it to a checked-out copy.
+study folder is cBioPortal-ingestible. It does NOT vendor the validator (it
+ships in cBioPortal's official ``cbioportal/cbioportal`` image, under
+``/core/scripts/importer``); instead it invokes whatever validator the host
+points at, so CI can wire it to that scripts layer, fetched by digest.
 
 Enable by setting ``CBIO_VALIDATE_DATA`` to the path of ``validateData.py``.
 When unset (local dev, lightweight venv), the test skips — it is a CI gate, not

@@ -6,7 +6,9 @@ description: >-
   controlled vocabularies and the survival-status prefixing rule. Every
   permissible value is taken verbatim from the Study-checklist and
   archive/survival-data-migration/survivalStatusVocabularies.txt in
-  cBioPortal/datahub-study-curation-tools. No rules are invented here; this
+  cBioPortal/datahub-study-curation-tools, at the commit CI pinned
+  (c1ecdf8b955670ac030f816766f2554d2e39b78e) before cBioPortal's GitHub
+  repositories stopped being public. No rules are invented here; this
   file is the single source of truth the export gate enforces.
 
 prefixes:

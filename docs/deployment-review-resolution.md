@@ -97,7 +97,7 @@ builds it.
 | Production TLS/Caddy | Production Compose render plus `caddy validate` in `deploy-smoke.yml` | Live HTTPS, HSTS, CSP, and authenticated production audit |
 | External PostgreSQL | `External Database Deployment` job starts no bundled Postgres, migrates a separate DB, seeds and logs in | Production can switch through `EXTERNAL_DATABASE_URL` |
 | Encrypted backup restore | Deployment CI performs a real PostgreSQL dump → AES-256-GCM encrypt/decrypt → scratch DB restore → Alembic query | R2 restore drill and fresh encrypted backups before rollouts |
-| cBioPortal validation | CI checks out pinned `datahub-study-curation-tools` and runs its real `validateData.py` against a generated study | Export also runs the in-application LinkML gate |
+| cBioPortal validation | CI fetches the scripts layer of the official `cbioportal/cbioportal` image by digest and runs its real `validateData.py` against a generated study | Export also runs the in-application LinkML gate |
 | Real ontology engine | Scheduled/manual `Real Ontology Mapping` downloads the checksum-verified published bundle, seeds it, probes it, and runs FAISS-backed mapping | Production audit exercises real queue and ontology rerun |
 
 ## 5. Demo-site downloads
