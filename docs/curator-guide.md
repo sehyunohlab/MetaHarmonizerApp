@@ -85,7 +85,8 @@ Open **Upload**, select the file, and choose a run mode:
 - **Both** maps columns to a target schema and then resolves selected values to
   ontology terms.
 - **Schema only** maps column names and skips value-to-ontology resolution.
-- **Ontology only** resolves values and skips schema mapping.
+- **Ontology only** resolves values and keeps no schema mappings. It still
+  matches each column to a field first, to know which vocabulary its values use.
 
 For schema mapping, select the target standard shown by the application. The
 default is the lab's curated cBioPortal vocabulary (OmicsMLRepoData's
@@ -109,12 +110,17 @@ inspect it first). The sample maps to the target standard selected above it.
 Select **Run harmonization**. A file with no data rows, or one that cannot be
 read as a table, is rejected at once with the reason and, where there is one,
 the line to fix. The job continues on the server if you change
-pages or refresh the browser. Its progress remains in the jobs tray. A failed
-job shows an error and can be submitted again after correcting the input.
+pages or refresh the browser. Its progress remains in the jobs section of the
+**Upload** page. A failed job shows an error and can be submitted again after
+correcting the input.
 
-The jobs tray in the header shows every run you have started, with live
-progress. You may leave the page, review another study, or close the tab; the
-run continues and the result appears when it completes. Each curator may have a
+The jobs section lists your runs that are queued, running, or failed. A queued
+run shows "Waiting for an available worker…" under a moving bar. A running run
+shows the step it is on (reading the file, mapping columns, resolving ontology
+terms field by field, saving results) under a bar that fills as the run
+advances. You may leave the page, review another study, or close the tab; the
+run continues, and the notifications menu in the header tells you when it
+finishes or fails. Each curator may have a
 small number of runs in flight at once, and the instance refuses new work when
 its queue is full — in both cases, wait for a run to finish and submit again.
 Submitting the same file twice with the same target schema, mode, and options
@@ -373,8 +379,8 @@ studies are automatically removed after the configured retention period.
 
 ## Troubleshooting
 
-- **A study is not visible on a review page:** wait for the job to finish in the
-  jobs tray, then select the study again.
+- **A study is not visible on a review page:** wait for its run to finish in the
+  jobs section of the **Upload** page, then select the study again.
 - **A column is unmapped:** inspect its values and alternatives, then edit the
   mapping or accept that it will be omitted from export.
 - **An ontology value has no match:** use **Find suggestions**, assign a term

@@ -64,8 +64,8 @@ To stop: `docker compose down` (add `-v` to also wipe the database and caches).
 - **API docs (OpenAPI):** <http://localhost:8000/docs>
 
 Upload a CSV/TSV of clinical metadata and click **Run harmonization**. Progress
-streams in the jobs tray (bottom-right); when it finishes, open **Review** to
-accept or correct the mappings.
+shows in the jobs section of the Upload page; when it finishes, click
+**Review mappings** to accept or correct the mappings.
 
 ---
 
