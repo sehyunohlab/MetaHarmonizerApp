@@ -23,7 +23,8 @@ def _iso(dt: datetime | None) -> str | None:
 def _to_dict(a: AuditEvent) -> dict:
     """Shape an event like the legacy SQLite ``audit_log`` row: the curator
     string lives in ``details['curator']`` and the time in ``created_at``, but
-    the dict exposes the legacy ``curator`` / ``timestamp`` keys."""
+    the dict exposes the legacy ``curator`` / ``timestamp`` keys, plus the
+    acting account and the full ``details``."""
     curator = a.details.get("curator") if isinstance(a.details, dict) else None
     return {
         "id": a.id,
@@ -33,6 +34,8 @@ def _to_dict(a: AuditEvent) -> dict:
         "old_value": a.old_value,
         "new_value": a.new_value,
         "curator": curator,
+        "actor_id": a.actor_id,
+        "details": a.details,
         "timestamp": _iso(a.created_at),
     }
 

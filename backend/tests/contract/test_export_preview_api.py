@@ -276,3 +276,29 @@ async def test_preview_validates_paging_and_column(env):
 
         beyond = (await c.get(url, params={"offset": 10}, headers=headers)).json()
         assert beyond["rows"]["total"] == 3 and beyond["rows"]["items"] == []
+
+
+async def test_report_keeps_each_events_actor_and_details(env):
+    from app.repositories import audit as audit_repo
+
+    make_client, domain, seeded = env
+    async with make_client() as c:
+        owner = await register_and_login(c, f"admin@{domain}")
+        headers = {"Authorization": f"Bearer {owner['access_token']}"}
+        sid = await _seed_study(owner["user"]["id"], seeded)
+        async with db_session.SessionLocal() as s:
+            await audit_repo.add_audit_entry(
+                s,
+                study_id=sid,
+                action="harmonize.completed",
+                actor_id=owner["user"]["id"],
+                actor_kind="engine",
+                details={"engine_version": "0.4.1"},
+            )
+            await s.commit()
+
+        report = (await c.get(f"/api/v1/export/{sid}/report", headers=headers)).json()
+
+    [event] = [e for e in report["audit_log"] if e["action"] == "harmonize.completed"]
+    assert event["actor_id"] == owner["user"]["id"]
+    assert event["details"] == {"engine_version": "0.4.1", "actor_kind": "engine"}
