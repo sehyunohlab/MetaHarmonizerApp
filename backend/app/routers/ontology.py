@@ -11,7 +11,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from rapidfuzz import fuzz, process
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import OntologyMapping
 from app.db.session import get_db
 from app.repositories import audit as audit_repo
 from app.repositories import learned_decisions as ld_repo
@@ -25,6 +24,7 @@ from app.routers.deps import (
     require_role,
 )
 from app.schemas.ontology import OntologyEditRequest, OntologyMappingOut, OntologySearchResult
+from app.services import audit_trail
 from app.services.harmonizer import (
     ONTOLOGY_MAP,
     _STATIC_NCIT,
@@ -382,11 +382,11 @@ async def accept_ontology_mapping(
     db: AsyncSession = Depends(get_db),
 ):
     """Accept the automated ontology term assignment."""
-    _row = await db.get(OntologyMapping, mapping_id)
-    if _row is None:
+    before = await ontology_repo.get_ontology_mapping(db, mapping_id)
+    if before is None:
         raise HTTPException(status_code=404, detail="Ontology mapping not found")
     study = ensure_study_visible(
-        await studies_repo.get_study(db, _row.study_id), user,
+        await studies_repo.get_study(db, before["study_id"]), user,
         detail="Ontology mapping not found",
     )
     result = await ontology_repo.update_ontology_mapping(
@@ -399,10 +399,11 @@ async def accept_ontology_mapping(
         study_id=result["study_id"],
         action="onto_accept",
         mapping_id=mapping_id,
-        old_value="pending",
+        old_value=before["status"],
         new_value="accepted",
         actor_id=user.id,
         curator=_actor_label(user),
+        details=audit_trail.ontology_change(before, result),
     )
     if (
         remember
@@ -434,11 +435,11 @@ async def reject_ontology_mapping(
     db: AsyncSession = Depends(get_db),
 ):
     """Reject the automated ontology term assignment."""
-    _row = await db.get(OntologyMapping, mapping_id)
-    if _row is None:
+    before = await ontology_repo.get_ontology_mapping(db, mapping_id)
+    if before is None:
         raise HTTPException(status_code=404, detail="Ontology mapping not found")
     study = ensure_study_visible(
-        await studies_repo.get_study(db, _row.study_id), user,
+        await studies_repo.get_study(db, before["study_id"]), user,
         detail="Ontology mapping not found",
     )
     result = await ontology_repo.update_ontology_mapping(
@@ -451,10 +452,11 @@ async def reject_ontology_mapping(
         study_id=result["study_id"],
         action="onto_reject",
         mapping_id=mapping_id,
-        old_value="pending",
+        old_value=before["status"],
         new_value="rejected",
         actor_id=user.id,
         curator=_actor_label(user),
+        details=audit_trail.ontology_change(before, result),
     )
     if (
         remember
@@ -502,11 +504,11 @@ async def edit_ontology_mapping(
     else:
         resolved_id = resolve_term_curie(body.new_term)
 
-    _row = await db.get(OntologyMapping, mapping_id)
-    if _row is None:
+    before = await ontology_repo.get_ontology_mapping(db, mapping_id)
+    if before is None:
         raise HTTPException(status_code=404, detail="Ontology mapping not found")
     study = ensure_study_visible(
-        await studies_repo.get_study(db, _row.study_id), user,
+        await studies_repo.get_study(db, before["study_id"]), user,
         detail="Ontology mapping not found",
     )
     result = await ontology_repo.update_ontology_mapping(
@@ -521,15 +523,18 @@ async def edit_ontology_mapping(
     if not result:
         raise HTTPException(status_code=404, detail="Ontology mapping not found")
 
+    change = audit_trail.ontology_change(before, result)
     await audit_repo.add_audit_entry(
         db,
         study_id=result["study_id"],
         action="onto_edit",
         mapping_id=mapping_id,
-        old_value=result.get("ontology_term"),
+        old_value=change["before"]["term"],
         new_value=body.new_term,
         actor_id=user.id,
         curator=_actor_label(user),
+        details=change,
+        reason=body.note,
     )
     if (
         body.remember

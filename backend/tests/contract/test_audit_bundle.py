@@ -70,3 +70,28 @@ async def test_add_audit_entry_merges_curator_into_details(session_maker):
     assert ev is not None
     assert ev.details["curator"] == "alice"
     assert ev.details["note"] == "x"
+
+
+async def test_rows_say_what_acted_and_keep_a_bounded_reason(session_maker):
+    from app.repositories import audit as audit_repo
+
+    study_id = f"audittest_{uuid.uuid4().hex[:8]}"
+    note = "n" * (audit_repo.MAX_REASON_CHARS + 10)
+    async with session_maker() as s:
+        await audit_repo.add_audit_entry(s, study_id=study_id, action="edit", reason=note)
+        await audit_repo.add_audit_entry(
+            s, study_id=study_id, action="kb_apply", actor_kind="rule"
+        )
+        await s.commit()
+
+    async with session_maker() as s:
+        rows = list(
+            await s.scalars(
+                sa.select(AuditEvent)
+                .where(AuditEvent.study_id == study_id)
+                .order_by(AuditEvent.id)
+            )
+        )
+    assert [row.details["actor_kind"] for row in rows] == ["person", "rule"]
+    assert rows[0].details["reason"] == note[: audit_repo.MAX_REASON_CHARS]
+    assert "reason" not in rows[1].details

@@ -420,6 +420,7 @@ async def run_harmonize(
                     action="harmonize.completed",
                     actor_id=owner_id,
                     new_value=f"{health.name} {health.version}",
+                    actor_kind="engine",
                     details={
                         "engine": health.name,
                         "engine_version": health.version,

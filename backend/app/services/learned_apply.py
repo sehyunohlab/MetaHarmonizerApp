@@ -21,6 +21,7 @@ from app.repositories import ontology as ontology_repo
 from app.repositories import schema_versions as schema_versions_repo
 from app.repositories import studies as studies_repo
 from app.repositories import users as users_repo
+from app.services import audit_trail
 from app.services.ontology_rerun import rerun_column_ontology
 
 logger = logging.getLogger(__name__)
@@ -95,7 +96,7 @@ async def apply_learned_decisions(
             continue
         source_tag = "personal_rule" if hit["scope"] == "personal" else "shared_rule"
         if hit["decision"] == "reject":
-            await mappings_repo.update_mapping_status(
+            after = await mappings_repo.update_mapping_status(
                 db,
                 m["id"],
                 "rejected",
@@ -104,7 +105,7 @@ async def apply_learned_decisions(
             schema_sync.append((m, None))
         else:
             target_field = hit.get("target_field") or m.get("matched_field")
-            await mappings_repo.update_mapping_status(
+            after = await mappings_repo.update_mapping_status(
                 db,
                 m["id"],
                 "accepted",
@@ -116,6 +117,12 @@ async def apply_learned_decisions(
             db, study_id=study_id, action="kb_apply", mapping_id=m["id"],
             old_value=m.get("status"), new_value=hit["decision"],
             actor_id=owner_id, curator=f"learned:{hit['scope']}#{hit['id']}",
+            actor_kind="rule",
+            details={
+                "rule_id": hit["id"],
+                "rule_scope": hit["scope"],
+                **audit_trail.schema_change(m, after),
+            },
         )
         applied += 1
 
@@ -153,14 +160,14 @@ async def apply_learned_decisions(
             continue
         source_tag = "personal_rule" if hit["scope"] == "personal" else "shared_rule"
         if hit["decision"] == "reject":
-            await ontology_repo.update_ontology_mapping(
+            after = await ontology_repo.update_ontology_mapping(
                 db,
                 o["id"],
                 status="rejected",
                 decision_source=source_tag,
             )
         else:
-            await ontology_repo.update_ontology_mapping(
+            after = await ontology_repo.update_ontology_mapping(
                 db,
                 o["id"],
                 status="accepted",
@@ -172,6 +179,12 @@ async def apply_learned_decisions(
             db, study_id=study_id, action="kb_apply", mapping_id=o["id"],
             old_value=o.get("status"), new_value=hit["decision"],
             actor_id=owner_id, curator=f"learned:{hit['scope']}#{hit['id']}",
+            actor_kind="rule",
+            details={
+                "rule_id": hit["id"],
+                "rule_scope": hit["scope"],
+                **audit_trail.ontology_change(o, after),
+            },
         )
         applied += 1
 
