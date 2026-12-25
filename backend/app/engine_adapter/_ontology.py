@@ -332,49 +332,53 @@ def _map_with_units(
 ) -> list[dict[str, Any]]:
     """Map a field's values against each installed unit of its corpus and merge
     the candidates (the engine's ``merge_match_results``). A term's code comes
-    from the unit whose run scored it highest."""
+    from the unit whose run scored it highest. The runs share query embeddings
+    (the engine's ``shared_query_embeddings``): a unit's run reuses the vectors
+    an earlier run encoded for the same values instead of encoding them again."""
     from metaharmonizer.knowledge_db.combined_corpus_builder import merge_match_results
+    from metaharmonizer.utils.embeddings import shared_query_embeddings
 
     from . import _field_corpora
 
     frames: list[pd.DataFrame] = []
     best: dict[tuple[str, str], tuple[float, str]] = {}
-    for unit in corpus.units:
-        if not _field_corpora.installed(unit):
-            continue
-        if unit.official is not None:
-            category, source = unit.official
-            engine = OntoMapEngine(
-                corpus_category=category,
-                query_ls=values,
-                ontology_source=source,
-                s2_method="sap-bert",
-                s2_strategy="st",
-            )
-            codes = _corpus_label_to_id(category, source)
-        else:
-            path = _field_corpora.unit_csv(unit)
-            stat = path.stat()
-            frame = _unit_frame(str(path), (stat.st_mtime_ns, stat.st_size))
-            engine = OntoMapEngine(
-                corpus_category=_field_corpora.UNIT_CATEGORY,
-                query_ls=values,
-                corpus_df=frame,
-                ontology_source=unit.ontology,
-                **_field_corpora.UNIT_ENGINE_KWARGS,
-            )
-            codes = _label_codes(frame)
-        result = engine.run()
-        frames.append(result)
-        for raw in result.to_dict(orient="records"):
-            for i in range(1, 6):
-                label = raw.get(f"match{i}")
-                code = codes.get(label.strip().lower()) if isinstance(label, str) else None
-                if not code:
-                    continue
-                key, score = (str(raw.get("query")), label.strip()), _to_score(raw.get(f"match{i}_score"))
-                if key not in best or score > best[key][0]:
-                    best[key] = (score, code)
+    with shared_query_embeddings():
+        for unit in corpus.units:
+            if not _field_corpora.installed(unit):
+                continue
+            if unit.official is not None:
+                category, source = unit.official
+                engine = OntoMapEngine(
+                    corpus_category=category,
+                    query_ls=values,
+                    ontology_source=source,
+                    s2_method="sap-bert",
+                    s2_strategy="st",
+                )
+                codes = _corpus_label_to_id(category, source)
+            else:
+                path = _field_corpora.unit_csv(unit)
+                stat = path.stat()
+                frame = _unit_frame(str(path), (stat.st_mtime_ns, stat.st_size))
+                engine = OntoMapEngine(
+                    corpus_category=_field_corpora.UNIT_CATEGORY,
+                    query_ls=values,
+                    corpus_df=frame,
+                    ontology_source=unit.ontology,
+                    **_field_corpora.UNIT_ENGINE_KWARGS,
+                )
+                codes = _label_codes(frame)
+            result = engine.run()
+            frames.append(result)
+            for raw in result.to_dict(orient="records"):
+                for i in range(1, 6):
+                    label = raw.get(f"match{i}")
+                    code = codes.get(label.strip().lower()) if isinstance(label, str) else None
+                    if not code:
+                        continue
+                    key, score = (str(raw.get("query")), label.strip()), _to_score(raw.get(f"match{i}_score"))
+                    if key not in best or score > best[key][0]:
+                        best[key] = (score, code)
 
     rows: list[dict[str, Any]] = []
     for raw in merge_match_results(frames, top_k=5).to_dict(orient="records"):

@@ -441,6 +441,30 @@ def test_a_field_maps_against_each_installed_unit_and_merges_by_score(kb):
     assert all(row["field_name"] == "disease" for row in rows)
 
 
+def test_a_fields_unit_runs_encode_its_values_once(kb):
+    from metaharmonizer.utils.embeddings import shared_encode
+
+    units = tuple(fc.Unit(key=f"uberon_{i}", ontology="uberon", root=f"UBERON:000000{i}") for i in range(3))
+    for unit in units:
+        _install(kb, unit, pd.DataFrame({"label": ["feces"], "obo_id": ["UBERON:0001988"]}))
+    model, runs, encoded = object(), [], []
+
+    class Engine:
+        def __init__(self, *, query_ls, **options):
+            self.queries = query_ls
+
+        def run(self):
+            runs.append(self.queries)
+            # Each run encodes its queries the way the engine's stages do.
+            shared_encode(model, self.queries, ("st",), lambda: encoded.append(self.queries) or [[0.0]])
+            return pd.DataFrame([{"query": q, "match1": "feces", "match1_score": 1.0} for q in self.queries])
+
+    _ontology._map_with_units(Engine, "body_site", fc.FieldCorpus(field="body_site", units=units), ["stool"])
+
+    assert len(runs) == 3
+    assert encoded == [["stool"]]  # the later runs reuse the first run's vectors
+
+
 def test_the_target_schemas_dictionary_routes_before_the_engine_corpora(monkeypatch):
     # cMD's dictionary lists UBERON terms for body_site: they win over the
     # engine corpus the field name would otherwise get.
