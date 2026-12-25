@@ -52,6 +52,7 @@ from app.core.storage import delete_keys
 from app.db.models import User
 from app.db.session import get_db
 from app.repositories import api_tokens as api_tokens_repo
+from app.repositories import audit as audit_repo
 from app.repositories import sessions as sessions_repo
 from app.repositories import studies as studies_repo
 from app.repositories import users as users_repo
@@ -138,6 +139,20 @@ def _set_refresh_cookie(
 
 def _clear_refresh_cookie(response: Response) -> None:
     response.delete_cookie(REFRESH_COOKIE, path="/api/v1/auth")
+
+
+async def _audit(
+    db: AsyncSession, request: Request, user: User, action: str, **details: object
+) -> None:
+    """Record an account event with only what the sessions table keeps: the
+    account and the caller's IP."""
+    await audit_repo.add_audit_entry(
+        db,
+        study_id=None,
+        action=action,
+        actor_id=user.id,
+        details={"ip": client_ip(request), **details},
+    )
 
 
 async def _issue_tokens(
@@ -311,6 +326,18 @@ async def login(
         or not verify_password(body.password, user.password_hash)
     ):
         AUTH_FAILURES.inc()
+        if (
+            user is not None
+            and user.password_hash
+            and user.is_active
+            and user.email_verified
+            and user.approved
+        ):
+            # Only accounts that could sign in are written down, so throwaway
+            # sign-ups can't fill the log. Only attempts the lockout counted get
+            # here, so each gets at most LOGIN_MAX_FAILURES rows per window.
+            await _audit(db, request, user, "auth.sign_in_failed")
+            await db.commit()
         raise AuthError("Incorrect email or password.")
     # A correct password ends the run of failures even if sign-in is refused below.
     await _clear_failures(body.email)
@@ -328,6 +355,7 @@ async def login(
             "Your account is awaiting administrator approval."
         )
     tokens, _ = await _issue_tokens(db, response, request, user, remember=body.remember)
+    await _audit(db, request, user, "auth.sign_in")
     await db.commit()
     return tokens
 
@@ -391,6 +419,7 @@ async def forgot_password(
 @router.post("/reset-password", response_model=MessageResponse)
 async def reset_password(
     body: ResetPasswordRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> MessageResponse:
     """Set a new password from a reset token. The token is single-use: it's bound
@@ -415,6 +444,7 @@ async def reset_password(
     newly_verified = await users_repo.set_email_verified(db, user)
     await sessions_repo.revoke_all_for_user(db, user.id)
     await api_tokens_repo.revoke_all_for_user(db, user.id)
+    await _audit(db, request, user, "auth.password_reset")
     await db.commit()
     if newly_verified:
         await _notify_admins_if_pending(db, user)
@@ -580,12 +610,17 @@ async def list_sessions(
 @router.delete("/sessions/{session_id}", status_code=204)
 async def revoke_session(
     session_id: int,
+    request: Request,
     response: Response,
     user: User = Depends(current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
     """Revoke one of the caller's sessions (remote logout of a device)."""
-    await sessions_repo.revoke(db, user_id=user.id, session_id=session_id)
+    if await sessions_repo.revoke(db, user_id=user.id, session_id=session_id):
+        await _audit(
+            db, request, user, "auth.session_revoked",
+            target={"type": "session", "id": session_id},
+        )
     await db.commit()
     response.status_code = 204
     return response

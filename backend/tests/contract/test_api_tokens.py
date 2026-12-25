@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 
 import httpx
@@ -11,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.core.settings as settings_mod
 import app.db.session as db_session
-from app.db.models import User
+from app.db.models import AuditEvent, User
 
 from _authflow import register_and_login
 
@@ -128,6 +129,38 @@ async def test_bad_token_rejected(env):
     async with make_client() as c:
         r = await c.get("/api/v1/auth/me", headers={"Authorization": "Bearer mh_not-a-real-token"})
     assert r.status_code == 401
+
+
+async def test_token_creation_and_revocation_are_audited_without_the_token(env):
+    from app.core.security import hash_api_token
+
+    make_client, domain = env
+    async with make_client() as c:
+        reg = await _register(c, f"audit@{domain}")
+        headers = {"Authorization": f"Bearer {reg['access_token']}"}
+        created = (await c.post("/api/v1/tokens", json={"scope": "write"}, headers=headers)).json()
+        for _ in range(2):  # revoking an already revoked token records nothing new
+            r = await c.delete(f"/api/v1/tokens/{created['id']}", headers=headers)
+            assert r.status_code == 204
+
+    async with db_session.SessionLocal() as s:
+        rows = list(
+            await s.scalars(
+                sa.select(AuditEvent)
+                .where(AuditEvent.action.like("token.%"))
+                .order_by(AuditEvent.id)
+            )
+        )
+    assert [row.action for row in rows] == ["token.created", "token.revoked"]
+    assert rows[0].new_value == "write"
+    for row in rows:
+        assert row.actor_id == reg["user"]["id"]
+        assert row.details["target"] == {"type": "api_token", "id": created["id"]}
+        assert row.details["ip"]
+    stored = json.dumps([row.details for row in rows])
+    assert created["token"] not in stored
+    assert hash_api_token(created["token"]) not in stored
+    assert f"audit@{domain}" not in stored
 
 
 async def test_password_reset_revokes_api_tokens(env, monkeypatch):

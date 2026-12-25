@@ -8,6 +8,7 @@ Skips if Postgres is unreachable.
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 import uuid
 
@@ -18,7 +19,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.core.settings as settings_mod
 import app.db.session as db_session
-from app.db.models import User
+from app.db.models import AuditEvent, User
 from app.repositories import users as users_repo
 
 pytestmark = pytest.mark.asyncio
@@ -254,6 +255,55 @@ async def test_lockout_counter_without_expiry_gets_one(client):
         assert await r.ttl(key) > 0
 
 
+async def _audit_rows(maker, action: str) -> list[AuditEvent]:
+    async with maker() as s:
+        return list(
+            await s.scalars(
+                sa.select(AuditEvent).where(AuditEvent.action == action).order_by(AuditEvent.id)
+            )
+        )
+
+
+async def test_sign_ins_are_audited_without_secrets(client):
+    make_client, domain, maker = client
+    email = f"audited@{domain}"
+    limit = settings_mod.settings.login_max_failures
+    async with await make_client() as c:
+        await _register(c, email, "right-pass")  # bootstrap admin, verified
+        await _register(c, f"unverified@{domain}", "right-pass")
+        await _register(c, f"disabled@{domain}", "right-pass")
+        await _register(c, "pending@gmail.com", "right-pass")  # untrusted domain
+        async with maker() as s:
+            await s.execute(
+                sa.update(User)
+                .where(User.email.in_([f"disabled@{domain}", "pending@gmail.com"]))
+                .values(email_verified=True)
+            )
+            await s.execute(
+                sa.update(User).where(User.email == f"disabled@{domain}").values(is_active=False)
+            )
+            await s.commit()
+        assert (await _login(c, email, "right-pass")).status_code == 200
+        assert (await _login(c, f"ghost@{domain}", "ghost-pass")).status_code == 401
+        for blocked in (f"unverified@{domain}", f"disabled@{domain}", "pending@gmail.com"):
+            assert (await _login(c, blocked, "wrong-pass")).status_code == 401
+        statuses = [(await _login(c, email, "wrong-pass")).status_code for _ in range(limit + 2)]
+    assert statuses == [401] * limit + [429, 429]
+
+    async with maker() as s:
+        user_id = await s.scalar(sa.select(User.id).where(User.email == email))
+    [signed_in] = await _audit_rows(maker, "auth.sign_in")
+    failed = await _audit_rows(maker, "auth.sign_in_failed")
+    assert signed_in.actor_id == user_id
+    assert signed_in.details["ip"]
+    # One row per attempt the lockout counted; locked attempts, the address
+    # with no account and accounts that can't sign in yet leave nothing.
+    assert [row.actor_id for row in failed] == [user_id] * limit
+    stored = json.dumps([row.details for row in (signed_in, *failed)])
+    for secret in ("right-pass", "wrong-pass", "ghost", email):
+        assert secret not in stored
+
+
 async def test_me_requires_token(client):
     make_client, domain, _ = client
     async with await make_client() as c:
@@ -432,6 +482,41 @@ async def test_forgot_password_unknown_email_is_silent(client):
         )
     # No account enumeration: same 200 + message whether or not the user exists.
     assert r.status_code == 200
+
+
+async def test_session_revocation_and_password_reset_are_audited(client, monkeypatch):
+    make_client, domain, maker = client
+    reset_tokens: list[str] = []
+
+    async def _capture(*, to, name, token):
+        reset_tokens.append(token)
+
+    monkeypatch.setattr("app.routers.auth.send_password_reset_email", _capture)
+    email = f"rotate@{domain}"
+    async with await make_client() as c:
+        await _register(c, email, "old-pass-123")
+        login = await _login(c, email, "old-pass-123")
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        async with await make_client() as other_device:
+            await _login(other_device, email, "old-pass-123")
+        sessions = (await c.get("/api/v1/auth/sessions", headers=headers)).json()
+        other = next(s for s in sessions if not s["current"])
+        for _ in range(2):  # revoking an already revoked session records nothing new
+            r = await c.delete(f"/api/v1/auth/sessions/{other['id']}", headers=headers)
+            assert r.status_code == 204
+        await c.post("/api/v1/auth/forgot-password", json={"email": email})
+        r = await c.post(
+            "/api/v1/auth/reset-password",
+            json={"token": reset_tokens[-1], "password": "new-pass-456"},
+        )
+        assert r.status_code == 200
+
+    [revoked] = await _audit_rows(maker, "auth.session_revoked")
+    [reset] = await _audit_rows(maker, "auth.password_reset")
+    assert revoked.details["target"] == {"type": "session", "id": other["id"]}
+    assert reset.actor_id == revoked.actor_id is not None
+    assert reset.details["ip"]
+    assert "new-pass-456" not in json.dumps(reset.details)
 
 
 async def test_reset_and_verification_mail_is_capped_per_recipient(client, monkeypatch):
