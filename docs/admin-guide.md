@@ -197,7 +197,52 @@ Ontology stage will look sparse even though the run succeeded.
 
 ## 8. Audit
 
-Every administrative action — approvals, role changes, promotions, imports — is
-recorded with the actor, the action, and the time. Read it from **Activity**.
+The audit log (`audit_events`) is append-only: a database trigger rejects every
+update, and every delete unless its transaction first sets the purge flag that
+the nightly retention job uses. Read it from **Activity**, or from
+`GET /api/v1/audit`.
+
+| Area | Actions |
+| --- | --- |
+| Curation | `accept`, `reject`, `edit`, `batch_accepted`, `batch_rejected`, `llm_rematch`, `onto_accept`, `onto_reject`, `onto_edit`, `kb_apply` |
+| Studies and jobs | `harmonize.completed`, `job.failed`, `job.cancelled`, `study_complete`, `study_delete` |
+| Downloads | `export.downloaded` |
+| Accounts and access | `auth.sign_in`, `auth.sign_in_failed`, `auth.password_reset`, `auth.session_revoked`, `token.created`, `token.revoked`, and the `admin_*` actions |
+| Schema, knowledge and federation | `schema_version_*`, `schema_alias_*`, `kb_promote`, `kb_dismiss`, `kb_unpromote`, `federation_*` |
+| Retention | `retention.purged` |
+
+Each row's `details` says what acted and what changed:
+
+- `actor_kind` is `person`, `rule` (a remembered decision, named by `rule_id`
+  and `rule_scope`), `engine`, or `system` (jobs and retention). For a rule,
+  the engine or a job, `actor_id` is the account the work was done for;
+  retention rows have none.
+- Curation rows name the mapping in `target`, and show it in `before` and
+  `after`: the raw column, field and status, or for a value the field, raw
+  value, term, CURIE and status. `llm_rematch` rows name only the `target`.
+  `reason` is the curator's note, up to 2,000 characters. A batch writes one
+  row per study, listing `mapping_ids` and each mapping's change.
+- Sign-in and token rows hold only the caller's IP and the session or token id.
+  Passwords, tokens and typed email addresses are never stored. A wrong
+  password is recorded only for an account that could otherwise sign in
+  (active, verified and approved), at most `LOGIN_MAX_FAILURES` times per
+  lockout window.
+- Download rows hold the export's options and the file's size and SHA-256, so
+  a copy found later can be matched to its download.
+- Job rows hold the job id, the attempt and, for a failure, the error code,
+  but not the error text.
+
+Guest sessions, token refreshes, sign-outs and verification resends are not
+recorded. Older rows may lack these details.
+
+The deploy check (`backend/scripts/production_audit.py`) signs in as two
+accounts at `deploy-check.example.com`, an admin and a curator. Each run gives
+them a new address and password, and they stay disabled between deploys.
+Nobody can register at that domain. Their rows carry `details.test = true`.
+The Activity page still shows them, so filter them out when you query the
+table. Rows from the deleted accounts `Production Audit Admin` and
+`Production Audit Curator` come from earlier deploy checks.
+
 Audit events are retained for 365 days (`RETENTION_AUDIT_DAYS`; `0` keeps them
-forever); the nightly retention job then deletes them.
+forever). The nightly retention job then deletes them and records the counts
+of everything it deleted in a `retention.purged` row.

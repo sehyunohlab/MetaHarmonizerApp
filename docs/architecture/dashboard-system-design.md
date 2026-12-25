@@ -200,7 +200,9 @@ erDiagram
     }
 ```
 
-Key traits: **append-only audit** (`audit_events`); review decisions are **last-writer-wins** (the
+Key traits: **append-only audit** (`audit_events`: a trigger rejects updates, and deletes outside the
+retention job's purge flag; each row's `details` says what acted and, for curation, what changed, as listed in the
+[admin guide](../admin-guide.md#8-audit)); review decisions are **last-writer-wins** (the
 `version` columns and the `mapping_versions` table exist but nothing uses them yet); **two-axis reproducibility
 pin** (`schema_version_id` + `ontology_snapshot_id`); **two-layer curation KB**
 (`learned_decisions`: personal vs admin-promoted shared — ADR-0002).

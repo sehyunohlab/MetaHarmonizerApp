@@ -82,7 +82,7 @@ order **personal → shared**. On a hit:
     audit trail and curator control; active-learning re-ranking already surfaces
     the genuinely uncertain rows, so flagged auto-applies don't add noise.
 - Every KB-driven application writes an audit row
-  (`action='kb_apply'`, details `{source: personal|shared, learned_decision_id}`)
+  (`action='kb_apply'`, details `{actor_kind: rule, rule_scope: personal|shared, rule_id}`)
   so it is fully traceable and we can later measure curator-time saved.
 
 ### Promotion (two-stage, Q10)
