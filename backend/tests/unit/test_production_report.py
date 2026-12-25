@@ -533,3 +533,17 @@ def test_prune_command_skips_during_active_deployment_and_forwards_cap_flag(tmp_
     assert seen_cap == [True]
     assert len(seen_lock_paths) == 2
     assert (state / "last-prune.json").exists()
+
+
+def test_registered_users_leaves_out_the_deploy_check_accounts(monkeypatch):
+    from app.repositories.users import DEPLOY_CHECK_DOMAIN
+
+    commands: list[str] = []
+
+    def compose(_repo, *args):
+        commands.append(args[-1])
+        return '{"registered_users": 1}'
+
+    monkeypatch.setattr(production_report, "compose", compose)
+    assert production_report.database_metrics(Path(".")) == {"registered_users": 1}
+    assert f"'%@{DEPLOY_CHECK_DOMAIN}'" in commands[0]

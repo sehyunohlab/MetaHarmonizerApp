@@ -1,4 +1,10 @@
-"""Self-cleaning production audit against a deployed MetaHarmonizer instance."""
+"""Self-cleaning production audit against a deployed MetaHarmonizer instance.
+
+It signs in as two persistent accounts at ``users.DEPLOY_CHECK_DOMAIN``, an
+admin and a curator. Each run enables them under a new address and password,
+then disables them. Every deploy reuses them instead of creating its own, and
+the audit log tags their rows ``details.test`` so readers can hide them.
+"""
 
 from __future__ import annotations
 
@@ -13,12 +19,23 @@ import zipfile
 from dataclasses import dataclass, field
 
 import httpx
-from sqlalchemy import delete
+from sqlalchemy import delete, select, text
 
 from app.core.security import hash_password
 from app.core.storage import get_storage
-from app.db.models import FederationImport, JobRun, LearnedDecision, Mapping, OntologyMapping, Study, User
+from app.db.models import (
+    ApiToken,
+    FederationImport,
+    JobRun,
+    LearnedDecision,
+    Mapping,
+    OntologyMapping,
+    Study,
+    User,
+)
+from app.db.models import Session as SessionModel
 from app.repositories import learned_decisions as learned_repo
+from app.repositories import users as users_repo
 from app.db.session import SessionLocal
 
 
@@ -56,41 +73,65 @@ def checked(response: httpx.Response, expected: int | tuple[int, ...] = 200) -> 
     return response
 
 
-async def create_audit_users() -> tuple[User, str, User, str]:
-    suffix = uuid.uuid4().hex[:12]
-    admin_password = secrets.token_urlsafe(24)
-    curator_password = secrets.token_urlsafe(24)
+async def open_audit_account(role: str) -> tuple[User, str]:
+    """Enable the deploy check's ``role`` account, creating it on the first
+    run. The address is new each run, so nobody can lock it out beforehand
+    with failed sign-ins."""
+    domain = users_repo.DEPLOY_CHECK_DOMAIN
+    password = secrets.token_urlsafe(24)
     async with SessionLocal() as db:
-        admin = User(
-            email=f"production-audit-admin-{suffix}@example.com",
-            name="Production Audit Admin",
-            role="admin",
-            password_hash=hash_password(admin_password),
-            is_active=True,
-            email_verified=True,
-            approved=True,
+        account = await db.scalar(
+            select(User).where(User.email.like(f"{role}-%@{domain}")).order_by(User.id).limit(1)
         )
-        curator = User(
-            email=f"production-audit-curator-{suffix}@example.com",
-            name="Production Audit Curator",
-            role="curator",
-            password_hash=hash_password(curator_password),
-            is_active=True,
-            email_verified=True,
-            approved=True,
-        )
-        db.add_all([admin, curator])
+        if account is None:
+            account = User()
+            db.add(account)
+        account.email = f"{role}-{uuid.uuid4().hex[:12]}@{domain}"
+        account.name = f"Deploy check ({role})"
+        account.role = role
+        account.password_hash = hash_password(password)
+        account.is_active = True
+        account.email_verified = True
+        account.approved = True
+        account.admin_requested = False
+        await db.flush()
+        await _clear_account_state(db, account.id)
         await db.commit()
-        await db.refresh(admin)
-        await db.refresh(curator)
-        return admin, admin_password, curator, curator_password
+        await db.refresh(account)
+    return account, password
 
 
-async def cleanup(user_ids: list[int], study_ids: list[str], file_keys: set[str]) -> None:
+async def close_audit_account(account_id: int) -> None:
+    """Disable the account until the next deploy: no password, and nothing a
+    run left on it (sign-ins, API tokens, remembered decisions)."""
     async with SessionLocal() as db:
-        if user_ids:
+        account = await db.get(User, account_id)
+        if account is not None:
+            account.is_active = False
+            account.password_hash = None
+        await _clear_account_state(db, account_id)
+        await db.commit()
+
+
+async def _clear_account_state(db, account_id: int) -> None:
+    # Remembered decisions would otherwise pre-apply to the next run's first
+    # upload, which the audit expects to start clean.
+    await db.execute(delete(SessionModel).where(SessionModel.user_id == account_id))
+    await db.execute(delete(ApiToken).where(ApiToken.user_id == account_id))
+    await db.execute(delete(LearnedDecision).where(LearnedDecision.owner_id == account_id))
+
+
+async def cleanup(
+    account_ids: list[int], user_ids: list[int], study_ids: list[str], file_keys: set[str]
+) -> None:
+    # Disable the shared accounts first, so a failing step below can't leave
+    # them able to sign in until the next deploy.
+    for account_id in account_ids:
+        await close_audit_account(account_id)
+    async with SessionLocal() as db:
+        if account_ids:
             await db.execute(
-                delete(FederationImport).where(FederationImport.imported_by.in_(user_ids))
+                delete(FederationImport).where(FederationImport.imported_by.in_(account_ids))
             )
         await db.execute(
             delete(LearnedDecision).where(
@@ -120,6 +161,18 @@ async def login(client: httpx.AsyncClient, email: str, password: str) -> dict:
 
 
 async def run(origin: str) -> AuditReport:
+    # Runs share the deploy-check accounts, so a second one refuses to start
+    # while one is under way. The lock ends with this transaction or its
+    # connection, so a run that dies can't leave it held.
+    async with SessionLocal() as lock:
+        if not await lock.scalar(
+            text("SELECT pg_try_advisory_xact_lock(:namespace, 0)"), {"namespace": 0x4D41}
+        ):
+            raise AuditFailure("another production audit is running")
+        return await _run(origin)
+
+
+async def _run(origin: str) -> AuditReport:
     report = AuditReport()
     admin: User | None = None
     curator: User | None = None
@@ -135,7 +188,8 @@ async def run(origin: str) -> AuditReport:
     ).encode()
 
     try:
-        admin, admin_password, curator, curator_password = await create_audit_users()
+        admin, admin_password = await open_audit_account("admin")
+        curator, curator_password = await open_audit_account("curator")
         async with httpx.AsyncClient(base_url=origin.rstrip("/"), timeout=180.0) as client:
             health = checked(await client.get("/healthz")).json()
             ready = checked(await client.get("/readyz")).json()
@@ -636,11 +690,15 @@ async def run(origin: str) -> AuditReport:
         return report
     finally:
         await cleanup(
-            [user.id for user in (admin, curator) if user is not None] + extra_user_ids,
+            [user.id for user in (admin, curator) if user is not None],
+            extra_user_ids,
             study_ids,
             file_keys,
         )
-        print("[CLEANUP] temporary users, study, jobs, and upload removed", flush=True)
+        print(
+            "[CLEANUP] studies, jobs, uploads and guest removed; deploy-check accounts disabled",
+            flush=True,
+        )
 
 
 def main() -> int:

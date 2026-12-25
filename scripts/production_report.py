@@ -222,7 +222,7 @@ def deploy_lock(lock_file: Path) -> Iterator[bool]:
 def database_metrics(repo: Path) -> dict[str, int]:
     sql = """select json_build_object(
       'database_bytes', pg_database_size(current_database()),
-      'registered_users', (select count(*) from users where is_anonymous is false),
+      'registered_users', (select count(*) from users where is_anonymous is false and lower(email) not like '%@deploy-check.example.com'),
       'anonymous_users', (select count(*) from users where is_anonymous is true),
       'studies', (select count(*) from studies),
       'queued_jobs', (select count(*) from job_runs where state='queued'),

@@ -12,7 +12,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import AuditEvent
+from app.db.models import AuditEvent, User
 from app.repositories import users as users_repo
 
 
@@ -69,19 +69,23 @@ async def add_audit_entry(
     learned ``rule``, the ``engine``, or the ``system`` (job and retention
     bookkeeping); for a rule, the engine or a job ``actor_id`` is the account
     the work was done for. ``reason`` is the curator's note, kept up to
-    ``MAX_REASON_CHARS`` characters.
+    ``MAX_REASON_CHARS`` characters. Rows the deploy check's account writes
+    carry ``details['test'] = True`` so readers can hide them.
 
     Ephemeral anonymous guest sessions are intentionally excluded from the
     permanent append-only ``audit_events`` table so guest uploads and values
     never persist beyond the guest TTL.
     """
-    if await users_repo.is_anonymous(db, actor_id):
+    actor = await db.get(User, actor_id) if actor_id is not None else None
+    if actor is not None and actor.is_anonymous:
         return
     merged = {**(details or {}), "actor_kind": actor_kind}
     if curator:
         merged["curator"] = curator
     if reason:
         merged["reason"] = reason[:MAX_REASON_CHARS]
+    if users_repo.is_deploy_check(getattr(actor, "email", None)):
+        merged["test"] = True
     db.add(
         AuditEvent(
             study_id=study_id,

@@ -113,6 +113,29 @@ async def test_second_user_is_curator(client):
         assert bob.email_verified is False
 
 
+async def test_the_deploy_check_account_does_not_take_the_first_admin_role(client):
+    make_client, domain, SessionLocal = client
+    async with SessionLocal() as s:
+        check = f"admin-1@{users_repo.DEPLOY_CHECK_DOMAIN}"
+        s.add(User(email=check, role="admin", is_active=False))
+        await s.commit()
+    async with await make_client() as c:
+        assert (await _register(c, f"first@{domain}")).status_code == 201
+    async with SessionLocal() as s:
+        first = await users_repo.get_by_email(s, f"first@{domain}")
+    assert (first.role, first.email_verified) == ("admin", True)
+
+
+async def test_nobody_can_register_at_the_deploy_check_domain(client):
+    make_client, _, SessionLocal = client
+    email = f"Admin-1@{users_repo.DEPLOY_CHECK_DOMAIN.upper()}"
+    async with await make_client() as c:
+        r = await _register(c, email)
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "EMAIL_TAKEN")
+    async with SessionLocal() as s:
+        assert await users_repo.get_by_email(s, email) is None
+
+
 async def test_untrusted_domain_registers_pending(client):
     make_client, domain, SessionLocal = client
     async with await make_client() as c:
