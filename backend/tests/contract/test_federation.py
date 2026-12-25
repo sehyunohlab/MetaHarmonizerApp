@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.db.session as db_session
-from app.db.models import LearnedDecision, Mapping, OntologyMapping, Study, User
+from app.db.models import AuditEvent, LearnedDecision, Mapping, OntologyMapping, Study, User
 
 pytestmark = pytest.mark.asyncio
 
@@ -124,6 +124,24 @@ async def fed_app(database_url):
 
 def _client(app):
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+
+async def test_federation_audit_rows_have_no_study(fed_app):
+    app, _study_id = fed_app
+    async with _client(app) as client:
+        exported = (await client.get("/api/v1/federation/export")).json()
+        imported = (await client.post("/api/v1/federation/import", json=exported)).json()
+        r = await client.post(f"/api/v1/federation/imports/{imported['id']}/reject")
+        assert r.status_code == 200
+
+    async with db_session.SessionLocal() as s:
+        rows = list(
+            await s.scalars(sa.select(AuditEvent).where(AuditEvent.action.like("federation_%")))
+        )
+    assert sorted(row.action for row in rows) == [
+        "federation_export", "federation_import", "federation_rejected",
+    ]
+    assert all(row.study_id is None for row in rows)
 
 
 async def test_export_is_signed_and_contains_accepted_mappings(fed_app):

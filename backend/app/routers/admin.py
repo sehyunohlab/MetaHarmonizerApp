@@ -262,6 +262,10 @@ async def list_schema_versions(
     return await schema_repo.list_versions(db, target_schema)
 
 
+def _version_ref(version) -> dict | None:
+    return {"id": version.id, "label": version.label} if version else None
+
+
 @router.post("/schema-versions", status_code=201)
 async def upload_schema_version(
     label: str,
@@ -292,6 +296,9 @@ async def upload_schema_version(
         while chunk := await file.read(1024 * 1024):
             f.write(chunk)
 
+    replaced = (
+        _version_ref(await schema_repo.get_current(db, target_schema)) if promote else None
+    )
     version = await schema_repo.create_version(
         db,
         label=label,
@@ -303,9 +310,15 @@ async def upload_schema_version(
         db,
         study_id=None,
         action="schema_version_upload",
+        old_value=replaced["label"] if replaced else None,
         new_value=f"{target_schema}/{label}{' (promoted)' if promote else ''}",
         actor_id=admin.id,
         curator=actor_label(admin),
+        details=(
+            {"target_schema": target_schema, "before": replaced, "after": _version_ref(version)}
+            if promote
+            else None
+        ),
     )
     await db.commit()
     schema_catalog.invalidate_engine_cache()
@@ -466,7 +479,7 @@ async def delete_alias_entry(
         )
     await audit_repo.add_audit_entry(
         db, study_id=None, action="schema_alias_remove",
-        new_value=f"{source} -> {field_name}",
+        old_value=f"{source} -> {field_name}",
         actor_id=admin.id, curator=actor_label(admin),
     )
     await db.commit()
@@ -481,16 +494,24 @@ async def promote_schema_version(
 ) -> dict:
     """Make a schema version current. New studies use it; existing studies stay
     pinned to whatever they were harmonized against."""
-    version = await schema_repo.promote(db, version_id)
+    version = await schema_repo.get_by_id(db, version_id)
     if not version:
         raise NotFoundError("Schema version not found.")
+    replaced = _version_ref(await schema_repo.get_current(db, version.target_schema))
+    await schema_repo.promote(db, version_id)
     await audit_repo.add_audit_entry(
         db,
         study_id=None,
         action="schema_version_promote",
+        old_value=replaced["label"] if replaced else None,
         new_value=version.label,
         actor_id=admin.id,
         curator=actor_label(admin),
+        details={
+            "target_schema": version.target_schema,
+            "before": replaced,
+            "after": _version_ref(version),
+        },
     )
     await db.commit()
     schema_catalog.invalidate_engine_cache()
