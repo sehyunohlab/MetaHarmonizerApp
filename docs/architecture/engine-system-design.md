@@ -161,13 +161,13 @@ with it, and the SPA's confidence badge and Guide read it from `/config`.
 | `_schema_registry.py` | Resolves the curator-selected target schema (the lab's curated cBioPortal vocabulary by default, cBioPortal attributes, GDC, cMD, or admin-uploaded versions). |
 | `_ontology.py` | Routes value → ontology mapping through `OntoMapEngine`: a field its target schema's data dictionary gives terms against those terms (`_field_corpora`), other disease / body-site / treatment fields against the engine's NCIt Neoplasm / UBERON / NCIt Pharmacologic Substance corpora; dictionary fallback for the rest. |
 | `_field_corpora.py` | The lab's per-field corpora: derives each dictionary field's corpus layers (dynamic roots, listed terms) as shared *units*, one engine run per unit merged by score (`merge_match_results`), and builds the units into the KB (`scripts/build_kb.py`). |
-| `_perf.py` | Shared-model + persistent NCI-EVS cache patches; `warm_model()`, `save_nci_cache()`. |
+| `_perf.py` | Persistent NCI-EVS cache patch; `warm_model()`, `save_nci_cache()`. |
 | `schema_dicts.py`, `types.py` | Curated dictionaries; typed DTOs (`EngineHealth`). |
 
 **Performance model (evidence in `_perf.py` + `pre_warm()`):** the ~90 MB SentenceTransformer and
 dictionaries load **once** at process start; the NCI EVS cache is warmed by harmonizing a sample CSV
-so the first real upload skips ~90 s of cold API calls. A shared-model patch means every study after
-the first reuses the loaded model.
+so the first real upload skips ~90 s of cold API calls. Upstream's shared model cache means every
+study after the first reuses the loaded model.
 
 ---
 
@@ -255,6 +255,7 @@ sequenceDiagram
         OME->>KB: FAISS vector search
         KB-->>OME: term + id + score
         OME-->>AD: engine rows
+        AD-->>Job: progress(done, total) after each field
         AD->>AD: dictionary fallback for uncovered fields
     else engine off / missing corpus / any error
         AD->>AD: run_ontology_mapping() dictionary fallback
@@ -273,9 +274,14 @@ sequenceDiagram
   [arq_worker.py](../../backend/app/workers/arq_worker.py). The timeout cancels the job task, but
   Python threads cannot be killed, so the engine thread runs on in the background. The job stops
   waiting for the engine and fails cleanly a minute before that, and a reaper cron fails jobs that a
-  killed or timed-out worker left running, or that arq dropped before they started.
-- Stage-by-stage progress is published on a Redis bus for live UI updates; a cancel flag is checked at
-  each stage boundary.
+  killed or timed-out worker left running, or that arq dropped before they started. Progress reports
+  from an engine thread the job no longer waits for are refused, so they can't overwrite the job's
+  final state.
+- The worker stores the job's current step in Redis as its progress snapshot, which the SPA polls:
+  reading the file (10%); mapping columns to the schema, or matching columns to fields in an
+  ontology-only run (20%; skipped on a schema cache hit); resolving ontology terms (35%, then up to
+  90% as the adapter reports each field; skipped in schema-only runs and on an ontology cache hit);
+  saving results (95%); and complete (100%). A cancel flag is checked at each stage boundary.
 
 ---
 

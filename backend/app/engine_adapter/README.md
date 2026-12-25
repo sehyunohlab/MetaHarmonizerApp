@@ -156,12 +156,16 @@ Write a new adapter:
 # backend/app/engine_adapter/my_engine_impl.py
 class MyEngineAdapter:
     name = "my-engine"
-    def harmonize_schema(self, raw_df, curated_df, *, csv_path=None): ...
-    def map_values(self, raw_df, schema_mappings, target_schema=None): ...
+    def harmonize_schema(self, raw_df, curated_df, *, csv_path=None, target_schema=None, schema_version_path=None, no_egress=False): ...
+    def map_values(self, raw_df, schema_mappings, target_schema=None, progress=None): ...
     def llm_match(self, csv_path, raw_column, target_schema=None, schema_version_path=None): ...
     def pre_warm(self): ...
     def health(self): ...
 ```
+
+When `map_values` gets a `progress` callback, call it as `progress(done, total)`
+while the values are mapped, for example after each field. The worker reports it
+as the job's progress.
 
 Register it in [`__init__.py`](__init__.py):
 
@@ -222,10 +226,10 @@ changes, upstream at <https://github.com/shbrief/MetaHarmonizer>.
 Those are dashboard-owned lookup tables, not engine output. They live
 in [`app/services/harmonizer.py`](../services/harmonizer.py) and the
 ontology router uses them directly. `MetaHarmonizerAdapter.map_values`
-also delegates to `run_ontology_mapping` there so the API contract
-stays unchanged. When upstream's `KnowledgeDb` (FAISS + SQLite) is
-wired through `map_values`, those tables will be retired — see
-proposal Section 1.4.4.
+maps values through the engine's `OntoMapEngine` when `ONTOLOGY_ENGINE=1`
+(see [`_ontology.py`](_ontology.py)), and uses `run_ontology_mapping` there
+for the fields the engine does not cover, after an engine error, and when
+`ONTOLOGY_ENGINE` is off.
 
 Every code in them must be the code of that term in its ontology:
 `python -m scripts.verify_ontology_codes --write` checks each against

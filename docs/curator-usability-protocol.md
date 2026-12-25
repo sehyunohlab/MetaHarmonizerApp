@@ -39,7 +39,7 @@ The participant performs these in order, unaided.
 | # | Task | Pass condition |
 |---|---|---|
 | 1 | Obtain access and sign in | Reaches the signed-in dashboard without assistance |
-| 2 | Upload the file and start a run mapping both schema and values | Run appears in the jobs tray and completes |
+| 2 | Upload the file and start a run mapping both schema and values | Run appears in the jobs section of the Upload page and completes |
 | 3 | Explain what the badge "S3 Semantic" and a confidence value mean | Explanation matches the guide's meaning |
 | 4 | Review pending schema mappings: accept a correct one, correct a wrong one, reject one that should not map | All three decisions persist after a page refresh |
 | 5 | Confirm or correct at least three ontology terms, including one with no match | Decisions persist; the participant states what happens to an unmatched value on export |

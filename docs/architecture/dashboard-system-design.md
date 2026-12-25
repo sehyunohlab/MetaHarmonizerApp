@@ -239,7 +239,7 @@ sequenceDiagram
     C->>API: poll GET /api/v1/jobs/{study}
     WK->>EA: harmonize_schema() then map_values()
     EA-->>WK: mappings + ontology mappings
-    WK->>R: store progress snapshot (parse→schema→ontology→done)
+    WK->>R: store progress snapshot (parse→schema→ontology→save→done)
     API-->>C: job state + latest progress snapshot
     WK->>DB: persist mappings, stamp version pins, status=review
 
