@@ -160,7 +160,7 @@ with it, and the SPA's confidence badge and Guide read it from `/config`.
 | `mock_impl.py` | Deterministic, dependency-free engine for tests/CI/demo. |
 | `_schema_registry.py` | Resolves the curator-selected target schema (the lab's curated cBioPortal vocabulary by default, cBioPortal attributes, GDC, cMD, or admin-uploaded versions). |
 | `_ontology.py` | Routes value → ontology mapping through `OntoMapEngine`: a field its target schema's data dictionary gives terms against those terms (`_field_corpora`), other disease / body-site / treatment fields against the engine's NCIt Neoplasm / UBERON / NCIt Pharmacologic Substance corpora; dictionary fallback for the rest. |
-| `_field_corpora.py` | The lab's per-field corpora: derives each dictionary field's corpus layers (dynamic roots, listed terms) as shared *units*, one engine run per unit merged by score (`merge_match_results`), and builds the units into the KB (`scripts/build_kb.py`). |
+| `_field_corpora.py` | The lab's per-field corpora: derives each dictionary field's corpus layers (dynamic roots, listed terms) as shared *units*, one engine run per unit merged by score (`merge_match_results`), and builds the units into the KB (`scripts/build_kb.py`). A field's unit runs share query embeddings (the engine's `shared_query_embeddings`), so a run reuses the vectors an earlier one encoded for the same values. |
 | `_perf.py` | Persistent NCI-EVS cache patch; `warm_model()`, `save_nci_cache()`. |
 | `schema_dicts.py`, `types.py` | Curated dictionaries; typed DTOs (`EngineHealth`). |
 
