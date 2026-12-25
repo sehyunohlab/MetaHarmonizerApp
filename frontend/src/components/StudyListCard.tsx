@@ -9,6 +9,7 @@ import { ApiError } from '../api/http';
 import { Card } from './ui/Card';
 import Badge from './ui/Badge';
 import { CompleteStudyDialog } from './CompleteStudyButton';
+import TimeAgo from './TimeAgo';
 import { useCompleteStudy } from '../hooks/queries';
 import { useJobs } from '../context/JobsContext';
 import { pluralize, studyStatusLabel } from '../lib/format';
@@ -116,7 +117,7 @@ export default function StudyListCard({ study, basePath }: { study: Study; baseP
                 {study.status && <Badge tone="slate">{studyStatusLabel(study.status)}</Badge>}
               </p>
               {study.upload_date && (
-                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">Uploaded {timeAgo(study.upload_date)}</p>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">Uploaded <TimeAgo at={study.upload_date} /></p>
               )}
             </div>
           </div>
@@ -164,16 +165,4 @@ export default function StudyListCard({ study, basePath }: { study: Study; baseP
       />
     </motion.div>
   );
-}
-
-/** Human-friendly relative time, e.g. "just now", "3m ago", "2h ago", "5d ago". */
-function timeAgo(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
-  if (Number.isNaN(diff)) return '';
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
 }

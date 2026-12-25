@@ -17,15 +17,7 @@ import { useJobs, type TrackedJob } from '../context/JobsContext';
 import { activeJobMessage } from '../lib/jobPresentation';
 import { Card } from './ui/Card';
 import ConfirmDialog from './ConfirmDialog';
-
-function relTime(ms: number): string {
-    const s = Math.max(1, Math.round((Date.now() - ms) / 1000));
-    if (s < 60) return `${s}s ago`;
-    const m = Math.round(s / 60);
-    if (m < 60) return `${m}m ago`;
-    const h = Math.round(m / 60);
-    return `${h}h ago`;
-}
+import TimeAgo from './TimeAgo';
 
 export default function JobsPanel() {
     const { jobs, cancel, dismiss, activeCount } = useJobs();
@@ -115,7 +107,7 @@ function JobRow({
                         <PhaseBadge job={job} />
                         <span className="text-slate-400">·</span>
                         <span className="text-slate-500 dark:text-slate-400">
-                            {job.finishedAt ? relTime(job.finishedAt) : relTime(job.startedAt)}
+                            <TimeAgo at={job.finishedAt ?? job.startedAt} />
                         </span>
                     </p>
                 </div>

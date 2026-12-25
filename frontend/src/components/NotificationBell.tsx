@@ -17,6 +17,7 @@ import {
     type NotificationKind,
 } from '../context/NotificationsContext';
 import { safeInternalPath } from '../lib/navigation';
+import TimeAgo from './TimeAgo';
 
 const KIND_ICON: Record<NotificationKind, ReactNode> = {
     job_done: <CircleCheck className="h-4 w-4 text-emerald-500" />,
@@ -25,17 +26,6 @@ const KIND_ICON: Record<NotificationKind, ReactNode> = {
     approval_request: <UserCheck className="h-4 w-4 text-amber-500" />,
     info: <Info className="h-4 w-4 text-primary-500" />,
 };
-
-function timeAgo(epochMs: number): string {
-    const s = Math.max(0, Math.floor((Date.now() - epochMs) / 1000));
-    if (s < 60) return 'just now';
-    const m = Math.floor(s / 60);
-    if (m < 60) return `${m}m ago`;
-    const h = Math.floor(m / 60);
-    if (h < 24) return `${h}h ago`;
-    const d = Math.floor(h / 24);
-    return `${d}d ago`;
-}
 
 export default function NotificationBell() {
     const {
@@ -110,7 +100,7 @@ export default function NotificationBell() {
                                             </p>
                                             <p className="text-xs text-slate-500 dark:text-slate-400">{n.body}</p>
                                             <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
-                                                {timeAgo(n.createdAt)}
+                                                <TimeAgo at={n.createdAt} />
                                             </p>
                                         </div>
                                     </DropdownMenu.Item>
