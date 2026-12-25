@@ -17,6 +17,21 @@ import {
   ChevronDown,
   Calendar,
   FileSpreadsheet,
+  AlertTriangle,
+  Ban,
+  Clock,
+  Cpu,
+  Download,
+  Globe2,
+  KeyRound,
+  LogIn,
+  Network,
+  RotateCcw,
+  ShieldAlert,
+  Tags,
+  Upload,
+  UserCheck,
+  Wand2,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { queryAudit } from '../api/client';
@@ -37,13 +52,39 @@ const ACTION_META: Record<string, { verb: string; icon: ReactNode; tone: string;
   onto_accept: { verb: 'Accepted an ontology term', icon: <Check className="h-4 w-4" />, tone: 'text-emerald-600 bg-emerald-50 dark:text-emerald-400 dark:bg-emerald-500/15', dot: 'bg-emerald-500' },
   onto_reject: { verb: 'Rejected an ontology term', icon: <X className="h-4 w-4" />, tone: 'text-rose-600 bg-rose-50 dark:text-rose-400 dark:bg-rose-500/15', dot: 'bg-rose-500' },
   onto_edit: { verb: 'Edited an ontology term', icon: <Pencil className="h-4 w-4" />, tone: 'text-amber-600 bg-amber-50 dark:text-amber-400 dark:bg-amber-500/15', dot: 'bg-amber-500' },
+  kb_apply: { verb: 'Applied a learned decision', icon: <Wand2 className="h-4 w-4" />, tone: 'text-purple-600 bg-purple-50 dark:text-purple-400 dark:bg-purple-500/15', dot: 'bg-purple-500' },
   study_delete: { verb: 'Deleted a study', icon: <Trash2 className="h-4 w-4" />, tone: 'text-rose-600 bg-rose-50 dark:text-rose-400 dark:bg-rose-500/15', dot: 'bg-rose-500' },
   study_complete: { verb: 'Completed a study', icon: <CircleCheck className="h-4 w-4" />, tone: 'text-emerald-600 bg-emerald-50 dark:text-emerald-400 dark:bg-emerald-500/15', dot: 'bg-emerald-500' },
+  'harmonize.completed': { verb: 'Harmonization finished', icon: <Cpu className="h-4 w-4" />, tone: 'text-emerald-600 bg-emerald-50 dark:text-emerald-400 dark:bg-emerald-500/15', dot: 'bg-emerald-500' },
+  'job.failed': { verb: 'Harmonization failed', icon: <AlertTriangle className="h-4 w-4" />, tone: 'text-rose-600 bg-rose-50 dark:text-rose-400 dark:bg-rose-500/15', dot: 'bg-rose-500' },
+  'job.cancelled': { verb: 'Harmonization cancelled', icon: <Ban className="h-4 w-4" />, tone: 'text-amber-600 bg-amber-50 dark:text-amber-400 dark:bg-amber-500/15', dot: 'bg-amber-500' },
+  'export.downloaded': { verb: 'Downloaded an export', icon: <Download className="h-4 w-4" />, tone: 'text-slate-600 bg-slate-100 dark:text-slate-300 dark:bg-slate-700/50', dot: 'bg-slate-400' },
+  'auth.sign_in': { verb: 'Signed in', icon: <LogIn className="h-4 w-4" />, tone: 'text-slate-600 bg-slate-100 dark:text-slate-300 dark:bg-slate-700/50', dot: 'bg-slate-400' },
+  'auth.sign_in_failed': { verb: 'Failed to sign in', icon: <ShieldAlert className="h-4 w-4" />, tone: 'text-rose-600 bg-rose-50 dark:text-rose-400 dark:bg-rose-500/15', dot: 'bg-rose-500' },
+  'auth.password_reset': { verb: 'Reset their password', icon: <KeyRound className="h-4 w-4" />, tone: 'text-amber-600 bg-amber-50 dark:text-amber-400 dark:bg-amber-500/15', dot: 'bg-amber-500' },
+  'auth.session_revoked': { verb: 'Revoked a session', icon: <LogOut className="h-4 w-4" />, tone: 'text-amber-600 bg-amber-50 dark:text-amber-400 dark:bg-amber-500/15', dot: 'bg-amber-500' },
+  'token.created': { verb: 'Created an API token', icon: <KeyRound className="h-4 w-4" />, tone: 'text-indigo-600 bg-indigo-50 dark:text-indigo-400 dark:bg-indigo-500/15', dot: 'bg-indigo-500' },
+  'token.revoked': { verb: 'Revoked an API token', icon: <KeyRound className="h-4 w-4" />, tone: 'text-rose-600 bg-rose-50 dark:text-rose-400 dark:bg-rose-500/15', dot: 'bg-rose-500' },
   admin_set_role: { verb: 'Changed a user role', icon: <UserCog className="h-4 w-4" />, tone: 'text-indigo-600 bg-indigo-50 dark:text-indigo-400 dark:bg-indigo-500/15', dot: 'bg-indigo-500' },
   admin_approve_request: { verb: 'Approved an admin request', icon: <ShieldCheck className="h-4 w-4" />, tone: 'text-indigo-600 bg-indigo-50 dark:text-indigo-400 dark:bg-indigo-500/15', dot: 'bg-indigo-500' },
   admin_reject_request: { verb: 'Denied an admin request', icon: <ShieldCheck className="h-4 w-4" />, tone: 'text-slate-600 bg-slate-100 dark:text-slate-300 dark:bg-slate-700/50', dot: 'bg-slate-400' },
+  admin_approve_account: { verb: 'Approved an account', icon: <UserCheck className="h-4 w-4" />, tone: 'text-emerald-600 bg-emerald-50 dark:text-emerald-400 dark:bg-emerald-500/15', dot: 'bg-emerald-500' },
+  admin_reject_account: { verb: 'Rejected an account', icon: <Ban className="h-4 w-4" />, tone: 'text-rose-600 bg-rose-50 dark:text-rose-400 dark:bg-rose-500/15', dot: 'bg-rose-500' },
   admin_set_active: { verb: 'Changed account status', icon: <Power className="h-4 w-4" />, tone: 'text-amber-600 bg-amber-50 dark:text-amber-400 dark:bg-amber-500/15', dot: 'bg-amber-500' },
   admin_force_logout: { verb: 'Forced a sign-out', icon: <LogOut className="h-4 w-4" />, tone: 'text-amber-600 bg-amber-50 dark:text-amber-400 dark:bg-amber-500/15', dot: 'bg-amber-500' },
+  schema_version_upload: { verb: 'Uploaded a schema version', icon: <Upload className="h-4 w-4" />, tone: 'text-indigo-600 bg-indigo-50 dark:text-indigo-400 dark:bg-indigo-500/15', dot: 'bg-indigo-500' },
+  schema_version_promote: { verb: 'Promoted a schema version', icon: <Layers className="h-4 w-4" />, tone: 'text-indigo-600 bg-indigo-50 dark:text-indigo-400 dark:bg-indigo-500/15', dot: 'bg-indigo-500' },
+  schema_alias_upload: { verb: 'Uploaded column aliases', icon: <Upload className="h-4 w-4" />, tone: 'text-indigo-600 bg-indigo-50 dark:text-indigo-400 dark:bg-indigo-500/15', dot: 'bg-indigo-500' },
+  schema_alias_add: { verb: 'Added a column alias', icon: <Tags className="h-4 w-4" />, tone: 'text-indigo-600 bg-indigo-50 dark:text-indigo-400 dark:bg-indigo-500/15', dot: 'bg-indigo-500' },
+  schema_alias_remove: { verb: 'Removed a column alias', icon: <Tags className="h-4 w-4" />, tone: 'text-rose-600 bg-rose-50 dark:text-rose-400 dark:bg-rose-500/15', dot: 'bg-rose-500' },
+  kb_promote: { verb: 'Promoted a learned decision', icon: <Globe2 className="h-4 w-4" />, tone: 'text-emerald-600 bg-emerald-50 dark:text-emerald-400 dark:bg-emerald-500/15', dot: 'bg-emerald-500' },
+  kb_dismiss: { verb: 'Dismissed a learned decision', icon: <X className="h-4 w-4" />, tone: 'text-slate-600 bg-slate-100 dark:text-slate-300 dark:bg-slate-700/50', dot: 'bg-slate-400' },
+  kb_unpromote: { verb: 'Stopped sharing a decision', icon: <RotateCcw className="h-4 w-4" />, tone: 'text-rose-600 bg-rose-50 dark:text-rose-400 dark:bg-rose-500/15', dot: 'bg-rose-500' },
+  federation_export: { verb: 'Exported a federation bundle', icon: <Network className="h-4 w-4" />, tone: 'text-indigo-600 bg-indigo-50 dark:text-indigo-400 dark:bg-indigo-500/15', dot: 'bg-indigo-500' },
+  federation_import: { verb: 'Imported a federation bundle', icon: <Network className="h-4 w-4" />, tone: 'text-indigo-600 bg-indigo-50 dark:text-indigo-400 dark:bg-indigo-500/15', dot: 'bg-indigo-500' },
+  federation_approved: { verb: 'Approved an imported bundle', icon: <Network className="h-4 w-4" />, tone: 'text-emerald-600 bg-emerald-50 dark:text-emerald-400 dark:bg-emerald-500/15', dot: 'bg-emerald-500' },
+  federation_rejected: { verb: 'Rejected an imported bundle', icon: <Network className="h-4 w-4" />, tone: 'text-rose-600 bg-rose-50 dark:text-rose-400 dark:bg-rose-500/15', dot: 'bg-rose-500' },
+  'retention.purged': { verb: 'Purged expired data', icon: <Clock className="h-4 w-4" />, tone: 'text-slate-600 bg-slate-100 dark:text-slate-300 dark:bg-slate-700/50', dot: 'bg-slate-400' },
 };
 
 const ACTION_OPTIONS = Object.keys(ACTION_META);
@@ -58,7 +99,7 @@ const TIME_RANGES: { label: string; hours: number | null }[] = [
 ];
 const CUSTOM_RANGE = TIME_RANGES.length - 1;
 
-function meta(action: string) {
+export function meta(action: string) {
   return (
     ACTION_META[action] ?? {
       verb: action,
