@@ -417,3 +417,6 @@ store. The backup format and restore CLI are platform-independent.
 Before loading a study into cBioPortal, the export runs the LinkML vocabulary
 gate. To also run cBioPortal's own `validateData.py`, point the integration test
 at it: `CBIO_VALIDATE_DATA=/path/to/validateData.py pytest backend/tests/integration/test_validate_data_gate.py`.
+The script ships in the official `cbioportal/cbioportal` image under
+`/core/scripts/importer`; CI's *Validate a generated study* step fetches just that
+scripts layer by digest.
