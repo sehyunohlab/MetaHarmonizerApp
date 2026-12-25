@@ -6,6 +6,7 @@ Skipped if Postgres is down.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import uuid
 from contextlib import contextmanager
@@ -17,7 +18,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.core.settings as settings_mod
 import app.db.session as db_session
-from app.db.models import Mapping, OntologyMapping, Study, User
+from app.db.models import AuditEvent, Mapping, OntologyMapping, Study, User
 
 from _authflow import register_and_login
 
@@ -302,3 +303,34 @@ async def test_report_keeps_each_events_actor_and_details(env):
     [event] = [e for e in report["audit_log"] if e["action"] == "harmonize.completed"]
     assert event["actor_id"] == owner["user"]["id"]
     assert event["details"] == {"engine_version": "0.4.1", "actor_kind": "engine"}
+
+
+async def test_downloads_are_audited_with_the_file_hash(env):
+    make_client, domain, seeded = env
+    async with make_client() as c:
+        owner = await register_and_login(c, f"admin@{domain}")
+        headers = {"Authorization": f"Bearer {owner['access_token']}"}
+        sid = await _seed_study(owner["user"]["id"], seeded)
+        assert (await c.get(f"/api/v1/export/{sid}/preview", headers=headers)).status_code == 200
+        downloads = [
+            await c.get(f"/api/v1/export/{sid}/harmonized", headers=headers),
+            await c.get(
+                f"/api/v1/export/{sid}/sssom", params={"human_only": "true"}, headers=headers
+            ),
+        ]
+        assert [r.status_code for r in downloads] == [200, 200]
+
+    async with db_session.SessionLocal() as s:
+        rows = list(
+            await s.scalars(
+                sa.select(AuditEvent)
+                .where(AuditEvent.action == "export.downloaded")
+                .order_by(AuditEvent.id)
+            )
+        )
+    assert [(row.study_id, row.new_value) for row in rows] == [(sid, "harmonized"), (sid, "sssom")]
+    for row, response in zip(rows, downloads):
+        assert row.actor_id == owner["user"]["id"]
+        assert row.details["bytes"] == len(response.content)
+        assert row.details["sha256"] == hashlib.sha256(response.content).hexdigest()
+    assert rows[1].details["options"] == {"include_pending": False, "human_only": True}

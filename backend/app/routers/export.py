@@ -6,6 +6,7 @@ Exports harmonized data in CSV, cBioPortal format, and JSON audit reports.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 import re
 
@@ -19,8 +20,10 @@ from app.db.session import get_db
 from app.core.storage import get_storage
 from app.core.uploads import read_study_frame
 from app.db.models import User
+from app.repositories import audit as audit_repo
 from app.repositories import studies as studies_repo
 from app.routers.deps import (
+    actor_label,
     current_user,
     ensure_study_visible,
     require_role,
@@ -48,6 +51,33 @@ def _attachment_header(filename: str) -> dict[str, str]:
     return {"Content-Disposition": f'attachment; filename="{safe}"'}
 
 
+async def _record_download(
+    db: AsyncSession,
+    user: User,
+    study_id: str | None,
+    export: str,
+    content: str | bytes,
+    **options: object,
+) -> None:
+    """Audit a download: which export and options, and the file's size and
+    SHA-256, so a copy found later can be traced to its download."""
+    data = content.encode("utf-8") if isinstance(content, str) else content
+    await audit_repo.add_audit_entry(
+        db,
+        study_id=study_id,
+        action="export.downloaded",
+        new_value=export,
+        actor_id=user.id,
+        curator=actor_label(user),
+        details={
+            "export": export,
+            "options": options,
+            "bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        },
+    )
+
+
 @router.get("/labeled")
 async def export_all_labeled_endpoint(
     format: str = "csv",
@@ -55,7 +85,7 @@ async def export_all_labeled_endpoint(
         False,
         description="When true, include only explicitly human-confirmed rows (excluding engine auto-accepted and rule-applied rows).",
     ),
-    _admin: User = Depends(require_role("admin")),
+    admin: User = Depends(require_role("admin")),
     db: AsyncSession = Depends(get_db),
 ):
     """Pull the global labeled dataset — every study's accepted schema and
@@ -68,6 +98,10 @@ async def export_all_labeled_endpoint(
     if fmt not in ("csv", "jsonl"):
         raise HTTPException(status_code=400, detail="format must be 'csv' or 'jsonl'")
     content = await export_all_labeled(db, fmt, human_only=human_only)
+    await _record_download(
+        db, admin, None, "labeled_all", content, format=fmt, human_only=human_only
+    )
+    await db.commit()
     media = "text/csv" if fmt == "csv" else "application/x-ndjson"
     ext = "csv" if fmt == "csv" else "jsonl"
     return PlainTextResponse(
@@ -140,6 +174,7 @@ async def export_harmonized(
     """Export harmonized CSV with renamed columns."""
     raw_df, raw_text = await _load_raw_frames(db, study_id, user, with_text=True)
     csv_text = await export_harmonized_csv(db, study_id, raw_df, raw_text)
+    await _record_download(db, user, study_id, "harmonized", csv_text)
     await db.commit()
     return PlainTextResponse(
         content=csv_text,
@@ -194,6 +229,7 @@ async def export_cbioportal_format(
     """Export in cBioPortal clinical data format (tab-separated with header lines)."""
     raw_df, raw_text = await _load_raw_frames(db, study_id, user, with_text=True)
     tsv_text = await export_cbioportal(db, study_id, raw_df, raw_text)
+    await _record_download(db, user, study_id, "cbioportal", tsv_text)
     await db.commit()
     return PlainTextResponse(
         content=tsv_text,
@@ -211,6 +247,7 @@ async def export_cbioportal_study_folder(
     """Export a validateData.py-ready cBioPortal study folder (zip with meta files)."""
     raw_df, raw_text = await _load_raw_frames(db, study_id, user, with_text=True)
     zip_bytes = await export_cbioportal_study(db, study_id, raw_df, raw_text=raw_text)
+    await _record_download(db, user, study_id, "cbioportal_study", zip_bytes)
     await db.commit()
     return Response(
         content=zip_bytes,
@@ -242,6 +279,9 @@ async def export_labeled(
         raise HTTPException(status_code=400, detail="format must be 'csv' or 'jsonl'")
     raw_df = await _load_raw_df(db, study_id, user)
     content = await export_labeled_dataset(db, study_id, raw_df, fmt, human_only=human_only)
+    await _record_download(
+        db, user, study_id, "labeled", content, format=fmt, human_only=human_only
+    )
     await db.commit()
     media = "text/csv" if fmt == "csv" else "application/x-ndjson"
     ext = "csv" if fmt == "csv" else "jsonl"
@@ -275,6 +315,10 @@ async def export_sssom(
         study_id,
         include_pending=include_pending,
         human_only=human_only,
+    )
+    await _record_download(
+        db, user, study_id, "sssom", tsv_text,
+        include_pending=include_pending, human_only=human_only,
     )
     await db.commit()
     return PlainTextResponse(
@@ -313,6 +357,7 @@ async def export_report(
 
     await studies_repo.mark_exported(db, study_id)
     report = await export_mapping_report(db, study_id)
+    await _record_download(db, user, study_id, "report", report)
     await db.commit()
     return PlainTextResponse(
         content=report,
