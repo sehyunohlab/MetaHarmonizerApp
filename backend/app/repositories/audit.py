@@ -66,9 +66,10 @@ async def add_audit_entry(
     structured provenance (e.g. the engine bundle that produced a study).
 
     ``details['actor_kind']`` says what made the change: a ``person``, a
-    learned ``rule`` or the ``engine``; for a rule or the engine ``actor_id``
-    is the account the work was done for. ``reason`` is the curator's note,
-    kept up to ``MAX_REASON_CHARS`` characters.
+    learned ``rule``, the ``engine``, or the ``system`` (job and retention
+    bookkeeping); for a rule, the engine or a job ``actor_id`` is the account
+    the work was done for. ``reason`` is the curator's note, kept up to
+    ``MAX_REASON_CHARS`` characters.
 
     Ephemeral anonymous guest sessions are intentionally excluded from the
     permanent append-only ``audit_events`` table so guest uploads and values

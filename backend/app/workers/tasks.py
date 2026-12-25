@@ -42,6 +42,7 @@ from app.repositories import mappings as mappings_repo
 from app.repositories import ontology as ontology_repo
 from app.repositories import studies as studies_repo
 from app.repositories import users as users_repo
+from app.services import audit_trail
 from app.services import engine_proposal_cache as proposal_cache
 
 logger = logging.getLogger("app.jobs")
@@ -464,6 +465,7 @@ async def run_harmonize(
             job = await jobs_repo.get_job(session, job_id)
             if job:
                 await jobs_repo.mark_cancelled(session, job)
+                await audit_trail.record_job_end(session, job)
                 await session.commit()
         await clear_cancel(study_id)
         await publish_progress(
@@ -525,6 +527,7 @@ async def _record_failure(
                     error_message=error,
                     dead_letter=True,
                 )
+                await audit_trail.record_job_end(session, job)
             else:
                 await jobs_repo.mark_retrying(
                     session,
@@ -574,6 +577,7 @@ async def reap_stale_jobs() -> int:
                 error_message="The job was lost by its worker or queue and was marked failed.",
                 dead_letter=True,
             )
+            await audit_trail.record_job_end(session, job)
         study_ids = [job.study_id for job in jobs if job.study_id]
         await studies_repo.fail_active(session, study_ids)
         await session.commit()
