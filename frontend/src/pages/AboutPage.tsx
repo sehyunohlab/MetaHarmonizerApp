@@ -67,6 +67,13 @@ export default function AboutPage() {
   const guestRows = (cfg?.anonymous_max_upload_rows ?? 500).toLocaleString();
   const guestTtl = cfg?.anonymous_session_ttl_hours ?? 24;
   const idleDays = cfg?.retention_idle_study_days ?? 7;
+  const auditDays = cfg?.retention_audit_days;
+  const auditKept =
+    auditDays === undefined
+      ? 'for a set number of days'
+      : auditDays > 0
+        ? `for ${auditDays} days`
+        : 'indefinitely';
 
   const kpis = [
     {
@@ -122,7 +129,7 @@ export default function AboutPage() {
       icon: Trash2,
       tone: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
       title: 'Automatic purge',
-      desc: `Guest workspaces are deleted after ${guestTtl} hours or when you leave guest mode; studies left incomplete, after ${idleDays} days.`,
+      desc: `Guest workspaces are deleted after ${guestTtl} hours or when you leave guest mode; studies left incomplete, after ${idleDays} days. The activity log keeps who changed what, including column names, values, notes and sign-in IP addresses, ${auditKept}, even after a study is deleted; guest sessions are never logged.`,
     },
   ];
 
