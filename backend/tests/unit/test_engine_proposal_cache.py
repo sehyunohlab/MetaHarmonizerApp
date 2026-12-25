@@ -273,8 +273,35 @@ def test_complete_cache_hit_skips_engine(monkeypatch):
         cached_schema=schema,
         cached_ontology=ontology,
         raw_df=pd.DataFrame({"site": ["lung", "liver"]}),
+        progress=lambda *step: pytest.fail(f"nothing ran, yet progress reported {step}"),
     )
     assert result["schema_cache_hit"] is True
     assert result["ontology_cache_hit"] is True
     assert result["schema_results"] == schema
     assert result["onto_results"] == ontology
+
+
+def test_pipeline_reports_each_step_and_each_ontology_field(tmp_path, monkeypatch):
+    from app.engine_adapter.mock_impl import MockEngineAdapter
+
+    upload = tmp_path / "study.csv"
+    upload.write_text("sex,site\nMale,lung\n", encoding="utf-8")
+    monkeypatch.setattr(tasks, "get_engine", MockEngineAdapter)
+    steps: list[tuple[str, str, int]] = []
+
+    tasks._run_pipeline(
+        "study",
+        str(upload),
+        ".csv",
+        str(upload),
+        mode="both",
+        raw_df=pd.read_csv(upload),
+        progress=lambda *step: steps.append(step),
+    )
+
+    assert steps == [
+        ("schema", "Mapping columns to schema", 20),
+        ("ontology", "Resolving ontology terms", 35),
+        ("ontology", "Resolving ontology terms (1 of 2 fields)", 62),
+        ("ontology", "Resolving ontology terms (2 of 2 fields)", 90),
+    ]

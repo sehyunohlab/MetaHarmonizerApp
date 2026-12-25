@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 import anyio
@@ -58,14 +59,6 @@ class PermanentJobError(RuntimeError):
 
 def retry_delay_sec(attempt: int) -> int:
     return settings.job_retry_delay_sec * (2 ** (attempt - 1))
-
-# Stage weights for a smooth progress bar (parse, schema, ontology, finalize).
-_STAGES = [
-    ("parse", "Reading file", 10),
-    ("schema", "Mapping columns to schema", 55),
-    ("ontology", "Resolving ontology terms", 90),
-    ("done", "Finalizing", 100),
-]
 
 
 async def _emit(study_id: str, *, stage: str, message: str, pct: int, state: str = "running") -> None:
@@ -121,6 +114,7 @@ def _run_pipeline(
     cached_schema: list[dict] | None = None,
     cached_ontology: list[dict] | None = None,
     raw_df: pd.DataFrame,
+    progress: Callable[[str, str, int], None] | None = None,
 ) -> dict:
     """Synchronous, CPU-heavy engine work — executed in a worker thread.
 
@@ -142,16 +136,24 @@ def _run_pipeline(
     ``"ontology"`` modes): when provided, only those columns are value-mapped.
     Leave it empty to resolve every column.
 
+    ``progress(stage, message, pct)`` is called as each step starts and after
+    each field of the ontology pass.
+
     Returns the raw engine results; persistence happens back on the event loop
     via async repositories (a worker thread can't use the async session)."""
     scope = {c.strip() for c in (ontology_columns or []) if c and c.strip()}
     need_schema_run = cached_schema is None and mode in ("both", "schema", "ontology")
+
+    def report(stage: str, message: str, pct: int) -> None:
+        if progress is not None:
+            progress(stage, message, pct)
 
     schema_results: list[dict] = []
     onto_results: list[dict] = []
     schema_all: list[dict] = cached_schema if cached_schema is not None else []
 
     if need_schema_run:
+        report("schema", "Matching columns to fields" if mode == "ontology" else "Mapping columns to schema", 20)
         with get_storage().local(file_path) as local_csv:
             curated_df = pd.read_csv(curated_path, low_memory=False)
             schema_all = get_engine().harmonize_schema(
@@ -175,8 +177,19 @@ def _run_pipeline(
             schema_for_onto = [
                 m for m in schema_all if m.get("raw_column") in scope
             ]
+        report("ontology", "Resolving ontology terms", 35)
         onto_results = (
-            get_engine().map_values(raw_df, schema_for_onto, target_schema=target_schema) or []
+            get_engine().map_values(
+                raw_df,
+                schema_for_onto,
+                target_schema=target_schema,
+                progress=lambda done, total: report(
+                    "ontology",
+                    f"Resolving ontology terms ({done} of {total} fields)",
+                    35 + 55 * done // max(total, 1),
+                ),
+            )
+            or []
         )
 
     return {
@@ -244,12 +257,6 @@ async def run_harmonize(
         await _emit(study_id, stage="parse", message="Reading file", pct=10)
 
         await _set_status(study_id, "processing")
-        _schema_msg = (
-            "Resolving ontology terms"
-            if mode == "ontology"
-            else "Mapping columns to schema"
-        )
-        await _emit(study_id, stage="schema", message=_schema_msg, pct=30)
 
         effective_no_egress = bool(no_egress or settings.nci_offline_only)
         raw_df, columns, value_fingerprints = await anyio.to_thread.run_sync(
@@ -305,6 +312,20 @@ async def run_harmonize(
 
         # Heavy engine work off the event loop; re-check cancel before & after.
         await _checkpoint(study_id)
+        awaiting_engine = True
+
+        async def publish(stage: str, message: str, pct: int) -> None:
+            # An engine thread this job stopped waiting for (time limit,
+            # shutdown) must not overwrite the job's final state. Refusing raises
+            # JobCancelled in that thread at its next report; whatever it computes
+            # after that is discarded.
+            if not awaiting_engine:
+                raise JobCancelled()
+            await _emit(study_id, stage=stage, message=message, pct=pct)
+
+        def report(stage: str, message: str, pct: int) -> None:
+            anyio.from_thread.run(publish, stage, message, pct)
+
         try:
             async with asyncio.timeout_at(deadline) as job_timeout:
                 result = await anyio.to_thread.run_sync(
@@ -321,6 +342,7 @@ async def run_harmonize(
                         cached_schema=cached_schema,
                         cached_ontology=cached_ontology,
                         raw_df=raw_df,
+                        progress=report,
                     )
                 )
         except TimeoutError as exc:
@@ -331,7 +353,10 @@ async def run_harmonize(
                 "Harmonization exceeded the "
                 f"{settings.job_hard_timeout_sec}-second job time limit."
             ) from exc
+        finally:
+            awaiting_engine = False
         await _checkpoint(study_id)
+        await _emit(study_id, stage="save", message="Saving results", pct=95)
 
         # Persist engine output on the event loop via async repositories.
         schema_results = result.pop("schema_results")
@@ -411,7 +436,6 @@ async def run_harmonize(
                 "engine-bundle provenance not recorded for study %s", study_id, exc_info=True
             )
 
-        await _emit(study_id, stage="ontology", message="Resolving ontology terms", pct=90)
         await _set_status(study_id, "review")
 
         async with SessionLocal() as session:

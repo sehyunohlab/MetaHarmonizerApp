@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from time import monotonic
@@ -230,12 +231,14 @@ def map_values_via_engine(
     raw_df: "pd.DataFrame",
     schema_mappings: list[dict[str, Any]],
     target_schema: str | None = None,
+    progress: Callable[[int, int], None] | None = None,
 ) -> tuple[list[dict[str, Any]], set[str]]:
     """Map supported fields' values through ``OntoMapEngine``.
 
     A field whose dictionary entry in the target schema names a corpus is
     mapped against that corpus's units (see ``_field_corpora``); any other
     field in :data:`FIELD_ONTOLOGY` against the engine's corpus for it.
+    ``progress(done, total)`` is called after each field.
 
     Returns ``(rows, handled_fields)`` — the ontology rows and the set of field
     names the engine covered, so the caller can fall back to the dictionary for
@@ -280,7 +283,7 @@ def map_values_via_engine(
 
     rows: list[dict[str, Any]] = []
     handled: set[str] = set()
-    for field_name, values in per_field.items():
+    for done, (field_name, values) in enumerate(per_field.items(), 1):
         uniq = sorted(set(values))
         try:
             if field_name in corpora:
@@ -297,8 +300,10 @@ def map_values_via_engine(
                 rows.extend(_normalize_engine_rows(field_name, engine.run(), category, source))
         except Exception as exc:  # noqa: BLE001 — fall back on any engine error
             logger.warning("ontology engine failed for field %s: %s; falling back", field_name, exc)
-            continue
-        handled.add(field_name)
+        else:
+            handled.add(field_name)
+        if progress is not None:
+            progress(done, len(per_field))
     return rows, handled
 
 

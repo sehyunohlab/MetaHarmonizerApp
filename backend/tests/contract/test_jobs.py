@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -268,6 +269,52 @@ async def test_job_fails_cleanly_before_the_hard_timeout(env, hung_pipeline, mon
     assert await _outcome(job_id) == ("failed", "failed", 1)
     async with db_session.SessionLocal() as s:
         assert "time limit" in (await s.get(JobRun, job_id)).error_message
+
+
+async def test_an_engine_thread_past_the_deadline_cannot_change_the_jobs_progress(
+    env, monkeypatch, tmp_path
+):
+    from app.core.jobs import JobCancelled, get_snapshot
+    from app.core.settings import JOB_FAILURE_MARGIN_SEC
+    from app.workers import tasks
+
+    upload = tmp_path / "study.csv"
+    upload.write_text("SEX\nMale\n")
+    reported, finished = threading.Event(), threading.Event()
+    late: list[BaseException] = []
+
+    def slow_pipeline(*_args, progress, **_kwargs):
+        progress("ontology", "Resolving ontology terms (1 of 2 fields)", 62)
+        reported.set()
+        time.sleep(4)  # past the job's deadline
+        try:
+            progress("ontology", "Resolving ontology terms (2 of 2 fields)", 90)
+        except BaseException as exc:  # noqa: BLE001 - recorded for the assertion
+            late.append(exc)
+        finished.set()
+
+    monkeypatch.setattr(tasks, "SessionLocal", db_session.SessionLocal)
+    monkeypatch.setattr(tasks, "_run_pipeline", slow_pipeline)
+    # The job's deadline is 3 s after it starts: time for its setup before the first report.
+    monkeypatch.setattr(
+        tasks.settings, "job_hard_timeout_sec", JOB_FAILURE_MARGIN_SEC + 3, raising=False
+    )
+    study_id = f"jobtest_{uuid.uuid4().hex[:8]}"
+    job_id = await _seed_job(study_id)
+
+    job = asyncio.create_task(
+        tasks.run_harmonize(
+            job_id=job_id, study_id=study_id, file_path=str(upload), suffix=".csv",
+            curated_path=str(upload), mode="schema",
+        )
+    )
+    assert await asyncio.to_thread(reported.wait, 10)
+    assert (await get_snapshot(study_id))["message"] == "Resolving ontology terms (1 of 2 fields)"
+
+    await job  # fails on its deadline while the engine thread runs on
+    assert await asyncio.to_thread(finished.wait, 10)
+    assert (await get_snapshot(study_id))["type"] == "failed"
+    assert [type(exc) for exc in late] == [JobCancelled]
 
 
 @pytest.mark.parametrize(
