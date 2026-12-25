@@ -186,6 +186,7 @@ async def config(response: Response):
         "anonymous_max_upload_mb": settings.anonymous_max_upload_mb,
         "anonymous_max_upload_rows": settings.anonymous_max_upload_rows,
         "retention_idle_study_days": settings.retention_idle_study_days,
+        "retention_audit_days": settings.retention_audit_days,
         "license": "MIT",
         "license_url": "https://github.com/sehyunohlab/MetaHarmonizerApp/blob/main/LICENSE",
     }

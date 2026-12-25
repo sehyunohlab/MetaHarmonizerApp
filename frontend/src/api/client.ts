@@ -35,6 +35,8 @@ export interface ServerConfig {
     anonymous_max_upload_mb?: number;
     anonymous_max_upload_rows?: number;
     retention_idle_study_days?: number;
+    /** Days the activity log keeps its rows (RETENTION_AUDIT_DAYS); 0 keeps them forever. */
+    retention_audit_days?: number;
     license?: string;
     license_url?: string;
 }

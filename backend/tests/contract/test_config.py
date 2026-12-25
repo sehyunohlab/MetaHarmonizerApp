@@ -23,6 +23,14 @@ def test_frontend_config_reports_the_auto_accept_threshold(monkeypatch):
     assert response.json()["auto_accept_threshold"] == 0.85
 
 
+def test_frontend_config_reports_how_long_the_activity_log_is_kept(monkeypatch):
+    monkeypatch.setattr(settings, "retention_audit_days", 30)
+
+    response = TestClient(app).get("/api/v1/config")
+
+    assert response.json()["retention_audit_days"] == 30
+
+
 def test_redoc_is_not_exposed():
     response = TestClient(app).get("/redoc")
 
