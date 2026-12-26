@@ -110,6 +110,12 @@ export function meta(action: string) {
   );
 }
 
+/** A label as it reads after the actor's name: its first letter lower-cased,
+ * unless that letter starts an acronym such as API or LLM. */
+export function rowVerb(verb: string): string {
+  return verb.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase());
+}
+
 function who(e: AuditEvent, usersById: Map<number, User>): string {
   if (e.actor_id != null) {
     const u = usersById.get(e.actor_id);
@@ -298,7 +304,7 @@ export default function ActivityPage() {
                         </span>
                         <div className="min-w-0 flex-1">
                           <p className="text-sm text-slate-800 dark:text-slate-200">
-                            <span className="font-semibold">{who(e, usersById)}</span> · {m.verb.toLowerCase()}
+                            <span className="font-semibold">{who(e, usersById)}</span> · {rowVerb(m.verb)}
                             {e.new_value && <span className="text-slate-500"> · {e.new_value}</span>}
                           </p>
                           <p className="text-xs text-slate-400">
