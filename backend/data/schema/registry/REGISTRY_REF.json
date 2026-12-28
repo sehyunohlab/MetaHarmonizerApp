@@ -1,13 +1,13 @@
 {
   "repo": "shbrief/MetaHarmonizerSchemaRegistry",
-  "commit": "f081b4bc88f974f0b3368438aeeaac0377b2f3c4",
-  "committed_at": "2026-12-17T01:54:06Z",
+  "commit": "dbdcba21b717590f1efb5bc4858a40b16a98f7ff",
+  "committed_at": "2026-12-23T20:08:13Z",
   "schemas": {
     "omicsmlrepo_cbio": {
       "prefix": "omicsmlprepo_cbio",
-      "version": "3.4.0",
-      "date": "2026-12-16",
-      "fields": 44
+      "version": "7.0.0",
+      "date": "2026-12-23",
+      "fields": 55
     },
     "cbioportal": {
       "prefix": "cbioportal",
