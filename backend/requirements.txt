@@ -1,5 +1,5 @@
-fastapi==0.168.3
-starlette==1.11.0
+fastapi==0.168.5
+starlette==1.11.2
 # Pin opentelemetry-api to 1.45.2 (fixes CVE-2026-126360 and stays below 1.46.0,
 # whose _logs.get_logger() signature change breaks fastapi 0.143.0 telemetry).
 opentelemetry-api==1.45.3
