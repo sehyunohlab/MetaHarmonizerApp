@@ -344,7 +344,10 @@ async def run_harmonize(
                         cached_ontology=cached_ontology,
                         raw_df=raw_df,
                         progress=report,
-                    )
+                    ),
+                    # The deadline must end the wait while the thread runs on;
+                    # without this, anyio waits for the thread to finish.
+                    abandon_on_cancel=True,
                 )
         except TimeoutError as exc:
             if not job_timeout.expired():
