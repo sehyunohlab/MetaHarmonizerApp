@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import threading
-import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -280,13 +279,13 @@ async def test_an_engine_thread_past_the_deadline_cannot_change_the_jobs_progres
 
     upload = tmp_path / "study.csv"
     upload.write_text("SEX\nMale\n")
-    reported, finished = threading.Event(), threading.Event()
+    reported, release, finished = threading.Event(), threading.Event(), threading.Event()
     late: list[BaseException] = []
 
     def slow_pipeline(*_args, progress, **_kwargs):
         progress("ontology", "Resolving ontology terms (1 of 2 fields)", 62)
         reported.set()
-        time.sleep(4)  # past the job's deadline
+        release.wait(30)  # until the job has stopped waiting for this thread
         try:
             progress("ontology", "Resolving ontology terms (2 of 2 fields)", 90)
         except BaseException as exc:  # noqa: BLE001 - recorded for the assertion
@@ -311,7 +310,8 @@ async def test_an_engine_thread_past_the_deadline_cannot_change_the_jobs_progres
     assert await asyncio.to_thread(reported.wait, 10)
     assert (await get_snapshot(study_id))["message"] == "Resolving ontology terms (1 of 2 fields)"
 
-    await job  # fails on its deadline while the engine thread runs on
+    await job  # fails on its deadline while the engine thread waits
+    release.set()
     assert await asyncio.to_thread(finished.wait, 10)
     assert (await get_snapshot(study_id))["type"] == "failed"
     assert [type(exc) for exc in late] == [JobCancelled]
