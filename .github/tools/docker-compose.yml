@@ -1,0 +1,25 @@
+# The scanners CI runs, pinned by digest: a new release changes nothing until a
+# pull request updates this file. Run one from the repository root, for example:
+#
+#   docker compose -f .github/tools/docker-compose.yml run --rm gitleaks git .
+
+name: ci-tools
+
+services:
+  gitleaks:
+    image: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    network_mode: none
+    working_dir: /repo
+    volumes:
+      - ../..:/repo:ro
+
+  trivy:
+    image: ghcr.io/aquasecurity/trivy:0.73.0@sha256:7cced7cae583819fc7806d4cbc0dbbc7cad18b99f7d3e235192e6da8c091045c
+    working_dir: /repo
+    volumes:
+      - ../..:/repo:ro
+      - /var/run/docker.sock:/var/run/docker.sock # the images built on this machine
+      - trivy_cache:/root/.cache/trivy
+
+volumes:
+  trivy_cache:

@@ -28,6 +28,8 @@ on:
       - "scripts/open_automation_pr.sh"
       - "scripts/test_open_automation_pr.sh"
       - "scripts/automation_maintainers.sh"
+      - "scripts/tracking_issue.sh"
+      - "scripts/test_tracking_issue.sh"
       - "scripts/confirm_automation_pr.sh"
       - "scripts/test_confirm_automation_pr.sh"
       - "scripts/sweep_repository.sh"
@@ -68,6 +70,9 @@ jobs:
           bash -n scripts/test_open_automation_pr.sh
           bash scripts/test_open_automation_pr.sh
           bash -n scripts/automation_maintainers.sh
+          bash -n scripts/tracking_issue.sh
+          bash -n scripts/test_tracking_issue.sh
+          bash scripts/test_tracking_issue.sh
           bash -n scripts/confirm_automation_pr.sh
           bash -n scripts/test_confirm_automation_pr.sh
           bash scripts/test_confirm_automation_pr.sh
@@ -141,25 +146,13 @@ jobs:
             caddy:2-alpine \
             caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
-      - name: Install Trivy
-        env:
-          TRIVY_VERSION: "0.73.0"
-        run: |
-          set -euo pipefail
-          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
-          base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
-          curl -sSfL --retry 5 --retry-connrefused --retry-all-errors "$base/$archive" -o "/tmp/$archive"
-          curl -sSfL --retry 5 --retry-connrefused --retry-all-errors "$base/trivy_${TRIVY_VERSION}_checksums.txt" -o /tmp/trivy-checksums.txt
-          grep " $archive$" /tmp/trivy-checksums.txt | sed 's|  |  /tmp/|' | sha256sum --check --strict
-          mkdir /tmp/trivy
-          tar -xzf "/tmp/$archive" -C /tmp/trivy trivy
-
       - name: Generate CycloneDX SBOMs
         run: |
           set -euo pipefail
           for image in metaharmonizer-api metaharmonizer-web; do
             output="${image}.cdx.json"
-            /tmp/trivy/trivy image --format cyclonedx --output "$output" --quiet "$image"
+            docker compose -f .github/tools/docker-compose.yml run --rm -T trivy \
+              image --format cyclonedx --quiet "$image" > "$output"
             component_count=$(jq '.components | length' "$output")
             echo "$image: $component_count components"
             case "$image" in
@@ -177,15 +170,24 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Scan application images
+      # Only a release is refused for what it ships. A pull request isn't: these
+      # findings are mostly new advisories against packages already on main, which
+      # Security Gates lists every night. The nightly run does the same scan
+      # without refusing, so that it is known to work when a release needs it.
+      - name: Refuse a release with HIGH or CRITICAL vulnerabilities that have a fix
+        if: github.ref_type == 'tag' || github.event_name == 'schedule'
+        env:
+          EXIT_CODE: ${{ github.ref_type == 'tag' && '1' || '0' }}
         run: |
-          set -euo pipefail
-          for image in metaharmonizer-api metaharmonizer-web; do
-            report="/tmp/${image}.json"
-            /tmp/trivy/trivy image --scanners vuln --pkg-types os --severity HIGH,CRITICAL --ignore-unfixed --format json --output "$report" --quiet "$image"
-            jq -r '.Results[] | select(.Vulnerabilities != null) | .Target as $target | .Vulnerabilities[] | "\($target): \(.PkgName) \(.InstalledVersion) \(.VulnerabilityID) -> \(.FixedVersion)"' "$report"
-            test "$(jq '[.Results[].Vulnerabilities[]?] | length' "$report")" = "0"
-          done
+          scan() {
+            docker compose -f .github/tools/docker-compose.yml run --rm trivy "$@" \
+              --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code "$EXIT_CODE" --quiet
+          }
+          refused=0
+          scan image metaharmonizer-api || refused=1
+          scan image metaharmonizer-web || refused=1
+          scan fs . || refused=1 # the npm packages, which the web image no longer shows
+          exit "$refused"
 
       - name: Start stack
         run: docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d postgres redis api worker caddy
@@ -402,11 +404,14 @@ jobs:
         if: always()
         run: docker compose -f docker-compose.yml -f docker-compose.external-db.yml -f docker-compose.ci.yml down -v
 
+  # The nightly run rehearses this up to the upload: a job that only ever runs for
+  # a release breaks during one.
   publish-release-sboms:
     name: Publish Release SBOMs
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || github.event_name == 'schedule'
     needs: compose-smoke
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -419,11 +424,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }} # no checkout here to read it from
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
           set -euo pipefail
-          gh release view "${{ github.ref_name }}" >/dev/null 2>&1 || \
-            gh release create "${{ github.ref_name }}" --verify-tag --generate-notes
-          gh release upload "${{ github.ref_name }}" \
-            metaharmonizer-api.cdx.json \
-            metaharmonizer-web.cdx.json \
-            --clobber
+          sboms=(metaharmonizer-api.cdx.json metaharmonizer-web.cdx.json)
+          ls -l "${sboms[@]}"
+          # Knowledge base releases are newer than the last application release, so
+          # generated notes have to be told which one to start from.
+          previous=$(gh release list --limit 100 --exclude-drafts --json tagName \
+            --jq '[.[].tagName | select(startswith("v") and . != env.TAG)][0] // empty')
+          if [ -z "$TAG" ]; then
+            gh release view "$previous" --json tagName,assets
+            exit 0
+          fi
+          gh release view "$TAG" >/dev/null 2>&1 ||
+            gh release create "$TAG" --verify-tag --generate-notes ${previous:+--notes-start-tag "$previous"}
+          gh release upload "$TAG" "${sboms[@]}" --clobber

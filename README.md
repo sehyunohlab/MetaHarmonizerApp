@@ -115,9 +115,10 @@ npm ci
 npm test
 ```
 
-Protected CI validates backend and frontend tests, coverage floors, dependency
-audits, secret scanning, CodeQL, container vulnerability scans, SBOM generation,
-non-root execution, and runtime smoke tests. The
+Protected CI validates backend and frontend tests, coverage floors, changed
+dependencies, secret scanning, CodeQL, SBOM generation, non-root execution, and
+runtime smoke tests. Nightly audits list known vulnerabilities in dependencies
+and container images in one issue. The
 [engine adapter contract](.github/workflows/engine-boundary.yml) prevents direct
 upstream-engine imports outside the adapter boundary.
 

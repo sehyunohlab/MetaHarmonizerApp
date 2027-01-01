@@ -103,6 +103,10 @@ def test_default_wheel_is_independent_of_working_directory(
     assert MODULE._default_wheel().parent == MODULE.VENDOR_DIR
 
 
+def test_the_vendored_engine_does_not_declare_it() -> None:
+    MODULE.verify_dependency_absent(MODULE._default_wheel())
+
+
 # A long extra (82 characters) and a multi-line license with an empty line, as
 # in the upstream 9c7f100 wheel. Re-serializing METADATA wrapped the extra at
 # its ";", and pip refused the wheel: "Expected a marker variable or quoted

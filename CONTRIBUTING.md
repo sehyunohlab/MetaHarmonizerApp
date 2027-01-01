@@ -45,6 +45,23 @@ benchmarks or migration evidence in addition to the standard suite.
 An npm configured with a private mirror writes the mirror's tarball URLs into the
 lockfile, which Dependabot and other contributors cannot fetch; CI rejects them.
 
+### What the security checks judge
+
+A pull request fails only for what it changes:
+
+- **Secret Scan** reads the pull request's own commits.
+- **Dependency Review** refuses a package version with a known vulnerability,
+  unless the version it replaces already had that vulnerability.
+- **Deployment Configuration Scan** applies the checks built into the pinned
+  Trivy.
+
+New advisories against what is already on `main` don't fail pull requests.
+Security Gates looks for them every night and lists each one, with the version
+that fixes it, in the issue **Known vulnerabilities on main**. The issue updates
+itself and closes when nothing is left. To update it right after merging a fix,
+run Security Gates on `main` from the Actions tab. A release tag is refused while
+it ships a HIGH or CRITICAL vulnerability that has a fix.
+
 ## Data and secrets
 
 Use synthetic or de-identified fixtures. Never commit production data,
