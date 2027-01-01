@@ -3,15 +3,15 @@
 **One path, five steps, the same on Windows, macOS, and Linux — Docker.**
 
 You don't edit any configuration to get running: `.env.example` ships preconfigured
-(a dev login secret and the public knowledge-base download URL are already set).
+(a dev login secret and the knowledge base to install are already set).
 MetaHarmonizerApp always runs the real MetaHarmonizer engine, so the only
-sizeable step is a **one-time ~1.4 GB download** of the engine knowledge
+sizeable step is a **one-time ~4 GB download** of the engine knowledge
 base and embedding models.
 
 ## Prerequisites
 
 - **Docker** — [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows/macOS) or Docker Engine + Compose plugin (Linux).
-- **~15 GB free disk** and **~8 GB RAM** (models + knowledge base + Postgres).
+- **~35 GB free disk** and **~8 GB RAM** (models + knowledge base + Postgres).
 
 ## Setup
 
@@ -20,10 +20,10 @@ base and embedding models.
 git clone https://github.com/sehyunohlab/MetaHarmonizerApp.git
 cd MetaHarmonizerApp
 
-# 2 — Create your .env (boots as-is — dev secret + KB download URL are preset)
+# 2 — Create your .env (boots as-is — dev secret + knowledge base are preset)
 cp .env.example .env                              # Windows PowerShell:  copy .env.example .env
 
-# 3 — Download + install the engine knowledge base & models (~1.4 GB, one-time)
+# 3 — Download + install the engine knowledge base & models (~4 GB, one-time)
 docker compose --profile kb run --rm kb-import
 
 # 4 — Build and start the whole stack
@@ -122,7 +122,7 @@ cp ../.env.example .env          # the backend loads ./.env; its localhost DSNs 
 python3.12 -m venv .venv
 source .venv/bin/activate         # Windows PowerShell:  .venv\Scripts\Activate.ps1
 pip install -r requirements.txt -r requirements-dev.txt   # vendored engine wheel + torch, plus test tools
-python -m scripts.seed_kb ../kb/kb_offline_bundle.tar.gz   # one-time; downloads the bundle if absent
+python -m dotenv run -- python -m scripts.seed_kb ../kb/kb_offline_bundle.tar.gz   # one-time; downloads the bundle .env names
 alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 
