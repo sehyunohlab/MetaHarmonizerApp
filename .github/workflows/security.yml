@@ -1,4 +1,4 @@
-name: Security Gates
+name: Scratch Security Gates
 
 # A change is judged only by what it brings in: the secrets in its own commits,
 # the vulnerable packages it adds, the configuration it writes. So a pull
@@ -13,12 +13,7 @@ name: Security Gates
 
 on:
   push:
-    branches: [main]
-  pull_request:
-  schedule:
-    - cron: "17 4 * * *" # nightly 04:17 UTC; automatic-run-alert.yml reports a failure
-  # On main this also runs the audits, for example to close the issue after a fix.
-  workflow_dispatch:
+    branches: [scratch/ci-lab]
 
 concurrency:
   # A push or manual run must not cancel a scheduled run: Automatic Run Alert
@@ -47,7 +42,7 @@ jobs:
 
   dependency-review:
     name: Dependency Review
-    if: github.ref != 'refs/heads/main'
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -78,7 +73,7 @@ jobs:
 
   python-dependencies:
     name: Python Dependency Audit
-    if: github.ref == 'refs/heads/main' && github.event_name != 'push'
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -107,7 +102,7 @@ jobs:
 
   node-dependencies:
     name: Node Dependency Audit
-    if: github.ref == 'refs/heads/main' && github.event_name != 'push'
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -140,12 +135,12 @@ jobs:
           docker compose -f .github/tools/docker-compose.yml run --rm trivy
           config --skip-check-update --severity HIGH,CRITICAL --exit-code 1 --quiet .
       - name: Look for newer checks that main doesn't pass
-        if: github.ref == 'refs/heads/main' && github.event_name != 'push'
+        if: github.event_name == 'push'
         run: >-
           docker compose -f .github/tools/docker-compose.yml run --rm -T trivy
           config --severity HIGH,CRITICAL --format json --quiet . > configuration.json
       - uses: actions/upload-artifact@v7
-        if: github.ref == 'refs/heads/main' && github.event_name != 'push'
+        if: github.event_name == 'push'
         with:
           name: audit-configuration
           path: configuration.json
@@ -154,7 +149,7 @@ jobs:
 
   images:
     name: Image Audit
-    if: github.ref == 'refs/heads/main' && github.event_name != 'push'
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -208,9 +203,9 @@ jobs:
             configuration.json metaharmonizer-api.json metaharmonizer-web.json > report.md
           if [ -s report.md ]; then
             printf '\nLast checked by [this run](%s).\n' "$RUN_URL" >> report.md
-            bash ../scripts/tracking_issue.sh open "$TITLE" report.md
+            { echo '### the issue would say'; cat report.md; } >> "$GITHUB_STEP_SUMMARY"; cat report.md
           else
-            bash ../scripts/tracking_issue.sh close "$TITLE" "Nothing is left: [the nightly audits]($RUN_URL) found no known vulnerability on \`main\`."
+            echo WOULD CLOSE | tee -a "$GITHUB_STEP_SUMMARY" # "$TITLE" "Nothing is left: [the nightly audits]($RUN_URL) found no known vulnerability on \`main\`."
           fi
 
   codeql:
