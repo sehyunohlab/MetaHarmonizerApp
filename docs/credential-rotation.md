@@ -93,24 +93,21 @@ Create a new S3-compatible key with access limited to the backup bucket. Update
 `BACKUP_R2_ACCESS_KEY_ID` and `BACKUP_R2_SECRET_ACCESS_KEY`, run a manual backup,
 confirm the object exists, and restore it into a scratch database before
 revoking the old storage key. API/worker restart is unnecessary because the
-one-shot backup process reads credentials at launch.
+one-shot backup process reads credentials at launch. Custody holds a separate
+read-only key ([host recovery](host-recovery.md#keep-in-custody)); when you
+replace that one, update the custody entry too.
 
 Provider acceptance and object visibility require the bucket-owner credentials.
 
 ## Backup encryption key
 
 The AES-256-GCM key is not interchangeable with storage credentials. Every old
-backup remains dependent on the key that encrypted it.
+backup remains dependent on the key that encrypted it. Follow
+[Rotate the key](host-recovery.md#rotate-the-key): the next key is in custody and
+checked before it encrypts anything, and the old one stays in custody until its
+last backup is gone.
 
-1. Produce and retain one final backup with the old key.
-2. Archive the old key in institution-controlled cold storage with its backup date range.
-3. Generate `backup-new.key` with `scripts.backup_postgres keygen` and mode `0600`.
-4. Set numeric ownership to UID/GID 1000 (the non-root application container),
-   then atomically replace the mounted `backup.key` without loosening mode `0600`.
-5. Produce a new backup and restore it into a scratch database.
-6. Retain the old key until every old-key backup expires or is re-encrypted and verified.
-
-Rollback by restoring the archived old key. Never overwrite the only copy.
+Rollback by restoring the old key from custody. Never overwrite the only copy.
 
 ## ACME contact and Caddy account material
 

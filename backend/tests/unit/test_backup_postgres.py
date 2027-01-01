@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import tarfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -211,6 +212,31 @@ def test_backup_restores_the_database_and_every_file_on_a_new_host(new_host):
     assert set(new_host.bucket.objects) == {key, backup._files_key(key)}
 
 
+def test_a_study_added_during_the_dump_has_its_file_in_the_backup(host, tmp_path, monkeypatch):
+    def dump(_database, path):
+        path.write_bytes(b"dump")
+        (backup.DATA_DIR / "uploads" / "added.csv").write_bytes(b"added")
+
+    monkeypatch.setattr(backup, "_dump_database", dump)
+    backup.backup()
+    monkeypatch.setattr(backup, "DATA_DIR", _data_dir(tmp_path / "new-host", {}))
+
+    backup.restore_files(None)
+
+    assert _files(backup.DATA_DIR)["uploads/added.csv"] == b"added"
+
+
+def test_a_hard_linked_file_is_restored(host, tmp_path, monkeypatch):
+    uploads = backup.DATA_DIR / "uploads"
+    os.link(uploads / "cohort_1a2b3c4d.csv", uploads / "linked.csv")
+    backup.backup()
+    monkeypatch.setattr(backup, "DATA_DIR", _data_dir(tmp_path / "new-host", {}))
+
+    backup.restore_files(None)
+
+    assert _files(backup.DATA_DIR) == FILES | {"uploads/linked.csv": FILES["uploads/cohort_1a2b3c4d.csv"]}
+
+
 def test_a_failed_files_part_fails_the_run_and_prunes_nothing(host, monkeypatch):
     stale = [_name(datetime(2020, 1, 1, hour, tzinfo=timezone.utc)) for hour in (1, 2)]
     host.bucket.objects.update({key: (OLD_BACKUP, OLD_METADATA) for key in stale})
@@ -332,6 +358,11 @@ def test_a_backup_made_before_files_were_included_still_restores(host, tmp_path,
         f"{new_key} files=yes key={backup.key_fingerprint(bytes(range(32)))}",
         f"{old_key} files=no key=not-recorded",
     ]
+
+
+def test_a_lookup_that_finds_no_backup_says_where_it_looked(host):
+    with pytest.raises(RuntimeError, match="no backups found in s3://backups/postgres/metaharmonizer/"):
+        backup.list_backups()
 
 
 def test_backup_covers_every_folder_the_app_stores_files_in():

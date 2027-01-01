@@ -246,11 +246,6 @@ def _timestamp_from_key(key: str) -> datetime | None:
     return datetime.strptime(match.group(1), "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
 
 
-def _newest_first(keys: list[str]) -> list[str]:
-    dumps = [key for key in keys if key.endswith(DUMP_SUFFIX) and _timestamp_from_key(key)]
-    return sorted(dumps, key=_timestamp_from_key, reverse=True)
-
-
 def _files_key(object_key: str) -> str:
     """The files archive of the backup that ``object_key`` belongs to."""
     return object_key.removesuffix(DUMP_SUFFIX).removesuffix(FILES_SUFFIX) + FILES_SUFFIX
@@ -325,7 +320,9 @@ def _prune(client, bucket: str, prefix: str) -> int:
     return removed
 
 
-def _store(client, bucket: str, object_key: str, source: Path, encryption_key: bytes) -> None:
+def _encrypt_and_upload(
+    client, bucket: str, object_key: str, source: Path, encryption_key: bytes
+) -> None:
     """Encrypt and upload ``source``, removing each local copy once it is used."""
     encrypted_path = source.with_name(f"{source.name}.enc")
     sha256 = encrypt_file(source, encrypted_path, encryption_key)
@@ -351,7 +348,7 @@ def _recorded_fingerprint(client, bucket: str, object_key: str) -> str | None:
     return client.head_object(Bucket=bucket, Key=object_key)["Metadata"].get(FINGERPRINT_FIELD)
 
 
-def _fetch(
+def _download_and_decrypt(
     client, bucket: str, object_key: str, destination: Path, encryption_key: bytes
 ) -> None:
     """Download and decrypt an object, unless another key encrypted it."""
@@ -380,36 +377,37 @@ def backup() -> str:
     with tempfile.TemporaryDirectory(prefix="mh-backup-") as temp_dir:
         dump_path = Path(temp_dir) / "database.dump"
         _dump_database(database, dump_path)
-        _store(client, bucket, object_key, dump_path, encryption_key)
+        _encrypt_and_upload(client, bucket, object_key, dump_path, encryption_key)
         print(f"uploaded s3://{bucket}/{object_key}")
         # The files go after the dump: a study added in between leaves a file no
         # row refers to, never a row whose file is missing.
         archive_path = Path(temp_dir) / "files.tar.gz"
         count = archive_files(archive_path)
-        _store(client, bucket, files_key, archive_path, encryption_key)
+        _encrypt_and_upload(client, bucket, files_key, archive_path, encryption_key)
         removed = _prune(client, bucket, database_prefix)
     print(f"uploaded s3://{bucket}/{files_key}; files={count}; pruned={removed}")
     return object_key
 
 
-def list_backups() -> None:
-    """Print each backup, newest first: its key, whether it has a files archive,
-    and the fingerprint of the key that decrypts it."""
-    bucket = _required_env("BACKUP_R2_BUCKET")
-    client = _r2_client()
-    keys = _list_keys(client, bucket, _database_prefix(_database_url()))
-    for object_key in _newest_first(keys):
-        files = "yes" if _files_key(object_key) in keys else "no"
-        fingerprint = _recorded_fingerprint(client, bucket, object_key) or "not-recorded"
-        print(f"{object_key} files={files} key={fingerprint}")
-
-
-def _newest_backup(client, bucket: str, database: URL) -> str:
-    database_prefix = _database_prefix(database)
-    dumps = _newest_first(_list_keys(client, bucket, database_prefix))
+def _find_backups(client, bucket: str) -> list[tuple[str, bool]]:
+    """Each backup of the configured database, newest first: the key of its dump,
+    and whether it has a files archive."""
+    database_prefix = _database_prefix(_database_url())
+    keys = _list_keys(client, bucket, database_prefix)
+    dumps = [key for key in keys if key.endswith(DUMP_SUFFIX) and _timestamp_from_key(key)]
     if not dumps:
         raise RuntimeError(f"no backups found in s3://{bucket}/{database_prefix}")
-    return dumps[0]
+    dumps.sort(key=_timestamp_from_key, reverse=True)
+    return [(key, _files_key(key) in keys) for key in dumps]
+
+
+def list_backups() -> None:
+    """Print each backup, newest first, with the fingerprint of the key it needs."""
+    bucket = _required_env("BACKUP_R2_BUCKET")
+    client = _r2_client()
+    for object_key, has_files in _find_backups(client, bucket):
+        fingerprint = _recorded_fingerprint(client, bucket, object_key) or "not-recorded"
+        print(f"{object_key} files={'yes' if has_files else 'no'} key={fingerprint}")
 
 
 def _same_database(first: URL, second: URL) -> bool:
@@ -501,12 +499,12 @@ def restore(
     bucket = _required_env("BACKUP_R2_BUCKET")
     client = _r2_client()
     if object_key is None:
-        object_key = _newest_backup(client, bucket, production)
+        object_key, _ = _find_backups(client, bucket)[0]
 
     with tempfile.TemporaryDirectory(prefix="mh-restore-") as temp_dir:
         temp_path = Path(temp_dir)
         dump_path = temp_path / "database.dump"
-        _fetch(client, bucket, object_key, dump_path, encryption_key)
+        _download_and_decrypt(client, bucket, object_key, dump_path, encryption_key)
         _restore_dump(dump_path, target, temp_path)
     print(f"restored s3://{bucket}/{object_key} into {target.database}")
     return object_key
@@ -519,14 +517,14 @@ def restore_files(object_key: str | None) -> str:
     bucket = _required_env("BACKUP_R2_BUCKET")
     client = _r2_client()
     if object_key is None:
-        object_key = _newest_backup(client, bucket, _database_url())
+        object_key, _ = _find_backups(client, bucket)[0]
     files_key = _files_key(object_key)
     if files_key not in _list_keys(client, bucket, files_key):
         raise RuntimeError(f"{object_key} has no files archive: it holds only the database")
 
     with tempfile.TemporaryDirectory(prefix="mh-restore-") as temp_dir:
         archive_path = Path(temp_dir) / "files.tar.gz"
-        _fetch(client, bucket, files_key, archive_path, encryption_key)
+        _download_and_decrypt(client, bucket, files_key, archive_path, encryption_key)
         restored, kept = extract_files(archive_path)
     print(f"restored {restored} files from s3://{bucket}/{files_key}; {kept} were already there")
     return files_key
@@ -633,10 +631,14 @@ def main() -> None:
     elif args.command == "restore-files":
         restore_files(args.object_key)
     elif args.command == "verify":
-        sys.exit(not asyncio.run(verify()))
+        if not asyncio.run(verify()):
+            sys.exit(1)
     else:
         roundtrip(args.target_database_url, args.target_database_name)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except RuntimeError as exc:
+        sys.exit(f"error: {exc}")

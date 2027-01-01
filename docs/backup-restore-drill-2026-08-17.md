@@ -7,6 +7,10 @@ Cloudflare R2 bucket, encrypted on the host with AES-256-GCM, restored into a
 new scratch database, validated through a disposable API process, and removed.
 Production was never a restore target and remained healthy throughout.
 
+Backups held only the database at that time. The uploaded files, schema versions
+and aliases were added later, and the key no longer stays only on the host: see
+[Recover from a lost host](host-recovery.md).
+
 ## Backup
 
 - Dedicated bucket: `metaharmonizer-backups`.
