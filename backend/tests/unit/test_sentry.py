@@ -37,7 +37,8 @@ def test_scrubber_removes_sensitive_metadata_and_keeps_operations_context():
     event = {
         "request": {
             "method": "POST",
-            "url": "https://example.test/api/v1/harmonize",
+            "url": "https://example.test/api/v1/studies/patient_metadata_1a2b3c4d",
+            "query_string": "value=Glioblastoma",
             "headers": {
                 "Authorization": "Bearer private-token",
                 "Referer": "https://example.test/reset?token=private-token",
@@ -64,6 +65,7 @@ def test_scrubber_removes_sensitive_metadata_and_keeps_operations_context():
     scrubbed = scrub_sentry_event(event)
 
     assert scrubbed["request"]["url"] == "[Filtered]"
+    assert scrubbed["request"]["query_string"] == "[Filtered]"
     assert scrubbed["request"]["headers"]["Authorization"] == "[Filtered]"
     assert scrubbed["request"]["headers"]["Referer"] == "[Filtered]"
     assert scrubbed["request"]["headers"]["User-Agent"] == "test-client"
@@ -78,6 +80,7 @@ def test_scrubber_removes_sensitive_metadata_and_keeps_operations_context():
 def test_scrubber_filters_free_form_messages_but_preserves_stack_details():
     event = {
         "message": "Failed to parse patient_metadata.csv for curator@example.org",
+        "logentry": {"message": "Failed to parse %s", "params": ["patient_metadata.csv"]},
         "exception": {
             "values": [
                 {
@@ -89,17 +92,22 @@ def test_scrubber_filters_free_form_messages_but_preserves_stack_details():
                 }
             ]
         },
-        "breadcrumbs": [{"message": "uploaded patient_metadata.csv", "category": "job"}],
+        "breadcrumbs": [
+            {"message": "uploaded patient_metadata.csv", "category": "job"},
+            {"data": {"url": "https://nci.test/search", "http.query": "term=Glioblastoma"}},
+        ],
     }
 
     scrubbed = scrub_sentry_event(event)
 
     assert scrubbed["message"] == "[Filtered]"
+    assert scrubbed["logentry"]["params"] == "[Filtered]"
     assert scrubbed["exception"]["values"][0]["value"] == "[Filtered]"
     assert scrubbed["exception"]["values"][0]["type"] == "ValueError"
     assert scrubbed["exception"]["values"][0]["stacktrace"]["frames"][0]["filename"] == "app/workers/tasks.py"
     assert scrubbed["exception"]["values"][0]["stacktrace"]["frames"][0]["lineno"] == 42
     assert scrubbed["breadcrumbs"][0]["message"] == "[Filtered]"
+    assert scrubbed["breadcrumbs"][1]["data"] == {"url": "[Filtered]", "http.query": "[Filtered]"}
 
 
 async def test_report_of_a_refused_email_holds_nothing_about_the_person(monkeypatch):
