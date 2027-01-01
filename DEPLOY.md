@@ -50,16 +50,27 @@ are set. The container DSNs for Postgres/Redis are set by compose — you do
 
 ### Decide your exposure before going public
 
-Three values decide who can use the instance and how much work one account can
-create. The public demonstrator runs them wide open on purpose, so it can be
-evaluated without an approval step. **An institutional deployment should not.**
-All three are single environment values — no code change, no rebuild.
+The defaults suit an institution's own instance: nobody gets in without approval,
+a study has a size limit, and no data goes to optional outside services.
 
-| Variable | Demonstrator | Set instead | Effect |
+| Setting | Default | Why | To change it |
 |---|---|---|---|
-| `ALLOWED_EMAIL_DOMAINS` | `*` — any verified email auto-approved | your domains, comma-separated | everyone else needs administrator approval |
-| `MAX_UPLOAD_ROWS` | `0` — no row ceiling | e.g. `2000` | bounds the cost of one job |
-| `MAX_UPLOAD_MB` | `50` | lower if your tables are small | larger request bodies are refused before they are read; if you raise it, keep Caddy's `MAX_REQUEST_BODY` (default `60MB`) above it plus 1 MiB |
+| `ALLOWED_EMAIL_DOMAINS` | empty | An administrator approves every account. | List your email domains, comma-separated. Anyone who confirms an address there is approved automatically. |
+| `ANONYMOUS_ACCESS_ENABLED` | `false` | A guest needs no account at all. | Leave it off. Only a public demonstrator can turn it on. |
+| `MAX_UPLOAD_ROWS` | `2000` | On the smallest supported host, two studies of this size at once took about half of the 15 minutes a run may take. | Set the most rows one study may have. The [measurements](docs/row-limit-report-2027-01-01.md) show when more is safe. |
+| `MAX_UPLOAD_MB` | `50` | A larger request is refused before it is read. | Lower it if your tables are small. If you raise it, keep Caddy's `MAX_REQUEST_BODY` (default `60MB`) above it plus 1 MiB. |
+| `SENTRY_DSN` | not set | Error reports would go to an outside service. | Set the DSN of your Sentry project. |
+| `GEMINI_API_KEY` | not set | For each column that is hard to match, its name and up to ten of its values would go to Google. | Set a Gemini API key. |
+| `HIBP_CHECK` | `true` | Refuses passwords known from breaches. Only the first five characters of a password's SHA-1 hash go to [Have I Been Pwned](https://haveibeenpwned.com/Passwords). | Set it to `false`. |
+
+The API doesn't start with `*` in `ALLOWED_EMAIL_DOMAINS` or with guest access on;
+`docker compose logs api` names the setting and the fix. Both need
+`DEPLOYMENT_PROFILE=demo`, which is for a public demonstrator only. Its settings
+are in `.env.public.example`.
+
+Nobody can sign up until you have created the first administrator (section 6).
+
+To change a setting, edit `.env` and run `docker compose up -d`.
 
 Three further limits have defaults you can override the same way: three active
 studies per account (`JOB_MAX_ACTIVE_PER_USER`), 20 runs per account in any
@@ -83,7 +94,8 @@ ends every deployment submits two runs from one account.
 Registration can also be closed later without editing files:
 
 ```bash
-scripts/registration_mode.sh close --domains "example.org,partner.org"
+scripts/registration_mode.sh open --domains "example.org,partner.org"
+scripts/registration_mode.sh close    # an administrator approves everyone
 scripts/registration_mode.sh status
 ```
 
