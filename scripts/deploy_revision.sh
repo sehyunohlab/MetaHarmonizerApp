@@ -26,7 +26,7 @@ them first. The schema form executes a reviewed migration in a fail-closed
 maintenance window. The record form is a one-time bootstrap for the known live
 revision. The finalize form validates and records a repaired schema release. The
 recover form brings the recorded version back after a deployment that stopped
-once its migrations had begun; it undoes them first.
+once its migrations had begun, or was cut off; it undoes the migrations first.
 
 Optional environment:
   DEPLOY_DRY_RUN=1
@@ -320,6 +320,12 @@ print(", ".join(removed))
 '
 }
 
+# Whether commit $1 has the migration that made Alembic revision $2.
+knows_revision() {
+  git grep -q -E "revision(: str)?[[:space:]]*=[[:space:]]*['\"]$2['\"]" \
+    "$1" -- backend/alembic/versions
+}
+
 # List the migrations that commit $2 has and $1 has not. Those that cannot be
 # undone also go into $irreversible.
 irreversible=""
@@ -370,6 +376,36 @@ report_settings() {
       )' to '${line#*=}'"
     fi
   done < <(comm -13 <(printf '%s\n' "$old_defaults") <(setting_defaults "$target_commit"))
+}
+
+# Whether the target would start with this .env: a release can refuse what
+# another one allows. Its settings run in the running image, with its own code
+# mounted over the old one, so nothing has to be built.
+check_env_accepted() {
+  local source output accepted=1
+  source="$(mktemp -d)"
+  git archive "$target_commit" backend/app | tar -x -C "$source"
+  # The container's user is another one.
+  chmod -R a+rX "$source"
+  output="$("${compose[@]}" run --rm --no-deps -T -v "${source}/backend/app:/app/app:ro" \
+    api python -c 'import app.core.settings' 2>&1)" || accepted=0
+  rm -rf "$source"
+  [[ "$accepted" == "1" ]] ||
+    problem "${requested_ref} would not start with this .env: $(
+      grep -E 'Error|error' <<<"$output" | tail -n 3
+    )"
+}
+
+# The audit of a release before v0.3.0 needs this key on an https site, whether
+# or not federation is used, and going back to that release runs its audit.
+check_federation_key() {
+  local older="$deployed_commit"
+  [[ "$mode" != "rollback" ]] || older="$target_commit"
+  if [[ "$DEPLOY_BASE_URL" == https://* ]] &&
+     ! grep -q '^FEDERATION_PRIVATE_KEY=.' .env &&
+     ! git grep -q FEDERATION_PRIVATE_KEY "$older" -- backend/scripts/production_audit.py; then
+    problem "Set FEDERATION_PRIVATE_KEY in .env to the output of: openssl rand -hex 32. The final check of ${older:0:12}, the older of the two versions, fails without it, so there would be no way back to it"
+  fi
 }
 
 kb_checksum() {
@@ -799,18 +835,35 @@ if [[ "$mode" == "finalize-schema" ]]; then
   exit 0
 fi
 
-[[ "$original_checkout" == "$deployed_commit" ]] ||
-  fail "Checkout revision does not match the recorded deployment state"
-
 if [[ "$mode" == "recover" ]]; then
+  running_api="$("${compose[@]}" ps -q api)"
+  if [[ -n "$running_api" ]] &&
+     [[ "$(docker inspect --format '{{.Image}}' "$running_api")" == "$deployed_api_image" ]] &&
+     verify_public_readiness 2>/dev/null; then
+    fail "The recorded version is up, so there is nothing to recover"
+  fi
   log "Bringing back the recorded version ${deployed_commit}${deployed_release:+ (${deployed_release})}"
+  log "Database revision: ${current_db_revision}, recorded: ${deployed_db_revision}"
+  migrated=0
+  if ! knows_revision "$deployed_commit" "$current_db_revision"; then
+    migrated=1
+    log "Migrations to undo with the image that ran them:"
+    list_migrations "$deployed_commit" "$(image_revision metaharmonizer-api:latest)"
+    [[ -z "$irreversible" ]] ||
+      fail "These migrations cannot be undone:${irreversible}. Restore the backup taken before the upgrade (docs/upgrading.md), or repair the new version and record it (docs/release-process.md section 5)"
+  fi
+  if [[ "$dry_run" == "1" ]]; then
+    deployment_succeeded=1
+    log "Dry run passed; nothing was changed"
+    exit 0
+  fi
   "${compose[@]}" stop api worker caddy
-  if ! git grep -q -E \
-    "revision(: str)?[[:space:]]*=[[:space:]]*['\"]${current_db_revision}['\"]" \
-    "$deployed_commit" -- backend/alembic/versions; then
-    # A failure from here on leaves the services stopped, as they were.
+  # After a power cut it can still be at the version that was being installed.
+  [[ "$original_checkout" == "$deployed_commit" ]] ||
+    git switch --quiet --detach "$deployed_commit"
+  if [[ "$migrated" == "1" ]]; then
+    # A failure from here on leaves the services stopped.
     schema_migration_started=1
-    log "Undoing the migrations after ${deployed_db_revision} with the image that ran them"
     "${compose[@]}" run --rm --no-deps api alembic downgrade "$deployed_db_revision"
     schema_migration_started=0
   fi
@@ -828,6 +881,8 @@ if [[ "$mode" == "recover" ]]; then
   exit 0
 fi
 
+[[ "$original_checkout" == "$deployed_commit" ]] ||
+  fail "Checkout revision does not match the recorded deployment state"
 [[ "$current_api_image" == "$deployed_api_image" ]] ||
   fail "Running API image does not match the recorded deployment state"
 [[ "$current_worker_image" == "$deployed_api_image" ]] ||
@@ -862,13 +917,13 @@ target_schema_head="$(schema_head "$target_commit")"
 [[ "$target_schema_head" =~ ^[0-9a-f]+$ ]] ||
   fail "Target must have exactly one newest Alembic revision"
 
-if [[ "$mode" == "deploy" && -n "$target_release" ]]; then
+if [[ "$mode" =~ ^(deploy|schema)$ && -n "$target_release" ]]; then
   if [[ -z "$running_release" ]]; then
     problem "The running version is not a release, so docs/upgrading.md cannot say whether it can be upgraded to ${target_release}"
   elif ! upgrade_listed "$running_release" "$target_release"; then
     problem "docs/upgrading.md does not list an upgrade from ${running_release} to ${target_release}"
   fi
-  if [[ "$target_schema_head" != "$current_db_revision" ]]; then
+  if [[ "$mode" == "deploy" && "$target_schema_head" != "$current_db_revision" ]]; then
     # Rehearsed with the upgrade, so nobody has to type the revisions.
     mode="schema"
     expected_schema_from="$current_db_revision"
@@ -895,9 +950,7 @@ if [[ "$mode" =~ ^(deploy|schema)$ ]]; then
       fail "Live database revision does not match the reviewed migration source"
     [[ -n "$migration_changes" ]] ||
       fail "Schema mode requires a reviewed migration-related change"
-    git grep -q -E \
-      "revision(: str)?[[:space:]]*=[[:space:]]*['\"]${expected_schema_to}['\"]" \
-      "$target_commit" -- backend/alembic/versions ||
+    knows_revision "$target_commit" "$expected_schema_to" ||
       fail "Target does not contain the reviewed migration target"
   fi
 else
@@ -905,9 +958,7 @@ else
     fail "Rollback target must be an ancestor of the recorded live revision"
 fi
 
-if git grep -q -E \
-  "revision(: str)?[[:space:]]*=[[:space:]]*['\"]${current_db_revision}['\"]" \
-  "$target_commit" -- backend/alembic/versions; then
+if knows_revision "$target_commit" "$current_db_revision"; then
   [[ -z "$undo_from" ]] ||
     fail "Target knows the live database revision ${current_db_revision}, so there is no migration to undo; leave out the Alembic revisions"
 elif [[ "$mode" != "rollback" ]]; then
@@ -963,6 +1014,9 @@ if [[ "$mode" == "schema" && -n "$irreversible" ]]; then
 elif [[ "$mode" != "rollback" ]]; then
   log "Rollback: possible on this host until another deployment replaces the retained images"
 fi
+
+check_env_accepted
+check_federation_key
 
 if [[ "$dry_run" == "1" ]]; then
   verify_public_readiness ||

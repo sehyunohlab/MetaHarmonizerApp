@@ -9,11 +9,13 @@ repo="$tmp/repo"
 origin="$tmp/origin.git"
 mocks="$tmp/mocks"
 state="$tmp/state"
-mkdir -p "$repo/scripts" "$repo/backend/alembic/versions" "$mocks"
+mkdir -p "$repo/scripts" "$repo/backend/alembic/versions" "$repo/backend/app/core" "$repo/backend/scripts" "$mocks"
 
 cp "$source_root/scripts/deploy_revision.sh" "$repo/scripts/"
 cp "$source_root/scripts/deploy_kb_bundle.sh" "$repo/scripts/"
 printf 'revision = "abc123"\n' >"$repo/backend/alembic/versions/initial.py"
+printf '# allow anything\n' >"$repo/backend/app/core/settings.py"
+printf '# skips federation without FEDERATION_PRIVATE_KEY\n' >"$repo/backend/scripts/production_audit.py"
 printf 'name: test\nservices: {}\n' >"$repo/docker-compose.yml"
 printf 'services: {}\n' >"$repo/docker-compose.prod.yml"
 
@@ -115,6 +117,20 @@ if [[ "$1" == "compose" ]]; then
   fi
   if [[ "$args" == *" up -d "* ]]; then
     read_state latest_api "$MOCK_API_IMAGE" >"$state/running_api"
+    printf 'running\n' >"$state/services"
+    exit 0
+  fi
+  if [[ "$args" == *" stop api worker caddy "* ]]; then
+    printf 'stopped\n' >"$state/services"
+    exit 0
+  fi
+  if [[ "$args" == *" python -c import app.core.settings "* ]]; then
+    # Run by the running image, with the new version's code mounted.
+    source="$(sed -nE 's|.* -v ([^ ]*):/app/app:ro .*|\1|p' <<<"$args")"
+    ! grep -q 'refuse GUESTS' "$source/core/settings.py" || ! grep -q '^GUESTS=true' .env || {
+      printf 'Traceback\npydantic ValidationError: 1 validation error\n  Value error, GUESTS must be false\n'
+      exit 1
+    }
     exit 0
   fi
   exit 0
@@ -185,6 +201,8 @@ if [[ "${!#}" == *"/releases/download/"* ]]; then
   [[ "${MOCK_KB_MISSING:-0}" != "1" ]] || exit 22
   exit 0
 fi
+# The site answers while the API was started last, not stopped.
+[[ "$(cat "${MOCK_DOCKER_STATE:?}/services" 2>/dev/null)" != "stopped" ]] || exit 22
 printf '{"ready":true,"checks":{"postgres":"ok","redis":"ok","ontology_kb":"ok"}}\n'
 EOF
 
@@ -383,6 +401,7 @@ printf '%s\n' "$MOCK_API_IMAGE" >"$MOCK_DOCKER_STATE/running_api"
 printf '%s\n' "$MOCK_WEB_IMAGE" >"$MOCK_DOCKER_STATE/latest_web"
 printf '%s\n' "$migration_commit" >"$MOCK_DOCKER_STATE/served_web_revision"
 git switch --quiet --detach "$migration_commit"
+printf 'running\n' >"$MOCK_DOCKER_STATE/services"
 bash scripts/deploy_revision.sh \
   --finalize-schema "$migration_commit" "$MOCK_DB_REVISION"
 grep -Fxq "commit=$migration_commit" "$state/current.env"
@@ -391,8 +410,9 @@ grep -Fxq "web_revision=$migration_commit" "$state/current.env"
 
 # --- Upgrades between releases ---------------------------------------------
 # An installation of v1.0.0 as the guide builds it: images without a commit
-# label, state never recorded. v1.1.0 adds a migration, changes settings and
-# the knowledge base. v1.2.0 adds a migration that cannot be undone.
+# label, state never recorded. Its audit needs a federation key. v1.1.0 adds a
+# migration, changes settings and the knowledge base. v1.2.0 adds a migration
+# that cannot be undone.
 case_name=""
 check() { case_name="$1"; : >"$MOCK_COMMAND_LOG"; }
 tool() { bash "$source_root/scripts/deploy_revision.sh" "$@" >"$tmp/out" 2>&1; }
@@ -412,8 +432,12 @@ git switch --quiet main
 mkdir -p docs
 printf '| From | To |\n|---|---|\n| v1.0.0 | v1.1.0 |\n| v1.1.0 | v1.2.0 |\n' >docs/upgrading.md
 printf 'KB_BUNDLE_SHA256=%s\nKEPT=old\nDROPPED=1\n' "$kb_a" >.env.example
+git show HEAD:backend/scripts/production_audit.py >"$tmp/audit.py"
+printf '# always runs federation\n' >backend/scripts/production_audit.py
 git add . && git commit --quiet -m "release 1.0.0" && git tag v1.0.0
+cp "$tmp/audit.py" backend/scripts/production_audit.py
 printf 'KB_BUNDLE_SHA256=%s\nKEPT=new # why\n# ADDED=\n' "$kb_b" >.env.example
+printf '# refuse GUESTS\n' >backend/app/core/settings.py
 cat >backend/alembic/versions/add_owner.py <<'EOF'
 revision: str = "aaa111"
 down_revision: str | None = "def456"
@@ -448,7 +472,8 @@ mkdir -p "$MOCK_DOCKER_STATE"
 export MOCK_API_IMAGE="sha256:api-1.0" MOCK_WEB_IMAGE="sha256:web-1.0" MOCK_DB_REVISION="def456"
 export MOCK_UNLABELLED_WEB_IMAGE="$MOCK_WEB_IMAGE"
 printf 'unknown\n' >"$MOCK_DOCKER_STATE/served_web_revision"
-printf 'DROPPED=1\n' >>.env
+printf 'DROPPED=1\nFEDERATION_PRIVATE_KEY=%s\n' "$RANDOM" >>.env
+cp .env "$tmp/good.env"
 
 check "a guide-built installation can be recorded"
 tool --record-current v1.0.0 || die "exit $?"
@@ -456,11 +481,11 @@ recorded "release=v1.0.0"
 recorded "web_revision=unknown"
 
 check "without COMPOSE_FILE nothing runs"
-sed -i.bak '/^COMPOSE_FILE=/d' .env
+sed -i '/^COMPOSE_FILE=/d' .env
 refused v1.1.0
 says "Set COMPOSE_FILE in $repo/.env first"
 never_ran docker
-mv .env.bak .env
+cp "$tmp/good.env" .env
 
 check "the dry run reports what the upgrade changes"
 DEPLOY_DRY_RUN=1 tool v1.1.0 || die "exit $?"
@@ -479,13 +504,19 @@ never_ran "docker tag"
 
 check "the dry run lists every problem at once"
 rm "$DEPLOY_BACKUP_MARKER"
+sed -i '/^FEDERATION_PRIVATE_KEY=/d' .env
+printf 'GUESTS=true\n' >>.env
 MOCK_KB_MISSING=1 MOCK_FREE_GB=20 DEPLOY_DRY_RUN=1 refused v1.2.0
+cp "$tmp/good.env" .env
+says "PROBLEM: v1.2.0 would not start with this .env"
+says "GUESTS must be false"
+says "PROBLEM: Set FEDERATION_PRIVATE_KEY in .env"
 says "PROBLEM: docs/upgrading.md does not list an upgrade from v1.0.0 to v1.2.0"
 says "merge_names.py (the original names are gone)"
 says "PROBLEM: Knowledge base bbbbbbbbbbbb cannot be downloaded from GitHub"
 says "PROBLEM: No successful backup is on record"
 says "PROBLEM: Not enough free disk space"
-says "5 problem(s) to solve before this deployment"
+says "7 problem(s) to solve before this deployment"
 touch -d '3 days ago' "$DEPLOY_BACKUP_MARKER"
 DEPLOY_DRY_RUN=1 refused v1.1.0
 says "PROBLEM: The last successful backup is 72 hours old"
@@ -494,6 +525,20 @@ touch "$DEPLOY_BACKUP_MARKER"
 check "an unlisted upgrade stops before it changes anything"
 refused v1.2.0
 says "does not list an upgrade from v1.0.0 to v1.2.0"
+refused --schema v1.2.0 def456 bbb222
+says "does not list an upgrade from v1.0.0 to v1.2.0"
+refused --recover
+says "there is nothing to recover"
+never_ran "compose stop"
+
+check "a setting that would fail the upgrade stops it while the site is up"
+printf 'GUESTS=true\n' >>.env
+refused v1.1.0
+says "v1.1.0 would not start with this .env"
+sed -i -e '/^GUESTS=/d' -e '/^FEDERATION_PRIVATE_KEY=/d' .env
+refused v1.1.0
+says "Set FEDERATION_PRIVATE_KEY in .env"
+cp "$tmp/good.env" .env
 never_ran "compose stop"
 
 check "an upgrade that fails after its migration can be recovered from"
@@ -505,6 +550,8 @@ says "run this tool with --recover"
 grep -Fxq "aaa111" "$MOCK_DOCKER_STATE/db_revision" || die "the migration did not run"
 cp "$state/current.env" "$tmp/recorded.env"
 : >"$MOCK_COMMAND_LOG"
+DEPLOY_DRY_RUN=1 tool --recover || die "exit $?"
+never_ran "alembic downgrade"
 tool --recover || die "exit $?"
 ran "alembic downgrade def456"
 [[ "$(grep -A1 'alembic downgrade def456' "$MOCK_COMMAND_LOG" | tail -n 1)" == "migration run by sha256:api-1.1" ]] ||
@@ -512,6 +559,15 @@ ran "alembic downgrade def456"
 grep -Fxq "sha256:api-1.0" "$MOCK_DOCKER_STATE/running_api" || die "v1.0.0 is not running"
 grep -Fxq "unknown" "$MOCK_DOCKER_STATE/served_web_revision" || die "v1.0.0's web files are not served"
 cmp -s "$state/current.env" "$tmp/recorded.env" || die "the record changed"
+
+check "a power cut during an upgrade can be recovered from"
+MOCK_AUDIT_FAIL=1 refused v1.1.0
+git switch --quiet --detach v1.1.0
+printf 'running\n' >"$MOCK_DOCKER_STATE/services"
+tool --recover || die "exit $?"
+[[ "$(git rev-parse HEAD)" == "$(git rev-parse v1.0.0)" ]] || die "the checkout is not at v1.0.0"
+grep -Fxq "def456" "$MOCK_DOCKER_STATE/db_revision" || die "the migration was not undone"
+grep -Fxq "sha256:api-1.0" "$MOCK_DOCKER_STATE/running_api" || die "v1.0.0 is not running"
 
 check "a listed upgrade runs its migration and stays on its tag"
 tool v1.1.0 || die "exit $?"
@@ -528,6 +584,10 @@ refused --rollback v1.0.0
 says "add_owner.py: undoing it removes column runs.owner"
 says "run: --rollback v1.0.0 aaa111 def456"
 refused --rollback v1.0.0 aaa111 abc123
+sed -i '/^FEDERATION_PRIVATE_KEY=/d' .env
+refused --rollback v1.0.0 aaa111 def456
+says "Set FEDERATION_PRIVATE_KEY in .env"
+cp "$tmp/good.env" .env
 never_ran "compose stop"
 
 check "a rollback undoes the migration with the newer image"
@@ -549,7 +609,14 @@ refused v1.2.0
 says "merge_names.py (the original names are gone)"
 says "Set DEPLOY_ACCEPT_NO_ROLLBACK=1 to accept that"
 never_ran "compose stop"
-MOCK_IMAGE_REVISION="$(git rev-parse v1.2.0)" DEPLOY_ACCEPT_NO_ROLLBACK=1 tool v1.2.0 || die "exit $?"
+MOCK_IMAGE_REVISION="$(git rev-parse v1.2.0)"
+MOCK_AUDIT_FAIL=1 DEPLOY_ACCEPT_NO_ROLLBACK=1 refused v1.2.0
+refused --recover
+says "These migrations cannot be undone: merge_names.py"
+never_ran "alembic downgrade"
+git switch --quiet --detach v1.2.0
+printf 'running\n' >"$MOCK_DOCKER_STATE/services"
+tool --finalize-schema v1.2.0 bbb222 || die "exit $?"
 recorded "release=v1.2.0"
 refused --rollback v1.1.0 bbb222 aaa111
 says "No way back to v1.1.0 by rollback"
