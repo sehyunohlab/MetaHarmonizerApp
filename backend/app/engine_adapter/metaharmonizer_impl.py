@@ -54,13 +54,25 @@ def _ensure_upstream_data_dir() -> None:
         os.environ["METAHARMONIZER_DATA_DIR"] = str(backend_data)
 
 
+def _engine_logger(*_args: Any, **_kwargs: Any) -> logging.Logger:
+    """The logger every engine class gets. The engine's own writes uploaded column
+    names and values, to the console and to ``out.log``; this one passes on only
+    its errors."""
+    log = logging.getLogger("app.engine")
+    log.setLevel(logging.ERROR)
+    return log
+
+
 def _require_pkg():
     try:
         _ensure_upstream_data_dir()
         import metaharmonizer  # noqa: F401  ← the one allowed import
-        return metaharmonizer
     except ImportError as exc:  # pragma: no cover — environment-dependent
         raise RuntimeError(_INSTALL_HINT) from exc
+    from metaharmonizer.custom_logger.custom_logger import CustomLogger
+
+    CustomLogger.custlogger = _engine_logger
+    return metaharmonizer
 
 
 class MetaHarmonizerAdapter:
@@ -373,6 +385,8 @@ class MetaHarmonizerAdapter:
                 schema_version_path=schema_version_path,
                 nci_offline=effective_offline,
             )
+            # Each run also saves its result, which would outlive the study.
+            engine.output_file = os.devnull
             raw = engine.run_schema_mapping()
         # Persist new NCI EVS lookups so later studies reuse them (skipped when
         # offline since no remote calls were made).
