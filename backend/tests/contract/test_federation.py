@@ -8,6 +8,7 @@ is down.
 
 from __future__ import annotations
 
+import secrets
 import uuid
 
 import httpx
@@ -16,7 +17,9 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.db.session as db_session
+from app.core.settings import settings
 from app.db.models import AuditEvent, LearnedDecision, Mapping, OntologyMapping, Study, User
+from scripts import production_audit
 
 pytestmark = pytest.mark.asyncio
 
@@ -269,3 +272,39 @@ async def test_newer_bundle_restages_records_not_yet_approved(fed_app):
         assert r.status_code == 200
         # Records already approved from this peer are not staged again.
         assert (await _import_fresh_export(client))["mapping_count"] == 0
+
+
+async def _deploy_check(client, monkeypatch) -> production_audit.AuditReport:
+    monkeypatch.setattr(production_audit, "SessionLocal", db_session.SessionLocal)
+    async with db_session.SessionLocal() as s:
+        admin_id = await s.scalar(sa.select(User.id).where(User.role == "admin"))
+    report = production_audit.AuditReport()
+    await production_audit.audit_federation(client, {}, admin_id, admin_id, report)
+    return report
+
+
+async def test_federation_is_optional_on_an_https_site(fed_app, monkeypatch):
+    app, _study_id = fed_app
+    monkeypatch.setattr(settings, "app_base_url", "https://harmonizer.example.org")
+    monkeypatch.setattr(settings, "federation_private_key", None)
+    bundle = {"payload": {"source_instance": "peer-a"}, "signature": "00"}
+    async with _client(app) as client:
+        answers = [
+            await client.get("/api/v1/federation/public-key"),
+            await client.get("/api/v1/federation/export"),
+            await client.post("/api/v1/federation/import", json=bundle),
+        ]
+        report = await _deploy_check(client, monkeypatch)
+    for answer in answers:
+        assert answer.status_code == 409
+        assert "FEDERATION_PRIVATE_KEY" in answer.json()["error"]["message"]
+    assert (len(report.passed), len(report.skipped)) == (0, 1)
+
+
+async def test_deploy_check_covers_federation_when_it_has_a_key(fed_app, monkeypatch):
+    app, _study_id = fed_app
+    monkeypatch.setattr(settings, "app_base_url", "https://harmonizer.example.org")
+    monkeypatch.setattr(settings, "federation_private_key", secrets.token_hex(32))
+    async with _client(app) as client:
+        report = await _deploy_check(client, monkeypatch)
+    assert (len(report.passed), len(report.skipped)) == (1, 0)

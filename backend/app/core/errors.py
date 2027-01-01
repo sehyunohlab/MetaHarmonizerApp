@@ -29,6 +29,13 @@ class ConflictError(AppError):
     status_code = 409
 
 
+class NotConfiguredError(AppError):
+    """An optional feature that this deployment has not been set up for."""
+
+    code = "NOT_CONFIGURED"
+    status_code = 409
+
+
 class NotFoundError(AppError):
     code = "NOT_FOUND"
     status_code = 404

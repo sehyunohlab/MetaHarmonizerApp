@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 
+from app.core.errors import NotConfiguredError
 from app.core.settings import settings
 
 BUNDLE_VERSION = 1
@@ -59,9 +60,10 @@ def _private_key() -> Ed25519PrivateKey:
         seed = bytes.fromhex(hex_seed.strip())
     else:
         if settings.is_production_like:
-            raise RuntimeError(
-                "FEDERATION_PRIVATE_KEY is not set. Federation requires a real "
-                "Ed25519 key in production — the derived dev key is guessable."
+            # The derived key is guessable, so a peer could forge our signature.
+            raise NotConfiguredError(
+                "Federation is not set up on this server: its operator has to set "
+                "FEDERATION_PRIVATE_KEY first."
             )
         seed = hashlib.sha256(
             f"mh-fed-dev::{settings.federation_instance_id}".encode()
