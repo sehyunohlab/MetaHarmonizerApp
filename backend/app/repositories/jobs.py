@@ -16,8 +16,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import JobFailure, JobRun
 
 
-async def create_job(db: AsyncSession, *, study_id: str, kind: str) -> JobRun:
-    job = JobRun(study_id=study_id, kind=kind, state="queued", attempt=0)
+async def create_job(
+    db: AsyncSession, *, study_id: str, kind: str, owner_id: int | None = None
+) -> JobRun:
+    job = JobRun(study_id=study_id, owner_id=owner_id, kind=kind, state="queued", attempt=0)
     db.add(job)
     await db.flush()
     return job

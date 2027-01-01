@@ -382,7 +382,9 @@ async def _submit_harmonize(
         )
         await studies_repo.update_status(db_session, study_id, "queued")
         # Record the job (inline thread in dev, arq workers in prod).
-        job = await jobs_repo.create_job(db_session, study_id=study_id, kind="harmonize")
+        job = await jobs_repo.create_job(
+            db_session, study_id=study_id, kind="harmonize", owner_id=owner_id
+        )
         await db_session.commit()
     except IntegrityError:
         # Lost a race with a concurrent identical submit — the active-dedup index
