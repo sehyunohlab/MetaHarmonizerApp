@@ -213,9 +213,10 @@ services:
   # starting the ontology worker. Opt-in via the `kb` profile:
   #   docker compose --profile kb run --rm kb-import
   # Place the bundle at ./kb/<KB_ARCHIVE> on the host (default
-  # kb_offline_bundle.tar.gz, produced by `python -m scripts.package_kb`). The
-  # bundle carries the engine KB *and* the corpus CSVs the ontology engine loads
-  # at runtime, so a fresh instance never re-downloads ontologies from NCI/OLS.
+  # kb_offline_bundle.tar.gz, produced by `python -m scripts.package_kb`), with
+  # its checksum as KB_BUNDLE_SHA256 in .env. The bundle carries the engine KB
+  # *and* the corpus CSVs the ontology engine loads at runtime, so a fresh
+  # instance never re-downloads ontologies from NCI/OLS.
   kb-import:
     image: metaharmonizer-api
     profiles: ["kb"]
@@ -224,9 +225,10 @@ services:
       # read it (/app/data/corpus), not the engine's default (~/.metaharmonizer).
       METAHARMONIZER_DATA_DIR: /app/data
       HOME: /home/app
-      # Auto-download the bundle when it isn't provided locally at ./kb. Publish
-      # it once (python -m scripts.package_kb) and set KB_BUNDLE_URL in .env; the
-      # command below fetches it to a writable path, then seeds the volumes.
+      # Auto-download the bundle when it isn't provided locally at ./kb, from the
+      # release named after KB_BUNDLE_SHA256 or, for your own build, from
+      # KB_BUNDLE_URL; the command below fetches it to a writable path, then
+      # seeds the volumes.
       KB_BUNDLE_URL: "${KB_BUNDLE_URL:-}"
       KB_BUNDLE_SHA256: "${KB_BUNDLE_SHA256:-}"
     volumes:
@@ -234,7 +236,7 @@ services:
       - hf_cache:/home/app/.cache/huggingface   # seed the schema model into the shared HF cache
       - corpus_data:/app/data/corpus       # seed the corpus into the shared volume api/worker read
       - ./kb:/kb:ro
-    # Use ./kb/<archive> if it's mounted there, otherwise download from KB_BUNDLE_URL.
+    # Use ./kb/<archive> if it's mounted there, otherwise download it.
     command: ["sh", "-c", "F=/kb/${KB_ARCHIVE:-kb_offline_bundle.tar.gz}; if [ -f \"$$F\" ]; then python -m scripts.seed_kb \"$$F\" --force; else python -m scripts.seed_kb /tmp/kb_offline_bundle.tar.gz --force; fi && python -m scripts.kb_probe"]
     depends_on:
       volume-init:

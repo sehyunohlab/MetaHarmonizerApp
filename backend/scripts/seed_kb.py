@@ -98,6 +98,19 @@ def _install_tree(src_root: Path, dst_root: Path, force: bool, *, label: str) ->
         print(f"[seed] {label}: already present at {dst_root} (use --force to overwrite)")
 
 
+_RELEASES = "https://github.com/sehyunohlab/MetaHarmonizerApp/releases/download"
+
+
+def _bundle_url(url: str | None, sha256: str | None) -> str | None:
+    """Where to download the bundle: the release named after its checksum, which
+    every published bundle has, unless ``url`` names another place. One of our
+    own releases in ``url`` is from an older ``.env``: ``kb-latest`` moves on to
+    newer bundles, and ``kb-<checksum>`` stays at the bundle before this one."""
+    if sha256 and (not url or url.startswith(f"{_RELEASES}/kb-")):
+        return f"{_RELEASES}/kb-{sha256.strip().lower()[:12]}/kb_offline_bundle.tar.gz"
+    return url
+
+
 _PART_NAME = re.compile(r"^[A-Za-z0-9._-]+\.part\d{2}$")
 
 
@@ -254,7 +267,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--url",
         default=os.getenv("KB_BUNDLE_URL"),
-        help="Download the bundle from this URL when the local file is missing (default: $KB_BUNDLE_URL).",
+        help="Download the bundle from this URL when the local file is missing "
+        "(default: $KB_BUNDLE_URL, else the release named after the checksum).",
     )
     parser.add_argument(
         "--sha256",
@@ -280,14 +294,17 @@ def main(argv: list[str] | None = None) -> int:
         bundle = Path(bundle_arg)
 
     if not bundle.exists():
+        url = _bundle_url(url, args.sha256)
         if url:
             _download(url, bundle, sha256=args.sha256)
         else:
             print(
-                f"[seed] bundle not found and no --url / $KB_BUNDLE_URL to download it: {bundle}",
+                "[seed] bundle not found, and neither $KB_BUNDLE_SHA256 nor $KB_BUNDLE_URL "
+                f"says where to download it: {bundle}",
                 file=sys.stderr,
             )
             return 1
+
     return seed(bundle, force=args.force, allow_incomplete=args.allow_incomplete)
 
 

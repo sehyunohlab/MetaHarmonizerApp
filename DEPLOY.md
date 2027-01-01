@@ -191,14 +191,15 @@ the host and allow inbound TCP 80/443.
 ### Automatic KB rollout
 
 After the hosted KB refresh passes its superset and accuracy gates, it publishes
-the bundle to `kb-latest` in parts under GitHub's 2 GiB asset limit
+the bundle in a release of its own, `kb-<first 12 characters of its checksum>`,
+in parts under GitHub's 2 GiB asset limit
 (`kb_offline_bundle.tar.gz.part00`, `.part01`, …, listed in order by
 `kb_offline_bundle.tar.gz.parts`) with `kb_offline_bundle.sha256`, the whole
 bundle's checksum, and opens a PR that bumps `KB_BUNDLE_SHA256` in
 `.env.example`. The importer and the rollout below join the parts and verify the
 joined bundle against `KB_BUNDLE_SHA256`; a release with a single
 `kb_offline_bundle.tar.gz` still works.
-Production can poll that release hourly without storing an SSH key in GitHub:
+Production can look for a new bundle hourly without storing an SSH key in GitHub:
 
 ```bash
 sudo cp deploy/systemd/metaharmonizer-kb-update.* /etc/systemd/system/
@@ -209,14 +210,14 @@ systemctl list-timers metaharmonizer-kb-update.timer
 
 The updater installs only the bundle whose checksum is merged on `main`: it
 fetches `origin/main` and reads `KB_BUNDLE_SHA256` from its `.env.example`, never
-the checksum published next to the bundle. A newer `kb-latest`, such as a
+the checksum published next to the bundle. A newer bundle, such as a
 refresh whose checksum PR is still open, is ignored until that PR is merged; the
 refresh then reaches production within the hour. A maintainer opening that PR
 confirms it and it merges itself once the checks pass
 ([release process](docs/release-process.md#automation-pull-requests)), so
-review it as a production KB release before opening it. If the merged checksum
-is not installed yet and
-`kb-latest` holds a different one, the run fails without downloading or
+review it as a production KB release before opening it. If the release that
+checksum names is missing or holds another bundle, the run fails without
+downloading or
 changing anything. Otherwise the updater verifies the bundle against that
 value, seeds SHA-specific staging volumes, runs an offline KB probe, switches
 API/worker to those volumes, waits for health, verifies the current ontology

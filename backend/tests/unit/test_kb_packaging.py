@@ -158,6 +158,34 @@ def test_download_refuses_a_parts_list_naming_other_files(release, tmp_path) -> 
         seed_kb._download(f"{base}/kb_offline_bundle.tar.gz", tmp_path / "out.tar.gz")
 
 
+_RELEASES = "https://github.com/sehyunohlab/MetaHarmonizerApp/releases/download"
+_LATEST = f"{_RELEASES}/kb-latest/kb_offline_bundle.tar.gz"
+_PINNED = f"{_RELEASES}/kb-abababababab/kb_offline_bundle.tar.gz"
+_OLDER = f"{_RELEASES}/kb-121212121212/kb_offline_bundle.tar.gz"
+
+
+@pytest.mark.parametrize(
+    ("url", "sha256", "source"),
+    [
+        ("", "AB" * 32, _PINNED),
+        (_LATEST, "ab" * 32, _PINNED),  # what .env said before bundles had their own releases
+        (_OLDER, "ab" * 32, _PINNED),  # an upgrade changed only the checksum
+        (_LATEST, "", _LATEST),
+        ("https://mirror.example.org/kb.tar.gz", "ab" * 32, "https://mirror.example.org/kb.tar.gz"),
+    ],
+)
+def test_import_downloads_the_bundle_its_checksum_names(url, sha256, source, tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("KB_BUNDLE_URL", url)
+    monkeypatch.setenv("KB_BUNDLE_SHA256", sha256)
+    downloads = []
+    monkeypatch.setattr(seed_kb, "_download", lambda url, _dest, *, sha256: downloads.append((url, sha256)))
+    monkeypatch.setattr(seed_kb, "seed", lambda *_args, **_kwargs: 0)
+
+    assert seed_kb.main([str(tmp_path / "missing.tar.gz")]) == 0
+
+    assert downloads == [(source, sha256)]
+
+
 def test_package_dereferences_hf_snapshot_symlinks_and_skips_blobs(
     tmp_path, monkeypatch
 ) -> None:

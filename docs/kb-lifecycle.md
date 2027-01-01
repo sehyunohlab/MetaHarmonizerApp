@@ -47,7 +47,7 @@ flowchart LR
   NCI["NCI EVSREST"] --> B & F & M
   OLS["OLS4 / EBI"] --> B & F & M
   HF["HuggingFace models"] --> B
-  P --> REL["kb-latest Release assets\n(bundle parts + parts list + sha256)"]
+  P --> REL["Releases kb-(checksum) and kb-latest\n(bundle parts + parts list + sha256)"]
   P --> PR["PR: bump KB_BUNDLE_SHA256"]
 ```
 
@@ -56,11 +56,18 @@ flowchart LR
   synonym enrichment — base corpora fetch key-free). A unit's fetch is retried,
   since NCI EVSREST and OLS4 fail transiently.
 - **Tar / compress** via `package_kb` → `kb/kb_offline_bundle.tar.gz`.
-- **Upload** to the `kb-latest` GitHub Release in parts under the 2 GiB asset
-  limit (`kb_offline_bundle.tar.gz.part00`, …, listed in order by
-  `kb_offline_bundle.tar.gz.parts`) with `kb_offline_bundle.sha256`, the whole
-  bundle's checksum (`gh release upload --clobber`; the previous publication's
-  leftover assets are deleted). A PR then bumps `KB_BUNDLE_SHA256` on top of the
+- **Publish** (`scripts/publish_kb_release.sh`) as GitHub Release assets, in
+  parts under the 2 GiB asset limit (`kb_offline_bundle.tar.gz.part00`, …,
+  listed in order by `kb_offline_bundle.tar.gz.parts`) with
+  `kb_offline_bundle.sha256`, the whole bundle's checksum. Every bundle goes
+  into two releases:
+  - `kb-<first 12 characters of the checksum>` is the bundle's own and never
+    changes again, so every version of the app can install the bundle it pins.
+    Don't delete one: the versions that pin it could no longer be installed.
+  - `kb-latest` always holds the newest bundle. The next refresh builds on it,
+    and deployed tools from before bundles had their own releases install it.
+
+  A PR then bumps `KB_BUNDLE_SHA256` on top of the
   latest `main`; if `main` changed `.env.example` near that line since the run
   started, the run fails and names the checksum to pin on `main` by hand. Production
   installs the new bundle only after that PR is merged: its hourly updater takes
@@ -105,7 +112,7 @@ maintainers (see [release process](release-process.md#2-open-and-review-a-pull-r
 ## Consume (every instance, local or prod)
 
 ```
-docker compose --profile kb run --rm kb-import   # download from KB_BUNDLE_URL + verify sha256 + seed volumes
+docker compose --profile kb run --rm kb-import   # download the bundle KB_BUNDLE_SHA256 names + verify it + seed volumes
 docker compose up --build                        # api/worker load the KB + models offline (HF_HUB_OFFLINE=1)
 ```
 

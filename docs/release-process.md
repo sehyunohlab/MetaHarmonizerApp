@@ -117,7 +117,8 @@ engine only after the merged commit is deployed as application code.
 ### Knowledge-base releases
 
 The KB has a separate automated lifecycle. A scheduled or manually triggered
-workflow builds and benchmarks a candidate bundle, publishes `kb-latest`, and
+workflow builds and benchmarks a candidate bundle, publishes it in a release of
+its own and in `kb-latest`, and
 opens its checksum update. It also runs after an engine upgrade or a
 target-schema dictionary change merges, if that changed what the KB is built
 from. Production installs a refreshed bundle only after its checksum update is

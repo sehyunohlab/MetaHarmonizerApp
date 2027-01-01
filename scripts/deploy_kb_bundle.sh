@@ -5,8 +5,6 @@ repo_root=${KB_DEPLOY_REPO_ROOT:-$(git rev-parse --show-toplevel)}
 cd "$repo_root"
 
 compose=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
-bundle_url=${KB_DEPLOY_BUNDLE_URL:-https://github.com/sehyunohlab/MetaHarmonizerApp/releases/download/kb-latest/kb_offline_bundle.tar.gz}
-checksum_url=${KB_DEPLOY_CHECKSUM_URL:-https://github.com/sehyunohlab/MetaHarmonizerApp/releases/download/kb-latest/kb_offline_bundle.sha256}
 state_dir=${KB_DEPLOY_STATE_DIR:-${HOME}/.local/state/metaharmonizer/kb-deploy}
 failed_marker="$state_dir/failed.sha256"
 lock_file=${KB_DEPLOY_LOCK_FILE:-/tmp/metaharmonizer-deploy.lock}
@@ -20,13 +18,17 @@ tmp=$(mktemp -d)
 cleanup() { rm -rf "$tmp"; }
 trap cleanup EXIT
 
-# Install only the checksum reviewed and merged on main: whoever can replace
-# kb-latest's assets also controls the checksum published next to them.
+# Install only the checksum reviewed and merged on main: whoever can replace a
+# release's assets also controls the checksum published next to them.
 git fetch --quiet origin main
 target_sha=$(git show origin/main:.env.example | sed -nE 's/^KB_BUNDLE_SHA256=([0-9a-fA-F]{64}).*/\1/p' | tail -1)
 [[ "$target_sha" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "No valid KB_BUNDLE_SHA256 in origin/main:.env.example." >&2; exit 1; }
 target_sha=${target_sha,,}
 short_sha=${target_sha:0:12}
+# Every bundle has its own release, named after its checksum
+# (scripts/publish_kb_release.sh), so the pin also says where to download it.
+bundle_url=${KB_DEPLOY_BUNDLE_URL:-https://github.com/sehyunohlab/MetaHarmonizerApp/releases/download/kb-$short_sha/kb_offline_bundle.tar.gz}
+checksum_url=${KB_DEPLOY_CHECKSUM_URL:-${bundle_url%/*}/kb_offline_bundle.sha256}
 
 current_sha=$(sed -nE 's/^KB_BUNDLE_SHA256=([0-9a-fA-F]{64}).*/\1/p' .env | tail -1 | tr 'A-F' 'a-f')
 if [[ "$current_sha" == "$target_sha" && "${KB_DEPLOY_FORCE:-0}" != "1" ]]; then
@@ -37,12 +39,14 @@ if [[ -f "$failed_marker" && "$(<"$failed_marker")" == "$target_sha" && "${KB_DE
   echo "KB bundle $target_sha already failed validation; it is not downloaded again until main pins another one (KB_DEPLOY_FORCE=1 retries it)." >&2
   exit 1
 fi
-# Skip the large download while kb-latest holds another bundle, such as a
-# refresh whose checksum PR is not merged yet.
-curl -fsSL --retry 5 --retry-delay 2 "$checksum_url" -o "$tmp/bundle.sha256"
+# Skip the large download when the bundle isn't there, or is another one.
+if ! curl -fsSL --retry 5 --retry-delay 2 "$checksum_url" -o "$tmp/bundle.sha256"; then
+  echo "The KB bundle merged on main ($target_sha) is not available at ${bundle_url%/*}; nothing changed." >&2
+  exit 1
+fi
 published_sha=$(awk 'NF {print tolower($1); exit}' "$tmp/bundle.sha256")
 if [[ "$published_sha" != "$target_sha" ]]; then
-  echo "kb-latest holds ${published_sha:-no checksum}, not the KB_BUNDLE_SHA256 merged on main ($target_sha); nothing changed." >&2
+  echo "${bundle_url%/*} holds ${published_sha:-no checksum}, not the KB_BUNDLE_SHA256 merged on main ($target_sha); nothing changed." >&2
   exit 1
 fi
 if [[ "${KB_DEPLOY_DRY_RUN:-0}" == "1" ]]; then
@@ -77,9 +81,11 @@ cp .env "$stage_env"
 write_deploy_env() {
   local file=$1 sha=$2 engine=$3 corpus=$4 hf=$5 replacement
   replacement=$(mktemp "$(dirname "$file")/.env.XXXXXX")
-  sed -E '/^(KB_BUNDLE_SHA256|ENGINE_CACHE_VOLUME|CORPUS_DATA_VOLUME|HF_CACHE_VOLUME)=/d' "$file" > "$replacement"
-  printf 'KB_BUNDLE_SHA256=%s\nENGINE_CACHE_VOLUME=%s\nCORPUS_DATA_VOLUME=%s\nHF_CACHE_VOLUME=%s\n' \
-    "$sha" "$engine" "$corpus" "$hf" >> "$replacement"
+  # Unlike sed, awk ends a last line without a newline, so what follows is not
+  # appended to its value.
+  awk '!/^(KB_BUNDLE_URL|KB_BUNDLE_SHA256|ENGINE_CACHE_VOLUME|CORPUS_DATA_VOLUME|HF_CACHE_VOLUME)=/' "$file" > "$replacement"
+  printf 'KB_BUNDLE_URL=%s\nKB_BUNDLE_SHA256=%s\nENGINE_CACHE_VOLUME=%s\nCORPUS_DATA_VOLUME=%s\nHF_CACHE_VOLUME=%s\n' \
+    "$bundle_url" "$sha" "$engine" "$corpus" "$hf" >> "$replacement"
   chmod 600 "$replacement"
   mv "$replacement" "$file"
 }

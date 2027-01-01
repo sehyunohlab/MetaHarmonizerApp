@@ -1,14 +1,15 @@
 name: Knowledge Base Refresh
 
 # Rebuilds the offline KB + embedding-model bundle from the *current* source
-# ontologies and republishes it as the `kb-latest` release asset. The engine KB
-# is a point-in-time snapshot; run this occasionally to pick up newer
+# ontologies and publishes it in a release of its own, kb-<first 12 characters
+# of its sha256>, and in `kb-latest` (scripts/publish_kb_release.sh). The engine
+# KB is a point-in-time snapshot; run this occasionally to pick up newer
 # NCIt / UBERON / GO / CL terms.
 #
 # Base corpora fetch key-free (NCIt via EVSREST, UBERON via OLS4). Set the
 # optional `UMLS_API_KEY` repo secret to add synonym enrichment.
 #
-# Republishing changes the bundle's sha256, so the job opens a PR bumping
+# A new bundle has a new sha256, so the job opens a PR bumping
 # KB_BUNDLE_SHA256 in .env.example. Production installs the bundle only once
 # that PR is merged (scripts/deploy_kb_bundle.sh reads the pin from main).
 # When GitHub won't let Actions open PRs, it opens an issue whose link opens
@@ -562,27 +563,12 @@ jobs:
           compression-level: 0
           retention-days: 7
 
-      - name: Republish to the kb-latest release (in parts under 2 GiB)
+      - name: Publish in the bundle's own release and in kb-latest
         if: ${{ !inputs.dry_run }}
-        working-directory: kb
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          split -b 1900m -d -a 2 kb_offline_bundle.tar.gz kb_offline_bundle.tar.gz.part
-          ls kb_offline_bundle.tar.gz.part?? > kb_offline_bundle.tar.gz.parts
-          gh release upload kb-latest kb_offline_bundle.tar.gz.part?? --clobber
-          gh release upload kb-latest kb_offline_bundle.tar.gz.parts kb_offline_bundle.sha256 --clobber
-          # Drop the previous publication's leftovers: the whole bundle (now in
-          # parts) and parts beyond the new count.
-          gh release view kb-latest --json assets --jq '.assets[].name' | while read -r name; do
-            case "$name" in
-              kb_offline_bundle.tar.gz)
-                gh release delete-asset kb-latest "$name" --yes ;;
-              kb_offline_bundle.tar.gz.part[0-9][0-9])
-                grep -qxF "$name" kb_offline_bundle.tar.gz.parts || gh release delete-asset kb-latest "$name" --yes ;;
-            esac
-          done
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash scripts/publish_kb_release.sh kb "$RUN_URL"
 
       - name: Mint the automation App token
         id: app
@@ -616,12 +602,12 @@ jobs:
           # files differ from main's, so move the commit onto main as it is now.
           git fetch --no-tags origin main
           if ! git rebase --onto FETCH_HEAD HEAD~1; then
-            echo "::error::main changed .env.example near the KB_BUNDLE_SHA256 line since this run started. kb-latest is already republished: pin ${SHA} on main by hand."
+            echo "::error::main changed .env.example near the KB_BUNDLE_SHA256 line since this run started. The bundle is already published: pin ${SHA} on main by hand."
             git rebase --abort
             exit 1
           fi
           git push --force -u origin "$BR"
-          echo "[This KB refresh]($RUN_URL) republished \`kb-latest\`. New sha256: \`${SHA}\`. Merging this PR rolls the bundle out: production installs only the bundle pinned on main, within the hour." > "$RUNNER_TEMP/pr_body.md"
+          echo "[This KB refresh]($RUN_URL) published a new bundle as [kb-${SHA:0:12}]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/kb-${SHA:0:12}) and in \`kb-latest\`. New sha256: \`${SHA}\`. Merging this PR rolls the bundle out: production installs only the bundle pinned on main, within the hour." > "$RUNNER_TEMP/pr_body.md"
           cat > "$RUNNER_TEMP/confirm_note.md" <<'EOF'
           Opening the pull request confirms the new knowledge base: it merges itself when the required checks pass. After it merges, production switches to the new knowledge base within about an hour, with no deploy. If the new bundle fails its checks on the server, production keeps the current one.
           EOF
