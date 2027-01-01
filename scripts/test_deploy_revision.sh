@@ -70,7 +70,13 @@ if [[ "$1" == "compose" ]]; then
     exit 0
   fi
   if [[ "$args" == *" exec -T api alembic current "* ]]; then
-    printf '%s (head)\n' "$MOCK_DB_REVISION"
+    printf '%s (head)\n' "$(read_state db_revision "$MOCK_DB_REVISION")"
+    exit 0
+  fi
+  if [[ "$args" == *" alembic upgrade "* || "$args" == *" alembic downgrade "* ]]; then
+    printf 'migration run by %s\n' "$(read_state latest_api "$MOCK_API_IMAGE")" \
+      >>"$MOCK_COMMAND_LOG"
+    [[ "${!#}" == "head" ]] || printf '%s\n' "${!#}" >"$state/db_revision"
     exit 0
   fi
   if [[ "$args" == *" scripts.production_audit "* ]]; then
@@ -96,6 +102,8 @@ if [[ "$1" == "compose" ]]; then
     latest_web="$(read_state latest_web "$MOCK_WEB_IMAGE")"
     if [[ "$latest_web" == "${MOCK_LEGACY_WEB_IMAGE:-}" ]]; then
       : >"$state/served_web_revision"
+    elif [[ "$latest_web" == "${MOCK_UNLABELLED_WEB_IMAGE:-}" ]]; then
+      printf 'unknown\n' >"$state/served_web_revision"
     else
       printf '%s\n' "$MOCK_IMAGE_REVISION" >"$state/served_web_revision"
     fi
@@ -126,6 +134,11 @@ if [[ "$1" == "image" && "$2" == "inspect" ]]; then
     reference="${!#}"
     resolve_image web "$reference"
   fi
+  exit 0
+fi
+
+if [[ "$1" == "info" ]]; then
+  printf '/var/lib/docker\n'
   exit 0
 fi
 
@@ -163,12 +176,18 @@ EOF
 
 cat >"$mocks/curl" <<'EOF'
 #!/usr/bin/env bash
+if [[ "${!#}" == *"/releases/download/"* ]]; then
+  printf 'curl %s\n' "${!#}" >>"${MOCK_COMMAND_LOG:?}"
+  [[ "${MOCK_KB_MISSING:-0}" != "1" ]] || exit 22
+  exit 0
+fi
 printf '{"ready":true,"checks":{"postgres":"ok","redis":"ok","ontology_kb":"ok"}}\n'
 EOF
 
-cat >"$mocks/python3" <<'EOF'
+cat >"$mocks/df" <<'EOF'
 #!/usr/bin/env bash
-grep -q '"ready":true'
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n'
+printf '/dev/root 200000000 0 %s 50%% /\n' "$((${MOCK_FREE_GB:-100} * 1024 * 1024))"
 EOF
 
 cat >"$mocks/sudo" <<'EOF'
@@ -208,9 +227,15 @@ export MOCK_BUILT_API_IMAGE="sha256:api-built"
 export MOCK_BUILT_WEB_IMAGE="sha256:web-built"
 export DEPLOY_BASE_URL="https://example.test"
 export DEPLOY_STATE_DIR="$state"
+export DEPLOY_BACKUP_MARKER="$tmp/last-backup"
 mkdir -p "$MOCK_DOCKER_STATE"
+touch "$DEPLOY_BACKUP_MARKER"
 
 cd "$repo"
+printf '.env\n' >.gitignore
+printf 'COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml\n' >.env
+kb_a=$(printf 'a%.0s' {1..64}) kb_b=$(printf 'b%.0s' {1..64})
+printf 'KB_BUNDLE_SHA256=%s\n' "$kb_a" | tee .env.example >>.env
 git init --initial-branch=main >/dev/null
 git config user.name "Deployment Test"
 git config user.email "deployment-test@example.test"
@@ -321,7 +346,7 @@ grep -Fxq "$future_commit" "$MOCK_DOCKER_STATE/served_web_revision"
 grep -q 'docker image prune -f' "$MOCK_COMMAND_LOG"
 grep -q 'docker builder prune -f --keep-storage 2GB' "$MOCK_COMMAND_LOG"
 
-printf 'revision = "def456"\ndown_revision = "abc123"\n' \
+printf 'revision = "def456"\ndown_revision = "abc123"\n\n\ndef downgrade():\n    pass\n' \
   >backend/alembic/versions/new_revision.py
 git add backend/alembic/versions/new_revision.py
 git commit -m "schema migration" >/dev/null
@@ -359,5 +384,157 @@ bash scripts/deploy_revision.sh \
 grep -Fxq "commit=$migration_commit" "$state/current.env"
 grep -Fxq "alembic_revision=$MOCK_DB_REVISION" "$state/current.env"
 grep -Fxq "web_revision=$migration_commit" "$state/current.env"
+
+# --- Upgrades between releases ---------------------------------------------
+# An installation of v1.0.0 as the guide builds it: images without a commit
+# label, state never recorded. v1.1.0 adds a migration, changes settings and
+# the knowledge base. v1.2.0 adds a migration that cannot be undone.
+case_name=""
+check() { case_name="$1"; : >"$MOCK_COMMAND_LOG"; }
+tool() { bash "$source_root/scripts/deploy_revision.sh" "$@" >"$tmp/out" 2>&1; }
+die() {
+  printf 'FAIL [%s]: %s\n--- output\n' "$case_name" "$*" >&2
+  cat "$tmp/out" >&2
+  exit 1
+}
+says() { grep -qF -- "$1" "$tmp/out" || die "the output lacks: $1"; }
+ran() { grep -qF -- "$1" "$MOCK_COMMAND_LOG" || die "never ran: $1"; }
+never_ran() { ! grep -qF -- "$1" "$MOCK_COMMAND_LOG" || die "ran: $1"; }
+recorded() { grep -Fxq -- "$1" "$state/current.env" || die "the record lacks: $1"; }
+refused() { ! tool "$@" || die "was not refused"; }
+export DEPLOY_REPO_ROOT="$repo"
+
+git switch --quiet main
+mkdir -p docs
+printf '| From | To |\n|---|---|\n| v1.0.0 | v1.1.0 |\n| v1.1.0 | v1.2.0 |\n' >docs/upgrading.md
+printf 'KB_BUNDLE_SHA256=%s\nKEPT=old\nDROPPED=1\n' "$kb_a" >.env.example
+git add . && git commit --quiet -m "release 1.0.0" && git tag v1.0.0
+printf 'KB_BUNDLE_SHA256=%s\nKEPT=new # why\n# ADDED=\n' "$kb_b" >.env.example
+cat >backend/alembic/versions/add_owner.py <<'EOF'
+revision: str = "aaa111"
+down_revision: str | None = "def456"
+
+
+def upgrade():
+    op.add_column("runs", sa.Column("owner", sa.Integer()))
+
+
+def downgrade():
+    op.drop_column("runs", "owner")
+EOF
+git add . && git commit --quiet -m "release 1.1.0" && git tag v1.1.0
+cat >backend/alembic/versions/merge_names.py <<'EOF'
+revision: str = "bbb222"
+down_revision: str | None = "aaa111"
+
+
+def upgrade():
+    op.execute("UPDATE users SET name = lower(name)")
+
+
+def downgrade():
+    raise NotImplementedError("the original names are gone")
+EOF
+git add . && git commit --quiet -m "release 1.2.0" && git tag v1.2.0
+git push --quiet origin main --tags
+git switch --quiet --detach v1.0.0
+
+rm -rf "$state" "$MOCK_DOCKER_STATE"
+mkdir -p "$MOCK_DOCKER_STATE"
+export MOCK_API_IMAGE="sha256:api-1.0" MOCK_WEB_IMAGE="sha256:web-1.0" MOCK_DB_REVISION="def456"
+export MOCK_UNLABELLED_WEB_IMAGE="$MOCK_WEB_IMAGE"
+printf 'unknown\n' >"$MOCK_DOCKER_STATE/served_web_revision"
+printf 'DROPPED=1\n' >>.env
+
+check "a guide-built installation can be recorded"
+tool --record-current v1.0.0 || die "exit $?"
+recorded "release=v1.0.0"
+recorded "web_revision=unknown"
+
+check "without COMPOSE_FILE nothing runs"
+sed -i.bak '/^COMPOSE_FILE=/d' .env
+refused v1.1.0
+says "Set COMPOSE_FILE in $repo/.env first"
+never_ran docker
+mv .env.bak .env
+
+check "the dry run reports what the upgrade changes"
+DEPLOY_DRY_RUN=1 tool v1.1.0 || die "exit $?"
+says "Current deployed revision: $(git rev-parse v1.0.0) (v1.0.0)"
+says "Database revision afterwards: aaa111"
+says "add_owner.py: undoing it removes column runs.owner"
+says "Rollback: possible on this host"
+says "Knowledge base: changes from aaaaaaaaaaaa to bbbbbbbbbbbb"
+says "New setting: ADDED"
+says "Setting no longer used, but set in .env: DROPPED"
+says "Changed default, which .env overrides if it sets it: KEPT, from 'old' to 'new'"
+says "Last successful backup: 0 hours ago"
+never_ran "compose stop"
+never_ran "alembic upgrade"
+never_ran "docker tag"
+
+check "the dry run lists every problem at once"
+rm "$DEPLOY_BACKUP_MARKER"
+MOCK_KB_MISSING=1 MOCK_FREE_GB=20 DEPLOY_DRY_RUN=1 refused v1.2.0
+says "PROBLEM: docs/upgrading.md does not list an upgrade from v1.0.0 to v1.2.0"
+says "merge_names.py (the original names are gone)"
+says "PROBLEM: Knowledge base bbbbbbbbbbbb cannot be downloaded from GitHub"
+says "PROBLEM: No successful backup is on record"
+says "PROBLEM: Not enough free disk space"
+says "5 problem(s) to solve before this deployment"
+touch -d '3 days ago' "$DEPLOY_BACKUP_MARKER"
+DEPLOY_DRY_RUN=1 refused v1.1.0
+says "PROBLEM: The last successful backup is 72 hours old"
+touch "$DEPLOY_BACKUP_MARKER"
+
+check "an unlisted upgrade stops before it changes anything"
+refused v1.2.0
+says "does not list an upgrade from v1.0.0 to v1.2.0"
+never_ran "compose stop"
+
+check "a listed upgrade runs its migration and stays on its tag"
+export MOCK_BUILT_API_IMAGE="sha256:api-1.1" MOCK_BUILT_WEB_IMAGE="sha256:web-1.1"
+MOCK_IMAGE_REVISION="$(git rev-parse v1.1.0)"
+export MOCK_IMAGE_REVISION
+tool v1.1.0 || die "exit $?"
+ran "alembic upgrade aaa111"
+ran "sudo systemctl start metaharmonizer-backup.service"
+recorded "release=v1.1.0"
+recorded "previous_release=v1.0.0"
+recorded "alembic_revision=aaa111"
+[[ "$(git rev-parse HEAD)" == "$(git rev-parse v1.1.0)" ]] || die "the checkout is not at v1.1.0"
+[[ -z "$(git symbolic-ref --quiet HEAD)" ]] || die "the checkout is on a branch"
+
+check "a rollback over a migration names the command that undoes it"
+refused --rollback v1.0.0
+says "add_owner.py: undoing it removes column runs.owner"
+says "run: --rollback v1.0.0 aaa111 def456"
+refused --rollback v1.0.0 aaa111 abc123
+never_ran "compose stop"
+
+check "a rollback undoes the migration with the newer image"
+tool --rollback v1.0.0 aaa111 def456 || die "exit $?"
+ran "alembic downgrade def456"
+[[ "$(grep -A1 'alembic downgrade def456' "$MOCK_COMMAND_LOG" | tail -n 1)" == "migration run by sha256:api-1.1" ]] ||
+  die "the old image ran the downgrade"
+grep -Fxq "sha256:api-1.0" "$MOCK_DOCKER_STATE/running_api" || die "v1.0.0 is not running"
+recorded "release=v1.0.0"
+recorded "alembic_revision=def456"
+recorded "web_revision=unknown"
+recorded "previous_release=v1.1.0"
+
+check "an upgrade works again after the rollback"
+tool v1.1.0 || die "exit $?"
+
+check "a migration that cannot be undone needs consent"
+refused v1.2.0
+says "merge_names.py (the original names are gone)"
+says "Set DEPLOY_ACCEPT_NO_ROLLBACK=1 to accept that"
+never_ran "compose stop"
+MOCK_IMAGE_REVISION="$(git rev-parse v1.2.0)" DEPLOY_ACCEPT_NO_ROLLBACK=1 tool v1.2.0 || die "exit $?"
+recorded "release=v1.2.0"
+refused --rollback v1.1.0 bbb222 aaa111
+says "No way back to v1.1.0 by rollback"
+never_ran "alembic downgrade"
 
 printf 'deployment state tests passed\n'

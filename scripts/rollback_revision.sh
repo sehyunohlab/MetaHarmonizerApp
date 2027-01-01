@@ -2,8 +2,8 @@
 # Compatibility entry point for the shared state-aware deployment engine.
 set -Eeuo pipefail
 
-if [[ $# -ne 1 ]]; then
-  echo "Usage: ROLLBACK_BASE_URL=https://host ROLLBACK_DRY_RUN=1 $0 <git-ref>" >&2
+if [[ $# -ne 1 && $# -ne 3 ]]; then
+  echo "Usage: ROLLBACK_BASE_URL=https://host ROLLBACK_DRY_RUN=1 $0 <git-ref> [<from-revision> <to-revision>]" >&2
   exit 64
 fi
 
@@ -18,6 +18,6 @@ export DEPLOY_DRY_RUN="${ROLLBACK_DRY_RUN:-0}"
 export DEPLOY_REPO_ROOT="$repo_root"
 
 if [[ -x "$stable_tool" ]]; then
-  exec "$stable_tool" --rollback "$1"
+  exec "$stable_tool" --rollback "$@"
 fi
-exec "${script_dir}/deploy_revision.sh" --rollback "$1"
+exec "${script_dir}/deploy_revision.sh" --rollback "$@"

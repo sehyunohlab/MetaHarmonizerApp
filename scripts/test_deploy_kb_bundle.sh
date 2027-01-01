@@ -59,6 +59,8 @@ chmod +x "$mocks"/*
 
 export PATH="$mocks:$PATH" MOCK_RELEASES="$releases" MOCK_LOG="$tmp/log"
 export KB_DEPLOY_REPO_ROOT="$repo" KB_DEPLOY_STATE_DIR="$tmp/state" KB_DEPLOY_LOCK_FILE="$tmp/deploy.lock"
+export DEPLOY_STATE_DIR="$tmp/deploy-state"
+mkdir "$DEPLOY_STATE_DIR"
 
 sha_of() { sha256sum "$1" | awk '{print $1}'; }
 pin() { printf 'KB_BUNDLE_SHA256=%s  # integrity check of the current bundle\n' "$1" >.env.example; }
@@ -92,6 +94,8 @@ merge_pin() {
     git push --quiet origin main
   )
 }
+# What deploy_revision.sh recorded: a release, or none when following main.
+runs_release() { printf 'commit=recorded\nrelease=%s\n' "$1" >"$DEPLOY_STATE_DIR/current.env"; }
 # What production runs on: its .env and the release record a rollout writes.
 live_install() {
   cat "$repo/.env" "$tmp/state/current.sha256" "$tmp/state/releases" "$tmp/state/previous-volumes"
@@ -119,12 +123,17 @@ git config user.email "kb-test@example.test"
 pin "$v1"
 git add .env.example scripts
 git commit --quiet -m base
+git tag v1.0.0
 git remote add origin "$tmp/origin.git"
 git push --quiet origin main
 printf 'KB_BUNDLE_URL=%s\nKB_BUNDLE_SHA256=%s\n' "$(url_of "$v1")" "$v1" >.env
 # Left from a first installation without a download.
 mkdir kb
 touch kb/kb_offline_bundle.tar.gz
+if deploy missing_compose_file_is_refused; then fail "succeeded"; fi
+has err "Set COMPOSE_FILE in $repo/.env first"
+printf 'COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml\n' >>.env
+runs_release ''
 
 # A refresh published v2, but its checksum PR is not merged yet.
 publish refreshed-v2
@@ -138,6 +147,15 @@ git -C "$tmp/maintainer" config user.name "KB Test"
 git -C "$tmp/maintainer" config user.email "kb-test@example.test"
 merge_pin "$v2"
 
+# A deployment of v1.0.0 keeps the bundle it was released with, recorded or not.
+runs_release v1.0.0
+deploy release_keeps_its_bundle || fail "exit $?"
+has out "KB_ALREADY_CURRENT sha256=$v1"
+rm "$DEPLOY_STATE_DIR/current.env"
+deploy unrecorded_release_keeps_its_bundle || fail "exit $?"
+has out "KB_ALREADY_CURRENT sha256=$v1"
+runs_release ''
+
 # The checksum PR merged, but v2's release is gone.
 v2_release="kb-${v2:0:12}"
 mv "$releases/$v2_release" "$tmp/v2-release"
@@ -149,7 +167,7 @@ lacks log docker
 # ...or someone replaced its bundle and checksum.
 put "$v2_release" swapped-by-someone
 if deploy replaced_release_is_skipped; then fail "installed a bundle main does not pin"; fi
-has err "$v2_release holds $(sha_of "$tmp/bundle"), not the KB_BUNDLE_SHA256 merged on main ($v2)"
+has err "$v2_release holds $(sha_of "$tmp/bundle"), not the KB_BUNDLE_SHA256 of origin/main ($v2)"
 lacks log kb_offline_bundle.tar.gz
 grep -qx "KB_BUNDLE_SHA256=$v1" .env || fail ".env changed"
 
@@ -235,5 +253,10 @@ merge_pin "$v4"
 deploy next_pin_rolls_out || fail "exit $?"
 has out "KB_DEPLOY_OK sha256=$v4 previous=$v2"
 [[ ! -e "$tmp/state/failed.sha256" ]] || fail "the failure record outlived a successful rollout"
+
+# Rolled back to v1.0.0, the installation returns to that release's bundle.
+runs_release v1.0.0
+deploy rolled_back_release_gets_its_bundle_back || fail "exit $?"
+has out "KB_DEPLOY_OK sha256=$v1 previous=$v4"
 
 printf 'KB deployment tests passed\n'
