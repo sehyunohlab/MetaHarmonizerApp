@@ -4,6 +4,7 @@ import logging
 import sys
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from app.core import email as email_service
@@ -30,6 +31,24 @@ async def test_email_fallback_logs_no_recipient_or_token(monkeypatch, caplog):
     assert token not in caplog.text
     assert recipient not in caplog.text
     assert "https://" not in caplog.text
+
+
+async def test_refused_email_logs_the_reason_without_recipient_or_token(monkeypatch, caplog):
+    refusal = '{"name":"validation_error","message":"You can only send to <curator@example.org>."}'
+    client = httpx.AsyncClient
+    transport = httpx.MockTransport(lambda _request: httpx.Response(403, text=refusal))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: client(transport=transport, **kwargs))
+    monkeypatch.setattr(email_service.settings, "resend_api_key", "test")
+
+    await email_service.send_password_reset_email(
+        to="curator@example.org", name="Curator", token="sensitive-reset-token"
+    )
+
+    assert "403" in caplog.text
+    assert "validation_error" in caplog.text
+    assert "You can only send to" in caplog.text
+    assert "curator@example.org" not in caplog.text
+    assert "sensitive-reset-token" not in caplog.text
 
 
 @pytest.mark.asyncio

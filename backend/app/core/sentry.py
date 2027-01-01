@@ -26,18 +26,23 @@ _SENSITIVE_KEYS = {
     "email",
     "file_name",
     "filename",
+    "http.query",
     "medical_record_number",
     "mrn",
+    "params",
     "password",
     "patient_id",
+    "query_string",
     "raw_value",
     "recipient",
+    "referer",
     "sample_id",
     "secret",
     "set_cookie",
     "subject_id",
     "token",
     "upload_name",
+    "url",
     "user_email",
 }
 _SENSITIVE_SUFFIXES = ("_api_key", "_password", "_secret", "_token")
@@ -113,6 +118,9 @@ def init_sentry() -> bool:
         release=_git_short_sha(),
         traces_sample_rate=0.0,  # errors only by default; tracing opt-in later
         send_default_pii=False,
+        # A stack frame's variables hold what the failing code worked on: addresses,
+        # reset links, uploaded rows. The scrubber knows such data only by its name.
+        include_local_variables=False,
         before_send=scrub_sentry_event,
     )
     logger.info("Sentry initialised.")

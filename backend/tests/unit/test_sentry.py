@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import sys
 from types import SimpleNamespace
 
+import httpx
+import pytest
+
 import app.core.settings as settings_mod
+from app.core import email as email_service
+from app.core.hibp import password_breach_count
 from app.core.sentry import init_sentry, scrub_sentry_event
 
 
@@ -33,6 +40,7 @@ def test_scrubber_removes_sensitive_metadata_and_keeps_operations_context():
             "url": "https://example.test/api/v1/harmonize",
             "headers": {
                 "Authorization": "Bearer private-token",
+                "Referer": "https://example.test/reset?token=private-token",
                 "User-Agent": "test-client",
             },
             "data": {
@@ -55,7 +63,9 @@ def test_scrubber_removes_sensitive_metadata_and_keeps_operations_context():
 
     scrubbed = scrub_sentry_event(event)
 
+    assert scrubbed["request"]["url"] == "[Filtered]"
     assert scrubbed["request"]["headers"]["Authorization"] == "[Filtered]"
+    assert scrubbed["request"]["headers"]["Referer"] == "[Filtered]"
     assert scrubbed["request"]["headers"]["User-Agent"] == "test-client"
     assert scrubbed["request"]["data"] == "[Filtered]"
     assert scrubbed["contexts"]["job"]["sample_id"] == "[Filtered]"
@@ -90,3 +100,35 @@ def test_scrubber_filters_free_form_messages_but_preserves_stack_details():
     assert scrubbed["exception"]["values"][0]["stacktrace"]["frames"][0]["filename"] == "app/workers/tasks.py"
     assert scrubbed["exception"]["values"][0]["stacktrace"]["frames"][0]["lineno"] == 42
     assert scrubbed["breadcrumbs"][0]["message"] == "[Filtered]"
+
+
+async def test_report_of_a_refused_email_holds_nothing_about_the_person(monkeypatch):
+    sentry_sdk = pytest.importorskip("sentry_sdk")
+    reports = []
+
+    class Transport(sentry_sdk.transport.Transport):
+        def capture_envelope(self, envelope):
+            reports.append(envelope.get_event())
+
+    init = sentry_sdk.init
+    monkeypatch.setattr(sentry_sdk, "init", lambda **options: init(transport=Transport, **options))
+    monkeypatch.setattr(settings_mod.settings, "sentry_dsn", "https://public@example.test/1")
+    monkeypatch.setattr(settings_mod.settings, "resend_api_key", "test")
+    client = httpx.AsyncClient
+    transport = httpx.MockTransport(lambda request: httpx.Response(403 if request.method == "POST" else 200))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **options: client(transport=transport, **options))
+
+    assert init_sentry() is True
+    try:
+        await password_breach_count("a phrase nobody has breached")
+        await email_service.send_password_reset_email(
+            to="curator@example.org", name="Curator Name", token="private-token"
+        )
+    finally:
+        init()
+
+    [report] = [json.dumps(report, default=str) for report in reports]
+    prefix = hashlib.sha1(b"a phrase nobody has breached").hexdigest().upper()[:5]
+    assert "app.email" in report
+    for private in ("curator@example.org", "Curator Name", "private-token", f"range/{prefix}"):
+        assert private not in report

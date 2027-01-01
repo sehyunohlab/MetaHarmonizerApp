@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from html import escape as _esc
 import logging
+import re
 
 import httpx
 
@@ -19,6 +20,7 @@ from app.core.settings import settings
 logger = logging.getLogger("app.email")
 
 RESEND_ENDPOINT = "https://api.resend.com/emails"
+_ADDRESS = re.compile(r"[^\s\"'`<>()]+@[^\s\"'`<>()]+")
 
 
 async def _send(to: str, subject: str, html: str) -> None:
@@ -41,9 +43,13 @@ async def _send(to: str, subject: str, html: str) -> None:
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(RESEND_ENDPOINT, json=payload, headers=headers)
-            resp.raise_for_status()
     except Exception:  # noqa: BLE001 — delivery failure must not break the request
         logger.exception("Resend delivery failed")
+        return
+    if not resp.is_success:
+        # Its error text names the cause, and can quote an address.
+        reason = _ADDRESS.sub("<address>", resp.text[:500])
+        logger.error("Resend delivery failed: %s %s", resp.status_code, reason)
 
 
 def _button(href: str, label: str) -> str:
