@@ -5,11 +5,12 @@
              studies made from the public sample metadata, review and export them
     exports  write the SHA-256 of every study's exports to a file
     stored   write every database row and the SHA-256 of every stored file to a file
+    sql      run one statement on the installation's database server
     compare  fail if a later snapshot lost or changed anything of an earlier one
 
-Run it in the installation's folder; `stored` reaches the database and the files
-through `docker compose`. Exporting a study touches its database row, so take
-`exports` before `stored` ahead of a change, and after it behind one.
+Run it in the installation's folder; `exports` and `stored` reach the database
+and the files through the API container. Exporting a study touches its database
+row, so take `exports` before `stored` ahead of a change, and after it behind one.
 """
 
 from __future__ import annotations
@@ -187,8 +188,10 @@ def exports(args: argparse.Namespace) -> None:
 
 
 def query(sql: str, database: str | None = None) -> list[list[str]]:
-    shell = f'psql -U "$POSTGRES_USER" -d "{database or "$POSTGRES_DB"}" -v ON_ERROR_STOP=1 --csv -t'
-    command = ["docker", "compose", "exec", "-T", "postgres", "sh", "-c", shell]
+    """Run SQL with the API's own connection, whichever server it points to."""
+    other = f"s|/[^/]*$|/{database}|" if database else ""
+    shell = f"""psql "$(echo "$DATABASE_URL" | sed 's/+asyncpg//;{other}')" -v ON_ERROR_STOP=1 --csv -t"""
+    command = ["docker", "compose", "exec", "-T", "api", "sh", "-c", shell]
     csv.field_size_limit(sys.maxsize)
     output = subprocess.run(command, input=sql, capture_output=True, text=True, check=False)
     if output.returncode:
@@ -275,6 +278,10 @@ def main() -> int:
     command.add_argument("--database", help="another database on the same server, without the files")
     command.add_argument("out", type=Path)
     command.set_defaults(run=stored)
+    command = commands.add_parser("sql", help="run one statement")
+    command.add_argument("--database")
+    command.add_argument("statement")
+    command.set_defaults(run=lambda args: print("\n".join(map(",".join, query(args.statement, args.database)))))
     command = commands.add_parser("compare")
     command.add_argument("before", type=Path)
     command.add_argument("after", type=Path)

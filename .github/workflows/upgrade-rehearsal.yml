@@ -31,6 +31,12 @@ on:
         required: true
         default: 50
         type: number
+      database:
+        description: "The bundled PostgreSQL, or a server outside the stack as with a managed database"
+        required: true
+        default: bundled
+        type: choice
+        options: [bundled, external]
 
 permissions:
   contents: read
@@ -45,6 +51,7 @@ jobs:
       TO: ${{ inputs.to }}
       NAME: ${{ inputs.name }}
       STUDIES: ${{ inputs.studies }}
+      DATABASE: ${{ inputs.database }}
       # Caddy signs a certificate for a name under .internal itself.
       SITE: https://metaharmonizer.internal
       S3_IMAGE: versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
@@ -91,6 +98,7 @@ jobs:
             echo "- From: $FROM, \`$(git rev-parse "$FROM^{commit}")\`"
             echo "- To: $NAME, \`$target\`"
             echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID, $(date -u +%F)"
+            echo "- Database: $DATABASE PostgreSQL"
             echo "- Host: $(nproc) CPUs, $(free -g | awk '/^Mem/ {print $2}') GB memory, $(docker --version | cut -d, -f1), $(docker compose version)"
           } > "$RUNNER_TEMP/report/report.md"
 
@@ -138,6 +146,16 @@ jobs:
           set_value POSTGRES_PASSWORD "$(openssl rand -hex 32)"
           set_value FEDERATION_PRIVATE_KEY "$(openssl rand -hex 32)"
           set_value KB_BUNDLE_URL "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/kb-$kb/kb_offline_bundle.tar.gz"
+          if [ "$DATABASE" = external ]; then
+            # DEPLOY.md section 2, "Using a managed database": a server the stack
+            # does not know, reached only by its address.
+            address=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+            password=$(openssl rand -hex 32)
+            docker run -d --name external-db -p "$address:5432:5432" \
+              -e POSTGRES_USER=mh -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=metaharmonizer postgres:16-alpine
+            set_value COMPOSE_FILE docker-compose.yml:docker-compose.prod.yml:docker-compose.external-db.yml:/etc/metaharmonizer/rehearsal.yml
+            set_value EXTERNAL_DATABASE_URL "postgresql+asyncpg://mh:$password@$address:5432/metaharmonizer"
+          fi
           docker compose build --quiet api
           docker compose --profile kb run --rm kb-import | grep -v '%)'
           docker compose up -d --quiet-pull
@@ -167,7 +185,7 @@ jobs:
           python3 "$DATA" create --url "$SITE" --accounts "$PRIVATE/accounts.json" --studies "$STUDIES"
           {
             echo "- Data: $STUDIES studies created, reviewed and exported through the API in $((SECONDS / 60)) minutes by 8 curators"
-            echo "- Database: $(docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT pg_size_pretty(pg_database_size(current_database()))"')"
+            echo "- Database size: $(python3 "$DATA" sql "SELECT pg_size_pretty(pg_database_size(current_database()))")"
           } >> "$REPORT"
 
       # DEPLOY.md sections 8 and 9: the shipped units for this user and folder, and
@@ -278,23 +296,19 @@ jobs:
         run: |
           set -euo pipefail
           cd "$INSTALL"
-          psql() { docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -v ON_ERROR_STOP=1 -qAt "$@"' psql "$@"; }
-          psql -d postgres -c 'CREATE DATABASE rehearsal_restore'
-          user=$(sed -n 's/^POSTGRES_USER=//p' .env) password=$(sed -n 's/^POSTGRES_PASSWORD=//p' .env)
+          python3 "$DATA" sql 'CREATE DATABASE rehearsal_restore'
           docker compose run --rm -T -v "$HOME/.config/metaharmonizer/backup.key:/run/secrets/metaharmonizer-backup.key:ro" \
-            api python -m scripts.backup_postgres restore \
-            --target-database-url "postgresql+asyncpg://$user:$password@postgres:5432/rehearsal_restore" > "$PRIVATE/restore.log" 2>&1 ||
-            { grep -v "$password" "$PRIVATE/restore.log" | tail -20; exit 1; }
+            api sh -c 'python -m scripts.backup_postgres restore --target-database-url "${DATABASE_URL%/*}/rehearsal_restore"'
           python3 "$DATA" stored --database rehearsal_restore "$PRIVATE/restored.json"
           python3 "$DATA" compare "$PRIVATE/before.json" "$PRIVATE/restored.json"
-          psql -d rehearsal_restore -c 'DELETE FROM mappings WHERE id = (SELECT max(id) FROM mappings)'
+          python3 "$DATA" sql --database rehearsal_restore 'DELETE FROM mappings WHERE id = (SELECT max(id) FROM mappings)'
           python3 "$DATA" stored --database rehearsal_restore "$PRIVATE/lost-row.json"
           if python3 "$DATA" compare "$PRIVATE/before.json" "$PRIVATE/lost-row.json" > "$PRIVATE/lost-row.txt"; then
             echo "::error::The comparison did not notice a lost row"
             exit 1
           fi
           grep '^- table mappings: .* is missing$' "$PRIVATE/lost-row.txt"
-          psql -d postgres -c 'DROP DATABASE rehearsal_restore'
+          python3 "$DATA" sql 'DROP DATABASE rehearsal_restore'
           cat >> "$REPORT" <<EOF
 
           The backup the upgrade made first was restored into an empty database and
