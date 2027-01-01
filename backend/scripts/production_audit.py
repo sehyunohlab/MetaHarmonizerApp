@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 import httpx
 from sqlalchemy import delete, select, text
 
+from app.core.errors import NotConfiguredError
+from app.core.federation_signing import sign_payload, verify_payload
 from app.core.security import hash_password
 from app.core.storage import get_storage
 from app.db.models import (
@@ -172,6 +174,75 @@ async def run(origin: str) -> AuditReport:
         ):
             raise AuditFailure("another production audit is running")
         return await _run(origin)
+
+
+async def audit_federation(
+    client: httpx.AsyncClient, auth: dict[str, str], admin_id: int, curator_id: int, report: AuditReport
+) -> None:
+    answer = await client.get("/api/v1/federation/public-key", headers=auth)
+    if answer.status_code == 409 and answer.json()["error"]["code"] == NotConfiguredError.code:
+        report.skip("federation", "FEDERATION_PRIVATE_KEY is not configured")
+        return
+    fed_key = checked(answer).json()
+    require(len(fed_key.get("public_key", "")) == 64, f"federation public key invalid: {fed_key}")
+    federation_key = f"production audit federation {uuid.uuid4().hex[:12]}"
+    async with SessionLocal() as db:
+        await learned_repo.promote(
+            db,
+            kind="schema",
+            source_key=federation_key,
+            decision="accept",
+            target_field="body_site",
+            admin_id=admin_id,
+        )
+        await db.commit()
+    fed_export = checked(await client.get("/api/v1/federation/export", headers=auth)).json()
+    require("payload" in fed_export and "signature" in fed_export, "federation export shape invalid")
+    payload = fed_export["payload"]
+    require(
+        verify_payload(payload, fed_export["signature"], payload["source_instance"]),
+        "federation export signature invalid",
+    )
+    # Import only the audit's own record. Approving the whole export would make the
+    # audit account the promoter of every shared decision.
+    payload["mappings"] = [
+        row
+        for row in payload["mappings"]
+        if row["raw_key"] == federation_key
+        and row["decision"] == "accept"
+        and row["accepted_target"] == "body_site"
+    ]
+    require(len(payload["mappings"]) == 1, "shared decision missing from federation export")
+    imported = checked(
+        await client.post(
+            "/api/v1/federation/import",
+            headers=auth,
+            json={"payload": payload, "signature": sign_payload(payload)},
+        )
+    ).json()
+    require(imported["status"] == "pending", "federation import bypassed review")
+    approved_import = checked(
+        await client.post(
+            f"/api/v1/federation/imports/{imported['id']}/approve", headers=auth
+        )
+    ).json()
+    require(approved_import["status"] == "approved", "federation approval failed")
+    async with SessionLocal() as db:
+        shared = await learned_repo.lookup_batch(
+            db, kind="schema", keys=[federation_key], owner_id=curator_id
+        )
+        require(
+            shared.get(federation_key, {}).get("scope") == "shared"
+            and shared[federation_key].get("target_field") == "body_site",
+            "approved federation import did not reach shared KB",
+        )
+    invalid_import = await client.post(
+        "/api/v1/federation/import",
+        headers=auth,
+        json={"payload": {"source_instance": "untrusted"}, "signature": "bad"},
+    )
+    require(invalid_import.status_code == 400, f"invalid federation import returned {invalid_import.status_code}")
+    report.pass_("federation export, staged import, approval, and signature rejection")
 
 
 async def _run(origin: str) -> AuditReport:
@@ -622,57 +693,7 @@ async def _run(origin: str) -> AuditReport:
             require("http" in metrics.text.lower(), "Prometheus metrics payload looks empty")
             report.pass_("append-only audit query and Prometheus metrics")
 
-            fed_key = checked(await client.get("/api/v1/federation/public-key", headers=auth)).json()
-            require(len(fed_key.get("public_key", "")) == 64, f"federation public key invalid: {fed_key}")
-            federation_key = f"production audit federation {uuid.uuid4().hex[:12]}"
-            async with SessionLocal() as db:
-                await learned_repo.promote(
-                    db,
-                    kind="schema",
-                    source_key=federation_key,
-                    decision="accept",
-                    target_field="body_site",
-                    admin_id=admin.id,
-                )
-                await db.commit()
-            fed_export = checked(await client.get("/api/v1/federation/export", headers=auth)).json()
-            require("payload" in fed_export and "signature" in fed_export, "federation export shape invalid")
-            exported_records = fed_export["payload"].get("mappings", [])
-            require(
-                any(
-                    row.get("raw_key") == federation_key
-                    and row.get("decision") == "accept"
-                    and row.get("accepted_target") == "body_site"
-                    for row in exported_records
-                ),
-                "shared decision missing from federation export",
-            )
-            imported = checked(
-                await client.post("/api/v1/federation/import", headers=auth, json=fed_export)
-            ).json()
-            require(imported["status"] == "pending", "federation import bypassed review")
-            approved_import = checked(
-                await client.post(
-                    f"/api/v1/federation/imports/{imported['id']}/approve", headers=auth
-                )
-            ).json()
-            require(approved_import["status"] == "approved", "federation approval failed")
-            async with SessionLocal() as db:
-                shared = await learned_repo.lookup_batch(
-                    db, kind="schema", keys=[federation_key], owner_id=curator.id
-                )
-                require(
-                    shared.get(federation_key, {}).get("scope") == "shared"
-                    and shared[federation_key].get("target_field") == "body_site",
-                    "approved federation import did not reach shared KB",
-                )
-            invalid_import = await client.post(
-                "/api/v1/federation/import",
-                headers=auth,
-                json={"payload": {"source_instance": "untrusted"}, "signature": "bad"},
-            )
-            require(invalid_import.status_code == 400, f"invalid federation import returned {invalid_import.status_code}")
-            report.pass_("federation export, staged import, approval, and signature rejection")
+            await audit_federation(client, auth, admin.id, curator.id, report)
 
             completed = checked(
                 await client.post(f"/api/v1/studies/{study_id}/complete", headers=auth)
