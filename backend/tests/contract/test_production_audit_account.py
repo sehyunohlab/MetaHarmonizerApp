@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.security import verify_password
-from app.db.models import ApiToken, LearnedDecision, Session, User
+from app.db.models import ApiToken, JobRun, LearnedDecision, Session, User
 from app.repositories import learned_decisions as ld_repo
 from app.repositories import users as users_repo
 
@@ -46,6 +46,7 @@ async def test_deploy_check_reuses_its_accounts_and_leaves_them_disabled(maker):
     async with maker() as s:  # what a run leaves on the account
         s.add(Session(user_id=account.id, refresh_jti=uuid.uuid4().hex))
         s.add(ApiToken(user_id=account.id, token_hash=uuid.uuid4().hex, scope="read"))
+        s.add(JobRun(owner_id=account.id, kind="harmonize"))
         await ld_repo.record_personal(
             s, owner_id=account.id, kind="schema", source_key="site",
             decision="accept", target_field="body_site",
@@ -65,7 +66,7 @@ async def test_deploy_check_reuses_its_accounts_and_leaves_them_disabled(maker):
         for parked_id in (account.id, curator.id):
             parked = await s.get(User, parked_id)
             assert (parked.is_active, parked.password_hash) == (False, None)
-        for column in (Session.user_id, ApiToken.user_id, LearnedDecision.owner_id):
+        for column in (Session.user_id, ApiToken.user_id, LearnedDecision.owner_id, JobRun.owner_id):
             count = sa.select(sa.func.count()).where(column == account.id)
             assert await s.scalar(count) == 0
 
@@ -87,7 +88,7 @@ async def test_cleanup_disables_the_accounts_even_when_a_later_step_fails(maker,
     from scripts import production_audit
 
     opened = [await production_audit.open_audit_account(role) for role in ("admin", "curator")]
-    monkeypatch.setattr(production_audit, "JobRun", None)  # breaks the study cleanup step
+    monkeypatch.setattr(production_audit, "Study", None)  # breaks the study cleanup step
     with pytest.raises(sa.exc.ArgumentError):
         await production_audit.cleanup([account.id for account, _ in opened], [], ["gone"], set())
     async with maker() as s:

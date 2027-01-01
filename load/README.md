@@ -33,8 +33,9 @@ docker compose -p mh-capacity -f docker-compose.yml -f docker-compose.loadtest.y
 ```
 
 It exposes only the test API on `http://localhost:18000`, uses separate named
-volumes, forces the mock engine, and raises the per-user rate limit so a shared
-load-test token measures API capacity rather than the normal abuse-control cap.
+volumes, forces the mock engine, raises the per-user rate limit and turns off the
+per-account job quota, so a shared load-test token measures API capacity rather
+than the normal abuse-control caps.
 
 ## Profiles
 

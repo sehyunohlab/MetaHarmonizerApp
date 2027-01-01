@@ -10,6 +10,7 @@ from functools import lru_cache
 import hashlib
 import json
 import logging
+import math
 import re
 import shutil
 import uuid
@@ -298,8 +299,10 @@ async def _submit_harmonize(
     )
 
     active_cap = _effective_active_job_cap(user)
-    active_jobs = None
-    if owner_id and active_cap > 0:
+    active_jobs = 0
+    if owner_id:
+        # Locks the owner until this transaction ends, whichever limits are on,
+        # so submissions sent at once can't all pass the checks below.
         active_jobs = await studies_repo.lock_and_count_active_for_owner(db_session, owner_id)
 
     # Idempotency fast path: if this owner is already harmonizing an identical
@@ -315,7 +318,27 @@ async def _submit_harmonize(
         save_path.unlink(missing_ok=True)
         return await _accepted_for_existing(db_session, dup)
 
-    if active_jobs is not None and active_jobs >= active_cap:
+    if owner_id and settings.job_quota_per_user > 0:
+        wait = await jobs_repo.quota_wait_seconds(
+            db_session,
+            owner_id,
+            limit=settings.job_quota_per_user,
+            window_hours=settings.job_quota_window_hours,
+        )
+        if wait:
+            save_path.unlink(missing_ok=True)
+            hours, minutes = divmod(math.ceil(wait / 60), 60)
+            raise HTTPException(
+                status_code=429,
+                detail=(
+                    f"You have reached the limit of {settings.job_quota_per_user} harmonization "
+                    f"run(s) per {settings.job_quota_window_hours} h. "
+                    f"You can submit again in {hours} h {minutes} min."
+                ),
+                headers={"Retry-After": str(wait)},
+            )
+
+    if 0 < active_cap <= active_jobs:
         save_path.unlink(missing_ok=True)
         raise HTTPException(
             status_code=429,

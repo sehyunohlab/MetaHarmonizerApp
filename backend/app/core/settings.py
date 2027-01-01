@@ -91,6 +91,9 @@ class Settings(BaseSettings):
     # pending, so a burst can't grow the queue unbounded / OOM Redis.
     job_max_queue_depth: int = 200
     job_max_active_per_user: int = 3
+    # Runs one account may submit in any rolling window (0 = no quota).
+    job_quota_per_user: int = 20
+    job_quota_window_hours: int = Field(default=24, ge=1)
     max_inline_jobs: int = 8          # inline-mode concurrency cap
 
     # ── Object storage ──────────────────────────────────────────────────────

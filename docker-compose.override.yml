@@ -24,6 +24,7 @@ services:
     # and must supply a real JWT_SECRET.
     environment:
       JWT_SECRET: dev-secret-key-at-least-32-bytes-long-please
+      JOB_QUOTA_PER_USER: "0"   # repeated browser-test runs would reach it
     ports:
       - "8000:8000"
     volumes:
