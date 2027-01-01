@@ -3,6 +3,8 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import subprocess
+import sys
 import time
 from contextlib import nullcontext
 from datetime import datetime, timezone
@@ -547,3 +549,82 @@ def test_registered_users_leaves_out_the_deploy_check_accounts(monkeypatch):
     monkeypatch.setattr(production_report, "compose", compose)
     assert production_report.database_metrics(Path(".")) == {"registered_users": 1}
     assert f"'%@{DEPLOY_CHECK_DOMAIN}'" in commands[0]
+
+
+def test_checks_watch_this_deployments_own_address(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("OPS_HEALTH_URL", raising=False)
+    env_file = tmp_path / ".env"
+    with pytest.raises(SystemExit, match="APP_BASE_URL"):
+        production_report.deployment_url(tmp_path, "/healthz", "OPS_HEALTH_URL")
+    env_file.write_text("APP_BASE_URL=\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="OPS_HEALTH_URL"):
+        production_report.deployment_url(tmp_path, "/healthz", "OPS_HEALTH_URL")
+
+    env_file.write_text("APP_BASE_URL=https://harmonize.example.org/   # ours\n", encoding="utf-8")
+    url = production_report.deployment_url(tmp_path, "/healthz", "OPS_HEALTH_URL")
+    assert url == "https://harmonize.example.org/healthz"
+    monkeypatch.setenv("OPS_HEALTH_URL", "http://10.0.0.5/healthz")
+    url = production_report.deployment_url(tmp_path, "/healthz", "OPS_HEALTH_URL")
+    assert url == "http://10.0.0.5/healthz"
+
+
+def deployment(tmp_path: Path, *settings: str) -> Path:
+    """A checkout whose ``.env`` lists its Compose files and holds ``settings``."""
+    lines = ("COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml", *settings)
+    (tmp_path / ".env").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return tmp_path
+
+
+def test_compose_runs_with_the_files_the_operator_listed(tmp_path: Path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(production_report, "run", lambda command, **kw: calls.append((command, kw["cwd"])))
+    with pytest.raises(SystemExit, match="COMPOSE_FILE"):
+        production_report.compose(tmp_path, "ps")
+    production_report.compose(deployment(tmp_path), "ps")
+    assert calls == [(["docker", "compose", "ps"], tmp_path)]
+
+
+MANAGED = "EXTERNAL_DATABASE_URL=postgresql+asyncpg://db.example.org/metaharmonizer"
+
+
+def test_a_managed_database_is_queried_with_the_apps_own_connection(
+    tmp_path: Path, monkeypatch, database_url
+):
+    def run_in_the_api(command, **_kwargs):
+        assert command[:6] == ["docker", "compose", "exec", "-T", "api", "python"]
+        return subprocess.run(
+            [sys.executable, *command[6:]],
+            cwd=SCRIPT.parents[1] / "backend",
+            env={**os.environ, "DATABASE_URL": database_url},
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    monkeypatch.setattr(production_report, "run", run_in_the_api)
+    metrics = production_report.database_metrics(deployment(tmp_path, MANAGED))
+    assert metrics["database_bytes"] > 0
+    assert (metrics["studies"], metrics["unresolved_failures"]) == (0, 0)
+
+
+def test_an_unreachable_managed_database_is_an_alert_not_a_crash(tmp_path: Path, monkeypatch):
+    repo = deployment(tmp_path, MANAGED, "APP_BASE_URL=http://localhost:8080")
+
+    def compose(_repo, *args):
+        if "redis" in args:
+            return "0"
+        if args[0] == "ps":
+            return "\n".join(json.dumps({"Service": name, "State": "running"}) for name in ("worker", "redis"))
+        raise subprocess.CalledProcessError(1, "docker compose exec api")  # the API is down
+
+    monkeypatch.delenv("OPS_METRICS_BEARER_TOKEN", raising=False)
+    monkeypatch.setattr(production_report, "compose", compose)
+    monkeypatch.setattr(production_report, "fetch_health", lambda url: (0, ""))
+    monkeypatch.setattr(production_report, "docker_storage", dict)
+    monkeypatch.setattr(production_report, "filesystem_usage", lambda: capacity_check(50.0)["filesystem"])
+    timer = {"ActiveState": "active", "Result": "success"}
+    monkeypatch.setattr(production_report, "systemd_state", lambda unit: timer)
+    issues = production_report.assess(production_report.collect_check(repo), require_backup=False)
+    assert {issue["code"] for issue in issues} == {
+        "public_health", "metrics_auth_unconfigured", "service_api", "database_unavailable",
+    }

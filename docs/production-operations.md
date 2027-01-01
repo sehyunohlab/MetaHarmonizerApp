@@ -148,15 +148,27 @@ python3 scripts/production_report.py prune --cap-build-cache
 
 Close or reopen new-account registration in one command. The script edits
 `ALLOWED_EMAIL_DOMAINS`, recreates the API, confirms the running container took
-the new value, and checks public health. If any step fails it restores the
-previous setting automatically.
+the new value, and checks `/healthz` at the deployment's own `APP_BASE_URL`. If
+any step fails it restores the previous setting automatically.
 
 ```bash
 ./scripts/registration_mode.sh status
-./scripts/registration_mode.sh close                      # invite-only
+./scripts/registration_mode.sh close                      # an administrator approves everyone
 ./scripts/registration_mode.sh open --domains example.org # named domains
-./scripts/registration_mode.sh open --domains '*'         # any verified address
+./scripts/registration_mode.sh open --domains '*'         # any verified address; demo profile only
 ```
+
+It reads `.env` first and changes nothing when:
+
+- `COMPOSE_FILE` is missing, because Compose would load the development override;
+- `APP_BASE_URL` is missing, because the result couldn't be checked. Set
+  `REGISTRATION_HEALTH_URL` if this host must reach the API at another address;
+- the domains contain a wildcard and `DEPLOYMENT_PROFILE` isn't `demo`. The API
+  doesn't start with that combination.
+
+The five-minute check uses the same `COMPOSE_FILE` and `APP_BASE_URL`, with
+`OPS_HEALTH_URL` and `OPS_METRICS_URL` as its overrides, and stops with an error
+when either is missing.
 
 Closing registration stops new self-registrations from being approved; people
 can still submit the form, but no new account becomes usable without an

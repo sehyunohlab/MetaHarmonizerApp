@@ -20,29 +20,31 @@ from pathlib import Path
 from typing import Any
 
 
-COMPOSE_FILES = ("docker-compose.yml", "docker-compose.prod.yml")
 CORE_SERVICES = ("api", "worker", "postgres", "redis")
 KB_KEYS = ("ENGINE_CACHE_VOLUME", "CORPUS_DATA_VOLUME", "HF_CACHE_VOLUME")
 # What Compose names the KB volumes when .env names none (docker-compose.yml).
 KB_DEFAULT_VOLUMES = ("metaharmonizer_engine_cache", "metaharmonizer_corpus_data", "metaharmonizer_hf_cache")
 
 
-def run(command: list[str], *, timeout: int = 60) -> str:
+def run(command: list[str], *, timeout: int = 60, cwd: Path | None = None) -> str:
     return subprocess.run(
         command,
         check=True,
         capture_output=True,
         text=True,
         timeout=timeout,
+        cwd=cwd,
     ).stdout.strip()
 
 
 def compose(repo: Path, *args: str, timeout: int = 60) -> str:
-    command = ["docker", "compose"]
-    for file in COMPOSE_FILES:
-        command.extend(("-f", file))
-    command.extend(args)
-    return run(command, timeout=timeout)
+    """Run Compose with the files the operator listed in COMPOSE_FILE."""
+    if not env_setting(repo, "COMPOSE_FILE"):
+        raise SystemExit(
+            f"Set COMPOSE_FILE in {repo / '.env'} (see DEPLOY.md): without it Docker "
+            "Compose would load the development override."
+        )
+    return run(["docker", "compose", *args], timeout=timeout, cwd=repo)
 
 
 def parse_env(path: Path) -> dict[str, str]:
@@ -54,6 +56,26 @@ def parse_env(path: Path) -> dict[str, str]:
         key, value = stripped.split("=", 1)
         values[key] = value.split(" #", 1)[0].strip().strip('"').strip("'")
     return values
+
+
+def env_setting(repo: Path, name: str) -> str:
+    """``name`` in the deployment's ``.env``; empty when it isn't set there."""
+    env_file = repo / ".env"
+    return parse_env(env_file).get(name, "") if env_file.is_file() else ""
+
+
+def deployment_url(repo: Path, path: str, override: str) -> str:
+    """``path`` at this deployment's own address: APP_BASE_URL in its ``.env``,
+    unless the ``override`` environment variable holds a full URL."""
+    if url := os.getenv(override):
+        return url
+    base = env_setting(repo, "APP_BASE_URL")
+    if not base:
+        raise SystemExit(
+            f"No address to check: set APP_BASE_URL in {repo / '.env'} to this "
+            f"deployment's address, or set {override}."
+        )
+    return base.rstrip("/") + path
 
 
 def parse_size(value: str) -> int:
@@ -219,6 +241,22 @@ def deploy_lock(lock_file: Path) -> Iterator[bool]:
         yield held
 
 
+# A managed database has no container to run psql in, so the API's runs the query
+# with the application's own connection settings.
+API_QUERY = """
+import asyncio, sys
+from app.db.session import engine
+async def main():
+    async with engine.connect() as db:
+        print((await db.exec_driver_sql(sys.argv[1])).scalar())
+asyncio.run(main())
+"""
+
+
+def external_database(repo: Path) -> bool:
+    return bool(env_setting(repo, "EXTERNAL_DATABASE_URL"))
+
+
 def database_metrics(repo: Path) -> dict[str, int]:
     sql = """select json_build_object(
       'database_bytes', pg_database_size(current_database()),
@@ -230,12 +268,15 @@ def database_metrics(repo: Path) -> dict[str, int]:
       'running_jobs', (select count(*) from job_runs where state='running'),
       'failed_jobs_24h', (select count(*) from job_runs where state='failed' and created_at >= now() - interval '24 hours'),
       'unresolved_failures', (select count(*) from job_failures where resolved_at is null)
-    );"""
-    output = compose(
-        repo,
-        "exec", "-T", "postgres", "sh", "-c",
-        f'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "{sql}"',
-    )
+    )::text"""
+    if external_database(repo):
+        output = compose(repo, "exec", "-T", "api", "python", "-c", API_QUERY, sql)
+    else:
+        output = compose(
+            repo,
+            "exec", "-T", "postgres", "sh", "-c",
+            f'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "{sql}"',
+        )
     return {key: int(value) for key, value in json.loads(output).items()}
 
 
@@ -245,6 +286,8 @@ def service_health(repo: Path) -> dict[str, str]:
     by_service = {row["Service"]: row for row in rows}
     result: dict[str, str] = {}
     for service in CORE_SERVICES:
+        if service == "postgres" and external_database(repo):
+            continue
         row = by_service.get(service)
         if row is None:
             result[service] = "missing"
@@ -256,9 +299,9 @@ def service_health(repo: Path) -> dict[str, str]:
 
 
 def collect_check(repo: Path) -> dict[str, Any]:
-    status, body = fetch_health(os.getenv("OPS_HEALTH_URL", "https://metaharmonizer.online/healthz"))
+    status, body = fetch_health(deployment_url(repo, "/healthz", "OPS_HEALTH_URL"))
     metrics_status, metrics_body = fetch_metrics(
-        os.getenv("OPS_METRICS_URL", "https://metaharmonizer.online/metrics"),
+        deployment_url(repo, "/metrics", "OPS_METRICS_URL"),
         os.getenv("OPS_METRICS_BEARER_TOKEN", ""),
     )
     queue_depth = int(compose(repo, "exec", "-T", "redis", "redis-cli", "ZCARD", "arq:queue"))
@@ -271,6 +314,10 @@ def collect_check(repo: Path) -> dict[str, Any]:
             "1", "ops:active-users:5m", str(active_cutoff),
         )
     )
+    try:
+        database = database_metrics(repo)
+    except subprocess.SubprocessError:
+        database = {}  # reported as its own issue; crashing would silence the others
     backup_success_path = Path(
         os.getenv(
             "OPS_BACKUP_SUCCESS_FILE",
@@ -290,7 +337,7 @@ def collect_check(repo: Path) -> dict[str, Any]:
         "services": service_health(repo),
         "queue_depth": queue_depth,
         "active_users_5m": active_users_5m,
-        "database": database_metrics(repo),
+        "database": database,
         "backup_timer": systemd_state("metaharmonizer-backup.timer"),
         "backup_service": systemd_state("metaharmonizer-backup.service"),
         "backup_last_success_age_hours": file_age_hours(backup_success_path),
@@ -372,7 +419,9 @@ def assess(check: dict[str, Any], *, require_backup: bool, disk_warning_streak: 
             f"{active_users} distinct authenticated users were active in five minutes (expansion trigger 40).",
         )
     database = check["database"]
-    if database["unresolved_failures"]:
+    if not database:
+        add("critical", "database_unavailable", "The database could not be queried.")
+    elif database["unresolved_failures"]:
         add("critical", "unresolved_failures", f"{database['unresolved_failures']} job failures are unresolved.")
     elif database["failed_jobs_24h"]:
         add("warning", "recent_failures", f"{database['failed_jobs_24h']} jobs failed in 24 hours.")
@@ -612,10 +661,12 @@ def build_report(repo: Path, state_dir: Path) -> dict[str, Any]:
     check = collect_check(repo)
     check["issues"] = assess(check, require_backup=os.getenv("OPS_REQUIRE_BACKUP", "0") == "1")
     check["kb_releases"] = release_storage(repo, state_dir)
-    data_names = (
+    data_names = [
         "metaharmonizer_uploads", "metaharmonizer_pg_data", "metaharmonizer_redis_data",
         "metaharmonizer_schema_versions", "metaharmonizer_schema_aliases",
-    )
+    ]
+    if external_database(repo):
+        data_names.remove("metaharmonizer_pg_data")
     check["data_volumes"] = {name: volume_size(name) for name in data_names}
     check["growth"] = load_growth(state_dir, check)
     return check
@@ -635,9 +686,9 @@ def render_report(report: dict[str, Any]) -> str:
         f"- Filesystem: {filesystem['used_percent']:.1f}% used; "
         f"{human_bytes(filesystem['used_bytes'])} of {human_bytes(filesystem['total_bytes'])}; "
         f"{human_bytes(filesystem['free_bytes'])} free",
-        f"- Queue: {report['queue_depth']} pending; {report['database']['unresolved_failures']} unresolved failures",
+        f"- Queue: {report['queue_depth']} pending; {report['database'].get('unresolved_failures', 'unknown')} unresolved failures",
         f"- Oldest queued job waited: {int(report['database'].get('oldest_queued_seconds', 0) or 0) // 60} minutes",
-        f"- Users: {report['active_users_5m']} distinct authenticated users active in five minutes; {report['database']['registered_users']} registered",
+        f"- Users: {report['active_users_5m']} distinct authenticated users active in five minutes; {report['database'].get('registered_users', 'unknown')} registered",
         f"- Backup timer: {report['backup_timer'].get('ActiveState', 'unknown')}",
         f"- KB update timer: {report['kb_timer'].get('ActiveState', 'unknown')}",
         "",
