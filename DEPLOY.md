@@ -14,10 +14,25 @@ can read in this repository; the API refuses that secret on an https deployment.
 
 ## 1. Requirements
 
-- **Docker** + **Docker Compose v2** on the host.
-- **~8 GB RAM**, **2+ CPU cores**, **~15 GB disk** (models + KB + Postgres).
-  The embedding models load into RAM and run on CPU — no GPU required.
-- A domain name if you want HTTPS (Caddy issues certs automatically).
+- A Linux host, x86-64 or ARM64, with **2+ CPU cores** and **~8 GB RAM**. The
+  embedding models load into RAM and run on CPU — no GPU required.
+- **35 GB of free disk space** where Docker keeps its data: `/var/lib/docker`
+  and, on new installs of Docker 29 or later, `/var/lib/containerd`. If these are
+  on different disks, each needs that much. A first install uses up to 23 GB,
+  while it imports the knowledge base, and 13 GB once it is done. A later
+  knowledge-base update uses up to 33 GB.
+- These versions or newer. [Docker's own packages](https://docs.docker.com/engine/install/)
+  install all three.
+
+  | | Minimum | Why |
+  |---|---|---|
+  | Docker Engine | 28.0.0 | Older releases can let other machines on your network [reach container ports that are not published](https://docs.docker.com/engine/release-notes/28/#2800). Redis has no password here. |
+  | Docker Compose | 2.20.2 | The first with [`depends_on.required`](https://github.com/docker/compose/releases/tag/v2.20.2), which `docker-compose.yml` uses. |
+  | Docker Buildx | 0.17.0 | Compose [2.40.2 and newer](https://github.com/docker/compose/releases/tag/v2.40.2) do not build without it. |
+
+- **Git**, and **Python 3.9** or newer, for the scripts this guide runs on the host.
+- A domain name whose DNS records you can change. Caddy gets its certificate
+  automatically.
 
 ## 2. Get the code + configure
 
@@ -135,6 +150,33 @@ checks that migrations created the schema, and logs in.
 Everything else is unchanged: backups in section 9 apply to whichever database
 is configured, though a managed service will have its own snapshot facility that
 is usually preferable.
+
+### Check the configuration
+
+**Required before the first deployment.** First create the DNS records for
+`DOMAIN` and verify your sender's domain in Resend (section 7). Then run this on
+the host, as the user who will run Docker:
+
+```bash
+python3 scripts/preflight.py
+```
+
+It changes nothing on the host. It checks the Docker versions and disk space from
+section 1, the values in `.env`, that none of them is a demonstrator value or a
+secret published in this repository, that every DNS record of `DOMAIN` leads to
+this host, that Resend sends from `EMAIL_FROM`, and that no database or cache port
+is open to other machines.
+
+For everything that is wrong it prints the problem and the fix, and it exits with
+status 1. Do not continue with section 3 until it prints `This host is ready` and
+exits with 0.
+
+- **The email check sends one message** from `EMAIL_FROM` to Resend's test address,
+  `delivered@resend.dev`. It counts towards your sending quota.
+- **Behind a load balancer or reverse proxy**, `DOMAIN` leads there and not to this
+  host. Name each address it should have: `--expect-address 203.0.113.7`.
+- **Without email**, only the accounts you create yourself can sign in. If that is
+  what you want, add `--no-email`.
 
 ## 3. Obtain the published offline bundle
 
