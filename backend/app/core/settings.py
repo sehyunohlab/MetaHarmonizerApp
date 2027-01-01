@@ -171,10 +171,10 @@ class Settings(BaseSettings):
     # ── Upload safety (spec §6.4) ───────────────────────────────────────────
     # Byte-size guard (prevents a runaway upload filling the disk).
     max_upload_mb: int = 50
-    # Optional row ceiling. ``0`` (default) means no row cap — study scale is
-    # guidance, not a gate. A public-facing instance can set a small ceiling
-    # (e.g. MAX_UPLOAD_ROWS=2000) to keep it a demo, not a bulk service.
-    max_upload_rows: int = 0
+    # Most rows one study may have (0 = no limit). Two studies of this size at once
+    # took about half of JOB_HARD_TIMEOUT_SEC on 2 CPU cores and 8 GB of memory
+    # (docs/row-limit-report-2027-01-01.md).
+    max_upload_rows: int = 2000
 
     # ── Data retention (spec §6.8) ──────────────────────────────────────────
     # A study's upload is deleted only with the study. Files in the local upload
