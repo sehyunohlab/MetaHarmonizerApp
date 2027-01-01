@@ -13,6 +13,13 @@ from app.core.settings import JOB_FAILURE_MARGIN_SEC, Settings
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
+@pytest.fixture
+def no_settings_in_env(monkeypatch):
+    """Nothing but the env file under test and the code defaults decides a value."""
+    for name in Settings.model_fields:
+        monkeypatch.delenv(name.upper(), raising=False)
+
+
 def _jwt_secrets_published_in_repo() -> set[str]:
     """Every literal JWT_SECRET in the example env files, the dev override, scripts and CI."""
     files = [
@@ -96,3 +103,10 @@ def test_cors_and_domain_helpers_parse_csv():
     )
     assert s.cors_origin_list == ["http://a.com", "http://b.com"]
     assert s.allowed_email_domain_list == ["cbioportal.org", "example.com"]
+
+
+def test_env_example_ships_the_code_defaults(no_settings_in_env):
+    # Operators copy the file, so a value that differs from the code is a default
+    # nobody chose. The JWT secret it ships is refused, hence the override.
+    shipped = Settings(_env_file=REPO_ROOT / ".env.example", jwt_secret="x" * 32)
+    assert shipped.model_dump() == Settings(_env_file=None, jwt_secret="x" * 32).model_dump()
