@@ -1,4 +1,9 @@
-"""Encrypted PostgreSQL backup and restore for Cloudflare R2."""
+"""Encrypted backup and restore of the database and the files it refers to.
+
+A backup is two objects with the same timestamp in an S3-compatible bucket such
+as Cloudflare R2: a PostgreSQL dump, and an archive of the uploads, the
+admin-uploaded schema versions and the alias dictionary.
+"""
 
 from __future__ import annotations
 
@@ -11,10 +16,12 @@ import re
 import secrets
 import stat
 import subprocess
+import sys
+import tarfile
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 import boto3
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -24,10 +31,18 @@ MAGIC = b"MHBK1\0"
 NONCE_SIZE = 12
 TAG_SIZE = 16
 CHUNK_SIZE = 1024 * 1024
-TIMESTAMP_RE = re.compile(r"-(\d{8}T\d{6}Z)\.dump\.enc$")
+DUMP_SUFFIX = ".dump.enc"
+FILES_SUFFIX = ".files.tar.gz.enc"
+TIMESTAMP_RE = re.compile(r"-(\d{8}T\d{6}Z)\.(?:dump|files\.tar\.gz)\.enc$")
 # Every backup this recent is kept, so a backup taken by a same-day rollback
 # never prunes the one its deployment took before changing anything.
 KEEP_ALL_WITHIN = timedelta(hours=72)
+DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+# The folders of DATA_DIR that cannot be rebuilt. The API mounts a volume on each.
+FILE_STORES = ("uploads", "schema/versions", "schema/aliases")
+# Left out of a backup: the marker Compose puts in every volume, and caches that
+# the app builds from the other files.
+NOT_ARCHIVED = (".initialized", "schema/versions/.compiled/*", "schema/aliases/merged*.alias.csv")
 
 
 def _required_env(name: str) -> str:
@@ -40,6 +55,15 @@ def _required_env(name: str) -> str:
 def _database_url(value: str | None = None) -> URL:
     raw = value or _required_env("DATABASE_URL")
     return make_url(raw.replace("postgresql+asyncpg://", "postgresql://", 1))
+
+
+def _safe_name(database: URL) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", database.database or "postgres")
+
+
+def _database_prefix(database: URL) -> str:
+    prefix = os.getenv("BACKUP_PREFIX", "postgres/").strip("/") + "/"
+    return f"{prefix}{_safe_name(database)}/"
 
 
 def _postgres_env(url: URL) -> dict[str, str]:
@@ -70,6 +94,12 @@ def _load_key(path: Path) -> bytes:
     if len(key) != 32:
         raise RuntimeError("backup encryption key must decode to exactly 32 bytes")
     return key
+
+
+def _configured_key() -> bytes:
+    return _load_key(
+        Path(os.getenv("BACKUP_ENCRYPTION_KEY_FILE", "/run/secrets/metaharmonizer-backup.key"))
+    )
 
 
 def generate_key(path: Path) -> None:
@@ -127,6 +157,60 @@ def decrypt_file(source: Path, destination: Path, key: bytes) -> None:
             dst.write(decryptor.finalize())
 
 
+def _stored_files() -> Iterator[Path]:
+    def fail(error: OSError) -> None:
+        raise error
+
+    for store in FILE_STORES:
+        # Without onerror, os.walk skips a folder that is missing or unreadable.
+        for folder, _, names in os.walk(DATA_DIR / store, onerror=fail):
+            for path in (Path(folder) / name for name in names):
+                if not any(path.match(pattern) for pattern in NOT_ARCHIVED):
+                    yield path
+
+
+def archive_files(destination: Path) -> int:
+    """Archive every stored file; returns how many."""
+    count = 0
+    # dereference stores a linked file's content: a restore refuses links.
+    with tarfile.open(destination, "w:gz", compresslevel=6, dereference=True) as archive:
+        for path in _stored_files():
+            try:
+                archive.add(path, path.relative_to(DATA_DIR).as_posix(), recursive=False)
+            except FileNotFoundError:
+                continue  # deleted with its study since the folder was listed
+            count += 1
+    return count
+
+
+def extract_files(source: Path) -> tuple[int, int]:
+    """Put archived files back in their folders, never replacing one that is
+    there; returns how many were restored and how many were already there."""
+    restored = kept = 0
+    with tarfile.open(source, "r:gz") as archive:
+        for member in archive:
+            store = next((s for s in FILE_STORES if member.name.startswith(f"{s}/")), None)
+            if store is None or not member.isreg():
+                raise RuntimeError(f"unexpected entry in the files archive: {member.name}")
+            folder = DATA_DIR / store
+            name = member.name.removeprefix(f"{store}/")
+            # Refuses a path that leads out of the folder.
+            member = tarfile.data_filter(member.replace(name=name, deep=False), str(folder))
+            target = folder / member.name
+            if target.exists():
+                kept += 1
+                continue
+            # Renamed once complete, so that a rerun after an interrupted
+            # restore doesn't keep half a file.
+            partial = member.replace(name=f"{member.name}.restoring", deep=False)
+            # Without its old modification time: the app rebuilds its alias cache
+            # only from a dictionary that is newer than the cache.
+            archive.extract(partial, folder, set_attrs=False, filter="data")
+            os.replace(folder / partial.name, target)
+            restored += 1
+    return restored, kept
+
+
 def _file_sha256(path: Path) -> bytes:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -142,28 +226,34 @@ def _timestamp_from_key(key: str) -> datetime | None:
     return datetime.strptime(match.group(1), "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
 
 
+def _files_key(object_key: str) -> str:
+    """The files archive of the backup that ``object_key`` belongs to."""
+    return object_key.removesuffix(DUMP_SUFFIX).removesuffix(FILES_SUFFIX) + FILES_SUFFIX
+
+
 def retention_keys(keys: list[str], now: datetime | None = None) -> set[str]:
-    dated = [(key, _timestamp_from_key(key)) for key in keys]
-    dated = [(key, stamp) for key, stamp in dated if stamp is not None]
-    dated.sort(key=lambda item: item[1], reverse=True)
+    """The keys to keep. A backup's dump and files archive share a timestamp, so
+    they are kept or pruned together."""
+    stamps = {key: stamp for key in keys if (stamp := _timestamp_from_key(key))}
+    dumps = {stamp for key, stamp in stamps.items() if key.endswith(DUMP_SUFFIX)}
+    complete = dumps & {stamp for key, stamp in stamps.items() if key.endswith(FILES_SUFFIX)}
     cutoff = (now or datetime.now(timezone.utc)) - KEEP_ALL_WITHIN
-    keep = {key for key, stamp in dated if stamp >= cutoff}
+    keep = {stamp for stamp in stamps.values() if stamp >= cutoff}
     buckets: tuple[tuple[int, Callable[[datetime], object]], ...] = (
         (7, lambda stamp: stamp.date()),
         (4, lambda stamp: stamp.isocalendar()[:2]),
         (12, lambda stamp: (stamp.year, stamp.month)),
     )
     for limit, bucket_of in buckets:
-        seen = set()
-        for key, stamp in dated:
+        points: dict[object, datetime] = {}
+        for stamp in sorted(dumps, reverse=True):
             bucket = bucket_of(stamp)
-            if bucket in seen:
-                continue
-            seen.add(bucket)
-            keep.add(key)
-            if len(seen) == limit:
-                break
-    return keep
+            # The newest, unless it lacks the files that an earlier one has: a run
+            # that failed on them must not displace a complete backup.
+            if bucket not in points or (stamp in complete and points[bucket] not in complete):
+                points[bucket] = stamp
+        keep.update(list(points.values())[:limit])
+    return {key for key, stamp in stamps.items() if stamp in keep}
 
 
 def _r2_client():
@@ -188,46 +278,80 @@ def _prune(client, bucket: str, prefix: str) -> int:
     keys = _list_keys(client, bucket, prefix)
     keep = retention_keys(keys)
     stale = [key for key in keys if _timestamp_from_key(key) and key not in keep]
+    removed = len(stale)
     for offset in range(0, len(stale), 1000):
         batch = stale[offset : offset + 1000]
-        client.delete_objects(
+        response = client.delete_objects(
             Bucket=bucket,
             Delete={"Objects": [{"Key": key} for key in batch], "Quiet": True},
         )
-    return len(stale)
+        # The next run tries these again.
+        for error in response.get("Errors", []):
+            removed -= 1
+            print(f"could not prune {error['Key']}: {error.get('Message')}", file=sys.stderr)
+    return removed
+
+
+def _encrypt_and_upload(
+    client, bucket: str, object_key: str, source: Path, encryption_key: bytes
+) -> None:
+    """Encrypt and upload ``source``, removing each local copy once it is used."""
+    encrypted_path = source.with_name(f"{source.name}.enc")
+    sha256 = encrypt_file(source, encrypted_path, encryption_key)
+    source.unlink()
+    client.upload_file(
+        str(encrypted_path),
+        bucket,
+        object_key,
+        ExtraArgs={
+            "ContentType": "application/octet-stream",
+            "Metadata": {"sha256": sha256, "encryption": "AES-256-GCM"},
+        },
+    )
+    encrypted_path.unlink()
+
+
+def _download_and_decrypt(
+    client, bucket: str, object_key: str, destination: Path, encryption_key: bytes
+) -> None:
+    encrypted_path = destination.with_name(f"{destination.name}.enc")
+    client.download_file(bucket, object_key, str(encrypted_path))
+    decrypt_file(encrypted_path, destination, encryption_key)
+    encrypted_path.unlink()
 
 
 def backup() -> str:
     database = _database_url()
-    key_path = Path(
-        os.getenv("BACKUP_ENCRYPTION_KEY_FILE", "/run/secrets/metaharmonizer-backup.key")
-    )
-    encryption_key = _load_key(key_path)
+    encryption_key = _configured_key()
     bucket = _required_env("BACKUP_R2_BUCKET")
-    prefix = os.getenv("BACKUP_PREFIX", "postgres/").strip("/") + "/"
+    client = _r2_client()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    db_name = re.sub(r"[^A-Za-z0-9_.-]", "_", database.database or "postgres")
-    database_prefix = f"{prefix}{db_name}/"
-    object_key = f"{database_prefix}{db_name}-{stamp}.dump.enc"
+    database_prefix = _database_prefix(database)
+    object_key = f"{database_prefix}{_safe_name(database)}-{stamp}{DUMP_SUFFIX}"
+    files_key = _files_key(object_key)
 
     with tempfile.TemporaryDirectory(prefix="mh-backup-") as temp_dir:
         dump_path = Path(temp_dir) / "database.dump"
-        encrypted_path = Path(temp_dir) / "database.dump.enc"
         _dump_database(database, dump_path)
-        sha256 = encrypt_file(dump_path, encrypted_path, encryption_key)
-        client = _r2_client()
-        client.upload_file(
-            str(encrypted_path),
-            bucket,
-            object_key,
-            ExtraArgs={
-                "ContentType": "application/octet-stream",
-                "Metadata": {"sha256": sha256, "encryption": "AES-256-GCM"},
-            },
-        )
+        _encrypt_and_upload(client, bucket, object_key, dump_path, encryption_key)
+        print(f"uploaded s3://{bucket}/{object_key}")
+        # The files go after the dump: a study added in between leaves a file no
+        # row refers to, never a row whose file is missing.
+        archive_path = Path(temp_dir) / "files.tar.gz"
+        count = archive_files(archive_path)
+        _encrypt_and_upload(client, bucket, files_key, archive_path, encryption_key)
         removed = _prune(client, bucket, database_prefix)
-    print(f"uploaded s3://{bucket}/{object_key}; pruned={removed}")
+    print(f"uploaded s3://{bucket}/{files_key}; files={count}; pruned={removed}")
     return object_key
+
+
+def _newest_backup(client, bucket: str) -> str:
+    database_prefix = _database_prefix(_database_url())
+    keys = _list_keys(client, bucket, database_prefix)
+    dumps = [key for key in keys if key.endswith(DUMP_SUFFIX) and _timestamp_from_key(key)]
+    if not dumps:
+        raise RuntimeError(f"no backups found in s3://{bucket}/{database_prefix}")
+    return max(dumps, key=_timestamp_from_key)
 
 
 def _same_database(first: URL, second: URL) -> bool:
@@ -310,34 +434,39 @@ def restore(target_database_url: str, object_key: str | None, allow_production: 
     if _same_database(production, target) and not allow_production:
         raise RuntimeError("refusing to restore over the configured production database")
 
-    key_path = Path(
-        os.getenv("BACKUP_ENCRYPTION_KEY_FILE", "/run/secrets/metaharmonizer-backup.key")
-    )
-    encryption_key = _load_key(key_path)
+    encryption_key = _configured_key()
     bucket = _required_env("BACKUP_R2_BUCKET")
-    prefix = os.getenv("BACKUP_PREFIX", "postgres/").strip("/") + "/"
-    db_name = re.sub(r"[^A-Za-z0-9_.-]", "_", production.database or "postgres")
-    database_prefix = f"{prefix}{db_name}/"
     client = _r2_client()
     if object_key is None:
-        candidates = [
-            key
-            for key in _list_keys(client, bucket, database_prefix)
-            if _timestamp_from_key(key)
-        ]
-        if not candidates:
-            raise RuntimeError("no PostgreSQL backups found in R2")
-        object_key = max(candidates, key=lambda key: _timestamp_from_key(key) or datetime.min.replace(tzinfo=timezone.utc))
+        object_key = _newest_backup(client, bucket)
 
     with tempfile.TemporaryDirectory(prefix="mh-restore-") as temp_dir:
         temp_path = Path(temp_dir)
-        encrypted_path = Path(temp_dir) / "database.dump.enc"
-        dump_path = Path(temp_dir) / "database.dump"
-        client.download_file(bucket, object_key, str(encrypted_path))
-        decrypt_file(encrypted_path, dump_path, encryption_key)
+        dump_path = temp_path / "database.dump"
+        _download_and_decrypt(client, bucket, object_key, dump_path, encryption_key)
         _restore_dump(dump_path, target, temp_path)
     print(f"restored s3://{bucket}/{object_key} into {target.database}")
     return object_key
+
+
+def restore_files(object_key: str | None) -> str:
+    """Restore the files of the newest backup, or of the one ``object_key``
+    (either of its two objects) belongs to."""
+    encryption_key = _configured_key()
+    bucket = _required_env("BACKUP_R2_BUCKET")
+    client = _r2_client()
+    if object_key is None:
+        object_key = _newest_backup(client, bucket)
+    files_key = _files_key(object_key)
+    if files_key not in _list_keys(client, bucket, files_key):
+        raise RuntimeError(f"{object_key} has no files archive: it holds only the database")
+
+    with tempfile.TemporaryDirectory(prefix="mh-restore-") as temp_dir:
+        archive_path = Path(temp_dir) / "files.tar.gz"
+        _download_and_decrypt(client, bucket, files_key, archive_path, encryption_key)
+        restored, kept = extract_files(archive_path)
+    print(f"restored {restored} files from s3://{bucket}/{files_key}; {kept} were already there")
+    return files_key
 
 
 def roundtrip(
@@ -356,10 +485,7 @@ def roundtrip(
     )
     if _same_database(source, target):
         raise RuntimeError("roundtrip target must be a separate scratch database")
-    key_path = Path(
-        os.getenv("BACKUP_ENCRYPTION_KEY_FILE", "/run/secrets/metaharmonizer-backup.key")
-    )
-    encryption_key = _load_key(key_path)
+    encryption_key = _configured_key()
 
     with tempfile.TemporaryDirectory(prefix="mh-backup-roundtrip-") as temp_dir:
         temp_path = Path(temp_dir)
@@ -376,16 +502,22 @@ def roundtrip(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    keygen = commands.add_parser("keygen")
+    keygen = commands.add_parser("keygen", help="create an encryption key")
     keygen.add_argument("--key-file", type=Path, required=True)
-    commands.add_parser("backup")
-    restore_parser = commands.add_parser("restore")
+    commands.add_parser("backup", help="back up the database and the stored files")
+    restore_parser = commands.add_parser("restore", help="restore a backup's database")
     restore_parser.add_argument("--target-database-url", required=True)
-    restore_parser.add_argument("--object-key")
+    restore_parser.add_argument("--object-key", help="default: the newest backup")
     restore_parser.add_argument("--allow-production", action="store_true")
-    roundtrip_parser = commands.add_parser("roundtrip")
+    restore_files_parser = commands.add_parser(
+        "restore-files", help="restore a backup's files, keeping those already there"
+    )
+    restore_files_parser.add_argument("--object-key", help="default: the newest backup")
+    roundtrip_parser = commands.add_parser(
+        "roundtrip", help="dump, encrypt, decrypt and restore into a scratch database"
+    )
     roundtrip_target = roundtrip_parser.add_mutually_exclusive_group(required=True)
     roundtrip_target.add_argument("--target-database-url")
     roundtrip_target.add_argument("--target-database-name")
@@ -398,6 +530,8 @@ def main() -> None:
         backup()
     elif args.command == "restore":
         restore(args.target_database_url, args.object_key, args.allow_production)
+    elif args.command == "restore-files":
+        restore_files(args.object_key)
     else:
         roundtrip(args.target_database_url, args.target_database_name)
 
