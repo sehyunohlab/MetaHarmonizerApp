@@ -68,5 +68,5 @@ httpx==0.29.0
 # (OntoMapEngine → FAISS RAG) needs it. pip wheels work on Linux/Windows; on
 # macOS install from conda-forge instead (conda install -c conda-forge faiss-cpu).
 faiss-cpu>=1.16.1
-jinja2==3.1.4
+jinja2==3.1.5
 idna==3.11
