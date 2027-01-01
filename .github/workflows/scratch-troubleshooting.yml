@@ -1,0 +1,55 @@
+name: Scratch troubleshooting tests
+# Throwaway: never merged. Always ends green; the results are in the artifacts.
+on:
+  push:
+    branches: [scratch/troubleshooting]
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      jobs: ${{ steps.pick.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v5
+      # scratch/RUN lists the tests this push runs.
+      - id: pick
+        run: echo "jobs=$(jq -cR '[inputs | select(length > 0)]' -n < scratch/RUN)" >> "$GITHUB_OUTPUT"
+  run:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    name: ${{ matrix.job }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 50
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          docker image prune -af >/dev/null || true
+      - name: Run
+        timeout-minutes: 90
+        continue-on-error: true
+        env:
+          JOB: ${{ matrix.job }}
+        run: |
+          script=${JOB%%-*}
+          if [ "$JOB" != "$script" ]; then export DOCKER=${JOB#*-}; fi
+          bash "scratch/$script.sh" > "$JOB.log" 2>&1 || echo "ended with $?" >> "$JOB.log"
+          tail -c 2000 "$JOB.log"
+      - name: Keep the log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.job }}
+          path: |
+            ${{ matrix.job }}.log
+            shots/
+          if-no-files-found: ignore
+          retention-days: 90
