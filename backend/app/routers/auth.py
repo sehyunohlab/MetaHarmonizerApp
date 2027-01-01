@@ -32,7 +32,7 @@ from app.core.email import (
     send_password_reset_email,
     send_verification_email,
 )
-from app.core.errors import AppError, AuthError, ForbiddenError
+from app.core.errors import AppError, AuthError, ForbiddenError, ServiceUnavailableError
 from app.core.hibp import password_breach_count
 from app.core.limits import client_ip, sliding_window_count
 from app.core.metrics import AUTH_FAILURES
@@ -213,14 +213,17 @@ def _lock_key(email: str) -> str:
 
 async def _count_attempt(email: str) -> bool:
     """Count this attempt before the password is checked, so concurrent guesses
-    can't all pass the limit. False once the account is locked."""
+    can't all pass the limit. False once the account is locked. While attempts
+    can't be counted, nobody signs in."""
     try:
         n = await get_redis().eval(
             _COUNT_ATTEMPT, 1, _lock_key(email), settings.login_lockout_min * 60
         )
     except Exception as exc:
         logger.error("Login lockout check failed; denying login: %s", exc)
-        return False
+        raise ServiceUnavailableError(
+            "Sign-in is temporarily unavailable. Please retry shortly."
+        ) from exc
     # At least one attempt per window is evaluated, so a 0 limit can't block all logins.
     return int(n) <= max(settings.login_max_failures, 1)
 

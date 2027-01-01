@@ -51,9 +51,9 @@ docker compose --profile seed run --rm -e SEED_PASSWORD='ChangeMe!2026' seed
 
 Creates `admin@example.com` / `ChangeMe!2026` (admin, verified). That password is
 published here, so use it only on a local install; an https deployment refuses it.
-Change the email or password with `-e SEED_EMAIL=…` / `-e SEED_PASSWORD=…`. It's
-idempotent — an existing account is left unchanged (it won't reset the password),
-so run it on a fresh database or use a new email.
+Change the email or password with `-e SEED_EMAIL=…` / `-e SEED_PASSWORD=…`. It
+never changes the password or role of an existing account; it only verifies and
+approves one whose email was never verified.
 
 To stop: `docker compose down` (add `-v` to also wipe the database and caches).
 
@@ -84,9 +84,9 @@ shows in the jobs section of the Upload page; when it finishes, click
 - **Registered an account but can't sign in** — only the *first* account on an empty
   database is auto-verified. Later self-registrations must confirm their email, which a
   local install can't send, so sign-in is blocked ("verify your email" / "awaiting
-  approval"). Easiest fix: set `AUTH_MODE=none` (skip login), then
-  `docker compose up -d --force-recreate api`. Or reset with `docker compose down -v` and
-  register once, or seed an account.
+  approval"). Easiest fix: verify the account yourself with
+  `docker compose --profile seed run --rm -e SEED_EMAIL=you@example.com seed`. Or set
+  `AUTH_MODE=none` (skip login), then `docker compose up -d --force-recreate api`.
 - **Credentials from someone else don't work** — accounts live in the database and don't
   transfer between machines/installs; each install needs its own first account (or seed).
 - **Ontology mapping returns no NCIt / UBERON codes** — the KB step didn't complete.

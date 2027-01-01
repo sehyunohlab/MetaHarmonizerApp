@@ -5,6 +5,10 @@ through the email-verification flow. If the users table is empty the account
 is created as the bootstrap **admin** (auto-verified); otherwise it is a
 verified **curator** unless ``--role admin`` is passed.
 
+An existing account whose email was never verified is marked verified and
+approved instead. That needs no password, and changes neither the account's
+password nor its role.
+
 Usage (from ``backend/`` with the venv active and ``.env`` pointing at the DB)::
 
     SEED_EMAIL=you@example.com SEED_PASSWORD='S3cret!' python -m scripts.seed_account
@@ -31,12 +35,24 @@ from app.repositories import users as users_repo
 _PUBLISHED_PASSWORDS = frozenset({"ChangeMe!2026", "CiSmoke!2026", "DemoPortal2026!", "S3cret!"})
 
 
-async def seed(email: str, password: str, name: str | None, role: str | None) -> None:
+async def seed(email: str, password: str | None, name: str | None, role: str | None) -> None:
     async with SessionLocal() as db:
         existing = await users_repo.get_by_email(db, email)
-        if existing:
+        if existing and existing.email_verified:
             print(f"User already exists: {email} (role={existing.role}). No change.")
             return
+        if existing:
+            existing.email_verified = existing.approved = True
+            await db.commit()
+            print(
+                f"Existing account marked as verified and approved: {email} "
+                f"(role={existing.role}). Its password and role are unchanged."
+            )
+            return
+        if not password:
+            raise SystemExit(
+                f"No account for {email}. To create it, set SEED_PASSWORD or pass --password."
+            )
 
         is_bootstrap = await users_repo.count_users(db) == 0
         final_role = role or ("admin" if is_bootstrap else "curator")
@@ -69,8 +85,6 @@ def main() -> None:
     args = parser.parse_args()
     if not args.email:
         parser.error("set SEED_EMAIL or pass --email")
-    if not args.password:
-        parser.error("set SEED_PASSWORD or pass --password")
     if settings.is_production_like and args.password in _PUBLISHED_PASSWORDS:
         parser.error("that password is published in this repository; choose another")
 

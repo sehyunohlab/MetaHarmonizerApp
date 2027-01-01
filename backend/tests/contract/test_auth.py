@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 import time
 import uuid
 
@@ -21,6 +22,7 @@ import app.core.settings as settings_mod
 import app.db.session as db_session
 from app.db.models import AuditEvent, User
 from app.repositories import users as users_repo
+from scripts import seed_account
 
 pytestmark = pytest.mark.asyncio
 
@@ -247,13 +249,58 @@ async def test_login_fails_closed_when_lockout_store_is_unavailable(client, monk
             json={"email": email, "password": "right-pass"},
         )
         monkeypatch.setattr(auth_mod, "get_redis", unavailable_redis)
-        response = await c.post(
-            "/api/v1/auth/login",
-            json={"email": email, "password": "right-pass"},
-        )
+        responses = [await _login(c, email, pw) for pw in ("right-pass", "wrong-pass")]
 
-    assert response.status_code == 429
-    assert response.json()["error"]["code"] == "ACCOUNT_LOCKED"
+    # The same answer for both, so an outage can't be used to test passwords.
+    for response in responses:
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+        assert "set-cookie" not in response.headers
+
+
+async def _seed(monkeypatch, maker, *args: str) -> None:
+    """Run the seed command as the operator does, against the test database."""
+    monkeypatch.setattr(seed_account, "SessionLocal", maker)
+    monkeypatch.setattr(sys, "argv", ["seed_account", *args])
+    for name in ("SEED_EMAIL", "SEED_PASSWORD", "SEED_ROLE"):
+        monkeypatch.delenv(name, raising=False)
+    await asyncio.to_thread(seed_account.main)
+
+
+async def test_seeding_an_unverified_account_lets_its_owner_in(client, monkeypatch, capsys):
+    make_client, domain, maker = client
+    email = "never-got-the-email@gmail.com"  # untrusted domain: also unapproved
+    async with await make_client() as c:
+        await _register(c, f"admin@{domain}")
+        await _register(c, email, "right-pass")
+        blocked = await _login(c, email, "right-pass")
+        assert blocked.json()["error"]["code"] == "EMAIL_NOT_VERIFIED"
+
+        await _seed(
+            monkeypatch, maker, "--email", email, "--password", "other-pass", "--role", "admin"
+        )
+        assert "marked as verified and approved" in capsys.readouterr().out
+
+        assert (await _login(c, email, "other-pass")).status_code == 401
+        allowed = await _login(c, email, "right-pass")
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["user"]["role"] == "curator"
+
+
+async def test_seeding_needs_a_password_only_to_create_an_account(client, monkeypatch):
+    make_client, domain, maker = client
+    email = f"unverified@{domain}"
+    async with await make_client() as c:
+        await _register(c, f"admin@{domain}")
+        await _register(c, email, "right-pass")
+        await _seed(monkeypatch, maker, "--email", email)
+        assert (await _login(c, email, "right-pass")).status_code == 200
+
+        # A mistyped address creates nothing.
+        with pytest.raises(SystemExit, match="No account"):
+            await _seed(monkeypatch, maker, "--email", f"mistyped@{domain}")
+    async with maker() as s:
+        assert await users_repo.get_by_email(s, f"mistyped@{domain}") is None
 
 
 async def test_concurrent_wrong_passwords_stop_at_lockout_limit(client):
