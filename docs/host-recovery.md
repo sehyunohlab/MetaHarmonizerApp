@@ -46,7 +46,7 @@ revoked, so that nobody can use what is on the old server's disk:
 | `BACKUP_R2_*` for the new server's own backups | New read-and-write key in the storage account | Nothing |
 | `R2_KEY`, `R2_SECRET`, if uploads are in a bucket | New key in the storage account | No uploads or exports until it is set |
 | `RESEND_API_KEY` | New key in the email account | No verification or reset emails until it is set |
-| `FEDERATION_PRIVATE_KEY`, if you exchange mappings. Release v0.2.0 always needs one for step 9 | Random; have your peers replace your old public key with the new one | Peers refuse your exports until they do |
+| `FEDERATION_PRIVATE_KEY`, if you exchange mappings | Random; have your peers replace your old public key with the new one | Peers refuse your exports until they do |
 | `GEMINI_API_KEY` | New key in the provider account | No LLM help with the hardest columns until it is set |
 | `UMLS_API_KEY` | New key in the provider account | Nothing: only building a knowledge base uses it |
 | `SENTRY_DSN` | Copy it from the Sentry project | Nothing |
@@ -80,10 +80,11 @@ uploaded before the loss.
 *Check:* `docker run --rm hello-world` and `docker compose version` work without
 `sudo`.
 
-**3. Check out the release** that was on `main` when the server was lost; put
-that time in the command. If you know the exact commit that was deployed, use
-that. A release can restore any backup older than itself, because it upgrades the
-database when it starts. It cannot run on a newer database.
+**3. Check out the release** that was running, with `git switch --detach` and its
+tag or commit. If you don't know it, the last command here finds what was on
+`main` at a given time: put in when the server was lost. A release can restore any
+backup older than itself, because it upgrades the database when it starts. It
+cannot run on a newer database.
 
 ```bash
 git clone https://github.com/sehyunohlab/MetaHarmonizerApp.git
@@ -91,7 +92,9 @@ cd MetaHarmonizerApp
 git switch --detach "$(git rev-list -1 --first-parent --before='2026-12-31 02:00 UTC' origin/main)"
 ```
 
-*Check:* `git log -1` shows a commit from before that time.
+*Check:* `git log -1` shows that release, or a commit from before that time, and
+`ls docs/host-recovery.md` finds this page. A release without it, such as v0.2.0,
+lacks commands used below: take a newer one.
 
 **4. Configure and build.**
 
@@ -128,7 +131,9 @@ backup_tool fingerprint
 *Check:* it prints the fingerprint on the custody entry.
 
 **5. Import the knowledge base** that this release pins, from that bundle's own
-permanent release. Don't use `kb-latest`: it may hold another bundle.
+permanent release. Don't use `kb-latest`: it may hold another bundle. A bundle you
+built yourself is in no release and no backup: use your own copy, or build it again
+([DEPLOY.md](../DEPLOY.md) section 3).
 
 ```bash
 sha=$(sed -nE 's/^KB_BUNDLE_SHA256=([0-9a-f]{64}).*/\1/p' .env.example)
@@ -217,12 +222,13 @@ checkout on the server, with `backup_tool` from step 4 above.
 2. Show the key with `sudo cat ~/.config/metaharmonizer/backup.key` and copy it
    from the terminal straight into a new custody entry named `MetaHarmonizer
    backup key <fingerprint>`. Never send it by chat, email or ticket.
-3. Each of the two people opens the entry on their own computer, runs this and
-   pastes the stored key. It must print the fingerprint from step 1, which
-   `backup_tool list` also shows for every backup made with this key.
+3. Each of the two people opens the entry on their own computer, runs this (on
+   Windows with `py` instead of `python3`) and pastes the stored key at the
+   `Password:` prompt, which doesn't show it. It must print the fingerprint from
+   step 1, which `backup_tool list` also shows for every backup made with this key.
 
    ```bash
-   python3 -c 'import base64, getpass, hashlib; print(hashlib.sha256(base64.urlsafe_b64decode(getpass.getpass("Key: "))).hexdigest()[:16])'
+   python3 -c "import base64, getpass, hashlib; print(hashlib.sha256(base64.urlsafe_b64decode(getpass.getpass())).hexdigest()[:16])"
    ```
 
 4. Record the date, the fingerprint and both names.

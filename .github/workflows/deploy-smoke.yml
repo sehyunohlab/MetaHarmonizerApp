@@ -34,6 +34,7 @@ on:
       - "scripts/test_sweep_repository.sh"
       - "scripts/report_automatic_failure.sh"
       - "scripts/test_report_automatic_failure.sh"
+      - "deploy/systemd/metaharmonizer-backup.service"
       - "deploy/systemd/metaharmonizer-kb-update.service"
       - ".github/workflows/deploy-smoke.yml"
   pull_request:
@@ -278,6 +279,7 @@ jobs:
           EOF
           docker compose run --rm -T --user "$(id -u):$(id -g)" -v "$keys:/keys" \
             api python -m scripts.backup_postgres keygen --key-file /keys/backup.key
+          escrowed_key=$(cat "$keys/backup.key")
           sudo chown 1000:1000 "$keys/backup.key"
 
           auth="Authorization: Bearer $(sign_in)"
@@ -301,9 +303,12 @@ jobs:
           test -f "$HOME/.local/state/metaharmonizer/backup/last-success"
           docker compose down --volumes
           test -z "$(docker volume ls -q --filter label=com.docker.compose.project=metaharmonizer)"
+          sudo rm "$keys/backup.key"
           sed -i "s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" .env
           echo "POSTGRES_PASSWORD=$(openssl rand -hex 32)" >> .env
 
+          printf '%s\n' "$escrowed_key" |
+            sudo install -m 600 -o 1000 -g 1000 /dev/stdin "$keys/backup.key"
           backup_tool list | grep "files=yes key=$(backup_tool fingerprint)"
           backup=$(backup_tool list | awk 'NR == 1 {print $1}')
           backup_tool restore --allow-production --object-key "$backup"
