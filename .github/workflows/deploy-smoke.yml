@@ -78,12 +78,16 @@ jobs:
           bash -n scripts/test_report_automatic_failure.sh
           bash scripts/test_report_automatic_failure.sh
 
-      # Minimal env the api/worker/seed services read via `env_file: .env`.
+      # Minimal env the api/worker/seed services read via `env_file: .env`. The
+      # browser journey includes a guest session, which only the demo profile
+      # allows; the external-database job below runs the production defaults.
       - name: Write .env
         run: |
           cat > .env <<'EOF'
           ENGINE_IMPL=mock
           JOB_MODE=queue
+          DEPLOYMENT_PROFILE=demo
+          ANONYMOUS_ACCESS_ENABLED=true
           AUTH_MODE=jwt
           HIBP_CHECK=false
           JWT_SECRET=ci-smoke-secret-key-at-least-32-bytes-long!!
