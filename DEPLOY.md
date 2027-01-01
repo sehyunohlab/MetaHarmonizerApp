@@ -72,13 +72,27 @@ Nobody can sign up until you have created the first administrator (section 6).
 
 To change a setting, edit `.env` and run `docker compose up -d`.
 
-Two further limits have defaults you can override the same way: three active
-studies per account (`JOB_MAX_ACTIVE_PER_USER`), and a global queue cap of 200
-(`JOB_MAX_QUEUE_DEPTH`). They bound accidental load.
+Three further limits have defaults you can override the same way: three active
+studies per account (`JOB_MAX_ACTIVE_PER_USER`), 20 runs per account in any
+rolling 24 hours (`JOB_QUOTA_PER_USER`, `JOB_QUOTA_WINDOW_HOURS`), and a global
+queue cap of 200 (`JOB_MAX_QUEUE_DEPTH`). They bound accidental load.
 They do not stop someone who can register more accounts, which is why
 `ALLOWED_EMAIL_DOMAINS` is the control that matters on a public instance.
 
 You can also change who is approved without editing files:
+At 20, all 50 active curators a host is planned for can use their whole run quota
+in one day: 1,000 runs, against the 2,700 a day planned for one worker
+([scaling plan](docs/scaling-plan.md)). The quota covers every role, and an
+accepted run counts even if it is cancelled or its study is deleted. A guest's
+quota ends with the guest session, so what bounds all guests together is
+`ANONYMOUS_MAX_GLOBAL_ACTIVE_JOBS` (10 at once).
+
+To change the quota, edit `.env` and run `docker compose up -d api`.
+`JOB_QUOTA_PER_USER=0` turns it off, which suits `AUTH_MODE=none`, where everyone
+shares one account. Any other value must be at least 2, because the check that
+ends every deployment submits two runs from one account.
+
+Registration can also be closed later without editing files:
 
 ```bash
 scripts/registration_mode.sh open --domains "example.org,partner.org"

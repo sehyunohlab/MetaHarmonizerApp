@@ -7,6 +7,7 @@ services:
       AUTH_MODE: jwt
       ENGINE_IMPL: mock
       JOB_MODE: queue
+      JOB_QUOTA_PER_USER: "0"
       RATE_LIMIT_AUTH: "100000"
       RATE_LIMIT_ANON: "100000"
       DEPLOYMENT_PROFILE: demo

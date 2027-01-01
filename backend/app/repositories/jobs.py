@@ -8,7 +8,8 @@ On terminal failure after retries, a row is also written to ``job_failures``
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import math
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,11 +17,38 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import JobFailure, JobRun
 
 
-async def create_job(db: AsyncSession, *, study_id: str, kind: str) -> JobRun:
-    job = JobRun(study_id=study_id, kind=kind, state="queued", attempt=0)
+async def create_job(
+    db: AsyncSession, *, study_id: str, kind: str, owner_id: int | None = None
+) -> JobRun:
+    job = JobRun(study_id=study_id, owner_id=owner_id, kind=kind, state="queued", attempt=0)
     db.add(job)
     await db.flush()
     return job
+
+
+async def quota_wait_seconds(
+    db: AsyncSession, owner_id: int, *, limit: int, window_hours: int
+) -> int:
+    """Seconds until the account may submit again: 0 while it has fewer than
+    ``limit`` runs in the last ``window_hours``, else until its ``limit``-th
+    newest run leaves that window. A run that failed before a worker started it
+    (storage or queue unavailable) doesn't count."""
+    now = datetime.now(timezone.utc)
+    window = timedelta(hours=window_hours)
+    frees_a_slot = await db.scalar(
+        select(JobRun.created_at)
+        .where(
+            JobRun.owner_id == owner_id,
+            JobRun.created_at > now - window,
+            or_(JobRun.state != "failed", JobRun.started_at.is_not(None)),
+        )
+        .order_by(JobRun.created_at.desc())
+        .offset(limit - 1)
+        .limit(1)
+    )
+    if frees_a_slot is None:
+        return 0
+    return math.ceil((frees_a_slot + window - now).total_seconds())
 
 
 async def get_job(db: AsyncSession, job_id: int) -> JobRun | None:

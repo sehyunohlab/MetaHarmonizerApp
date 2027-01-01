@@ -14,6 +14,7 @@ Skipped if Postgres is unreachable.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 import httpx
@@ -190,8 +191,108 @@ async def test_active_study_cannot_be_filed_or_deleted_to_free_its_job_slot(env,
         assert deleted.status_code == 204, deleted.text
 
 
+def _upload(number: int) -> dict:
+    """A schema-only upload whose content differs by ``number``."""
+    return {
+        "files": {"file": (f"study{number}.csv", f"SEX,N\nMale,{number}\n".encode(), "text/csv")},
+        "data": {"mode": "schema"},
+    }
+
+
+@pytest.mark.parametrize("role", ["admin", "curator", "guest"])
+async def test_job_quota_holds_for_every_role_after_the_study_is_deleted(env, monkeypatch, role):
+    make_client, domain = env
+    monkeypatch.setattr(settings_mod.settings, "job_quota_per_user", 1)
+    monkeypatch.setattr(settings_mod.settings, "anonymous_access_enabled", True)
+
+    async with make_client() as c:
+        session = await register_and_login(c, f"first@{domain}")  # bootstrap admin
+        if role == "curator":
+            session = await register_and_login(c, f"second@{domain}")
+        elif role == "guest":
+            session = (await c.post("/api/v1/auth/anonymous")).json()
+        headers = {"Authorization": f"Bearer {session['access_token']}"}
+
+        accepted = await c.post("/api/v1/harmonize", headers=headers, **_upload(1))
+        assert accepted.status_code == 202, accepted.text
+        study_id = accepted.json()["study_id"]
+        # Sending the same file again returns the run in flight, even at the limit.
+        duplicate = await c.post("/api/v1/harmonize", headers=headers, **_upload(1))
+        assert (duplicate.status_code, duplicate.json().get("study_id")) == (202, study_id)
+
+        async with db_session.SessionLocal() as s:
+            await s.execute(
+                sa.update(Study).where(Study.id == study_id).values(status="review")
+            )
+            await s.commit()
+        deleted = await c.delete(f"/api/v1/studies/{study_id}", headers=headers)
+        assert deleted.status_code == 204, deleted.text
+
+        refused = await c.post("/api/v1/harmonize", headers=headers, **_upload(2))
+    assert refused.status_code == 429, refused.text
+    assert int(refused.headers["Retry-After"]) == pytest.approx(24 * 3600, abs=60)
+    assert "limit of 1 harmonization run(s) per 24 h" in refused.json()["error"]["message"]
+
+
+async def test_job_quota_holds_for_submissions_sent_at_once(env, monkeypatch):
+    make_client, domain = env
+    monkeypatch.setattr(settings_mod.settings, "job_quota_per_user", 2)
+    monkeypatch.setattr(settings_mod.settings, "job_quota_window_hours", 48)
+    # The quota must not rely on the active-job cap to serialize submissions.
+    monkeypatch.setattr(settings_mod.settings, "job_max_active_per_user", 0)
+
+    async with make_client() as c:
+        user = await register_and_login(c, f"burst@{domain}")
+        headers = {"Authorization": f"Bearer {user['access_token']}"}
+        responses = await asyncio.gather(
+            *(c.post("/api/v1/harmonize", headers=headers, **_upload(n)) for n in range(6))
+        )
+    assert sorted(r.status_code for r in responses) == [202, 202, 429, 429, 429, 429]
+    refused = next(r for r in responses if r.status_code == 429)
+    assert int(refused.headers["Retry-After"]) == pytest.approx(48 * 3600, abs=60)
+
+
+async def test_losing_the_dedup_race_uses_no_quota(env, monkeypatch):
+    make_client, domain = env
+    monkeypatch.setattr(settings_mod.settings, "job_quota_per_user", 2)
+    from app.repositories import studies as studies_repo
+
+    lookup = studies_repo.find_active_by_content
+
+    async def miss_once(*_args, **_kwargs):
+        monkeypatch.setattr(studies_repo, "find_active_by_content", lookup)
+        return None
+
+    async with make_client() as c:
+        user = await register_and_login(c, f"race@{domain}")
+        headers = {"Authorization": f"Bearer {user['access_token']}"}
+        winner = await c.post("/api/v1/harmonize", headers=headers, **_upload(1))
+        assert winner.status_code == 202, winner.text
+
+        # The loser doesn't see the winner, so its insert hits the unique index.
+        monkeypatch.setattr(studies_repo, "find_active_by_content", miss_once)
+        loser = await c.post("/api/v1/harmonize", headers=headers, **_upload(1))
+        assert loser.json()["study_id"] == winner.json()["study_id"], loser.text
+
+        second = await c.post("/api/v1/harmonize", headers=headers, **_upload(2))
+    assert second.status_code == 202, second.text
+
+
+async def test_job_quota_of_zero_is_off(env, monkeypatch):
+    make_client, domain = env
+    monkeypatch.setattr(settings_mod.settings, "job_quota_per_user", 0)
+
+    async with make_client() as c:
+        user = await register_and_login(c, f"unlimited@{domain}")
+        headers = {"Authorization": f"Bearer {user['access_token']}"}
+        accepted = await c.post("/api/v1/harmonize", headers=headers, **_upload(1))
+    assert accepted.status_code == 202, accepted.text
+
+
 async def test_queue_failure_cleans_upload_and_releases_dedup(env, monkeypatch):
     make_client, domain = env
+    # The failed submission must not use up the account's only run.
+    monkeypatch.setattr(settings_mod.settings, "job_quota_per_user", 1)
     stored: set[str] = set()
     failed_study_id: str | None = None
 
@@ -257,6 +358,8 @@ async def test_queue_failure_cleans_upload_and_releases_dedup(env, monkeypatch):
 
 async def test_storage_failure_fails_the_study_and_releases_dedup(env, monkeypatch):
     make_client, domain = env
+    # The failed submission must not use up the account's only run.
+    monkeypatch.setattr(settings_mod.settings, "job_quota_per_user", 1)
     stored: set[str] = set()
 
     class FlakyStorage:

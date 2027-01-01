@@ -173,6 +173,65 @@ async def test_active_job_count_is_owner_scoped(env):
         assert count == 1
 
 
+async def test_job_quota_waits_for_the_run_that_frees_a_slot(env):
+    from app.repositories import jobs as jobs_repo
+
+    now = datetime.now(timezone.utc)
+
+    def run(owner_id: int, hours_ago: int, state: str, started: bool = True) -> JobRun:
+        created = now - timedelta(hours=hours_ago)
+        return JobRun(
+            owner_id=owner_id,
+            kind="harmonize",
+            state=state,
+            created_at=created,
+            started_at=created if started else None,
+        )
+
+    async with db_session.SessionLocal() as s:
+        s.add_all(
+            [
+                run(1, 25, "succeeded"),  # left the 24-hour window
+                run(1, 23, "succeeded"),
+                run(1, 5, "running"),
+                run(1, 4, "cancelled", started=False),
+                run(1, 3, "failed"),
+                run(1, 1, "queued", started=False),
+                run(2, 1, "succeeded"),  # another account
+            ]
+        )
+        await s.commit()
+        free, full, lowered, shorter = [
+            await jobs_repo.quota_wait_seconds(s, 1, limit=limit, window_hours=hours)
+            for limit, hours in ((6, 24), (5, 24), (2, 24), (4, 10))
+        ]
+
+    # Five runs count. A quota of five waits for the 23-hour-old one, and a quota
+    # lowered to two for the second newest. Four of them are in a 10-hour window.
+    assert free == 0
+    assert full == pytest.approx(1 * 3600, abs=60)
+    assert lowered == pytest.approx(21 * 3600, abs=60)
+    assert shorter == pytest.approx(5 * 3600, abs=60)
+
+
+async def test_job_quota_window_keeps_its_length_across_a_clock_change(env, monkeypatch):
+    from app.repositories import jobs as jobs_repo
+
+    class AfterTheClocksWentForward(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2027, 3, 14, 16, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(jobs_repo, "datetime", AfterTheClocksWentForward)
+    async with db_session.SessionLocal() as s:
+        # A managed database may keep local time, where that day has 23 hours.
+        await s.execute(sa.text("SET LOCAL TimeZone = 'America/New_York'"))
+        created = AfterTheClocksWentForward.now() - timedelta(hours=23, minutes=30)
+        s.add(JobRun(owner_id=1, kind="harmonize", created_at=created))
+        await s.flush()
+        assert await jobs_repo.quota_wait_seconds(s, 1, limit=1, window_hours=24) == 1800
+
+
 async def test_arq_worker_uses_exponential_retry_delay(monkeypatch):
     from arq import Retry
     from app.workers import arq_worker

@@ -420,6 +420,9 @@ class JobRun(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     study_id: Mapped[str | None] = mapped_column(String(64))
+    # Kept on the run because the account can delete its study. Like study_id,
+    # not a foreign key: purging a guest must not lock or rewrite its runs.
+    owner_id: Mapped[int | None] = mapped_column(Integer)
     kind: Mapped[str] = mapped_column(String(40), nullable=False)
     state: Mapped[str] = mapped_column(String(20), nullable=False, default="queued")
     attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -437,6 +440,7 @@ class JobRun(Base):
             name="state_valid",
         ),
         Index("ix_job_runs_study_created", "study_id", "created_at"),
+        Index("ix_job_runs_owner_created", "owner_id", "created_at"),
     )
 
 
