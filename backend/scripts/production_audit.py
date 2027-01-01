@@ -22,6 +22,7 @@ import httpx
 from sqlalchemy import delete, select, text
 
 from app.core.errors import NotConfiguredError
+from app.core.federation_signing import sign_payload, verify_payload
 from app.core.security import hash_password
 from app.core.storage import get_storage
 from app.db.models import (
@@ -195,18 +196,27 @@ async def audit_federation(
         await db.commit()
     fed_export = checked(await client.get("/api/v1/federation/export", headers=auth)).json()
     require("payload" in fed_export and "signature" in fed_export, "federation export shape invalid")
-    exported_records = fed_export["payload"].get("mappings", [])
+    payload = fed_export["payload"]
     require(
-        any(
-            row.get("raw_key") == federation_key
-            and row.get("decision") == "accept"
-            and row.get("accepted_target") == "body_site"
-            for row in exported_records
-        ),
-        "shared decision missing from federation export",
+        verify_payload(payload, fed_export["signature"], payload["source_instance"]),
+        "federation export signature invalid",
     )
+    # Import only the audit's own record. Approving the whole export would make the
+    # audit account the promoter of every shared decision.
+    payload["mappings"] = [
+        row
+        for row in payload["mappings"]
+        if row["raw_key"] == federation_key
+        and row["decision"] == "accept"
+        and row["accepted_target"] == "body_site"
+    ]
+    require(len(payload["mappings"]) == 1, "shared decision missing from federation export")
     imported = checked(
-        await client.post("/api/v1/federation/import", headers=auth, json=fed_export)
+        await client.post(
+            "/api/v1/federation/import",
+            headers=auth,
+            json={"payload": payload, "signature": sign_payload(payload)},
+        )
     ).json()
     require(imported["status"] == "pending", "federation import bypassed review")
     approved_import = checked(

@@ -301,10 +301,22 @@ async def test_federation_is_optional_on_an_https_site(fed_app, monkeypatch):
     assert (len(report.passed), len(report.skipped)) == (0, 1)
 
 
-async def test_deploy_check_covers_federation_when_it_has_a_key(fed_app, monkeypatch):
-    app, _study_id = fed_app
+async def test_deploy_check_leaves_curated_decisions_alone(fed_app, monkeypatch):
+    app, study_id = fed_app
     monkeypatch.setattr(settings, "app_base_url", "https://harmonizer.example.org")
     monkeypatch.setattr(settings, "federation_private_key", secrets.token_hex(32))
+
+    async def curated():
+        async with db_session.SessionLocal() as s:
+            rows = await s.execute(
+                sa.select(LearnedDecision.id, LearnedDecision.updated_at)
+                .where(LearnedDecision.source_key.like(f"%{study_id}"))
+                .order_by(LearnedDecision.id)
+            )
+            return rows.all()
+
+    before = await curated()
     async with _client(app) as client:
         report = await _deploy_check(client, monkeypatch)
     assert (len(report.passed), len(report.skipped)) == (1, 0)
+    assert await curated() == before
