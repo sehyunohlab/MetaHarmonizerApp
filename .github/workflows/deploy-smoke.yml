@@ -348,8 +348,12 @@ jobs:
                   condition: service_healthy
           EOF
 
-      - name: Build the application image
-        run: docker compose -f docker-compose.yml -f docker-compose.external-db.yml -f docker-compose.ci.yml build api
+      # On a new host the knowledge-base import runs before anything has built the
+      # image, so that service has to build it.
+      - name: Build the application image through the knowledge-base import
+        run: >-
+          docker compose -f docker-compose.yml -f docker-compose.external-db.yml -f docker-compose.ci.yml
+          --profile kb run --rm kb-import python --version
 
       - name: Start the stack without the bundled Postgres
         run: docker compose -f docker-compose.yml -f docker-compose.external-db.yml -f docker-compose.ci.yml up -d external-db redis api worker
