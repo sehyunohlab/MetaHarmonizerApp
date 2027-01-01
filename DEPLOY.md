@@ -183,10 +183,27 @@ the host and allow inbound TCP 80/443.
 - **Labeled-data export:** admins pull the confirmed-mapping corpus live from
   `GET /api/v1/export/labeled`.
 - **Logs:** `docker compose logs -f api worker`. Set `SENTRY_DSN` for error tracking.
-- **Application upgrades:** deploy an exact merged revision with the
-  backup-first, preflighted command below; merging a pull request does not
-  automatically change production.
+- **Application upgrades:** move from one release to the next with
+  [docs/upgrading.md](docs/upgrading.md). Merging a pull request does not
+  automatically change a running deployment.
 - **Scale throughput:** `docker compose up -d --scale worker=N`.
+
+### Install the services
+
+The units in `deploy/systemd/` are written for the user `ubuntu` and the folder
+`/home/ubuntu/metaHarmonizer`. Run this from the root of your checkout, as the
+user who runs Docker, to install all of them for your own user and folder:
+
+```bash
+for unit in deploy/systemd/*; do
+  sed "s|/home/ubuntu/metaHarmonizer|$PWD|g; s|/home/ubuntu|$HOME|g; s|^User=ubuntu$|User=$(id -un)|" "$unit" |
+    sudo tee "/etc/systemd/system/${unit##*/}" >/dev/null
+done
+sudo systemctl daemon-reload
+```
+
+Nothing runs until you enable a timer, which the following sections do one by one.
+Repeat this step after every upgrade, because a release can change its units.
 
 ### Automatic KB rollout
 
@@ -199,16 +216,20 @@ bundle's checksum, and opens a PR that bumps `KB_BUNDLE_SHA256` in
 `.env.example`. The importer and the rollout below join the parts and verify the
 joined bundle against `KB_BUNDLE_SHA256`; a release with a single
 `kb_offline_bundle.tar.gz` still works.
-Production can look for a new bundle hourly without storing an SSH key in GitHub:
+Production can look for its bundle hourly without storing an SSH key in GitHub:
 
 ```bash
-sudo cp deploy/systemd/metaharmonizer-kb-update.* /etc/systemd/system/
-sudo systemctl daemon-reload
 sudo systemctl enable --now metaharmonizer-kb-update.timer
 systemctl list-timers metaharmonizer-kb-update.timer
 ```
 
-The updater installs only the bundle whose checksum is merged on `main`: it
+An installation of a release keeps the knowledge base that release was tested
+with. The updater reads its `KB_BUNDLE_SHA256` from the release, so it does
+nothing until an upgrade names another bundle, and then installs that one within
+the hour.
+
+A deployment that follows `main`, like the public demonstrator, gets every bundle
+whose checksum is merged on `main`: the updater
 fetches `origin/main` and reads `KB_BUNDLE_SHA256` from its `.env.example`, never
 the checksum published next to the bundle. A newer bundle, such as a
 refresh whose checksum PR is still open, is ignored until that PR is merged; the
@@ -224,7 +245,7 @@ API/worker to those volumes, waits for health, verifies the current ontology
 snapshot SHA, and restores the previous volumes automatically if validation
 fails or the run is interrupted mid-switch. It records a bundle that failed
 validation in `failed.sha256` under its state directory and does not download
-it again: later runs fail with that reason until `main` pins another bundle
+it again: later runs fail with that reason until another bundle is pinned
 (`KB_DEPLOY_FORCE=1` retries it). It keeps two successful KB volume sets by
 default.
 
@@ -243,11 +264,9 @@ journalctl -u metaharmonizer-kb-update.service -n 100 --no-pager
 
 ### Production checks and growth reports
 
-Install the five-minute health/threshold check and daily capacity report:
+Start the five-minute health/threshold check and daily capacity report:
 
 ```bash
-sudo cp deploy/systemd/metaharmonizer-ops-* /etc/systemd/system/
-sudo systemctl daemon-reload
 sudo systemctl enable --now metaharmonizer-ops-check.timer
 sudo systemctl enable --now metaharmonizer-ops-report.timer
 ```
@@ -258,92 +277,24 @@ Reports are written under
 `docs/production-operations.md`; the timers remain useful without provider
 credentials and explicitly report unconfigured delivery/backup dependencies.
 
-### Application release
+### Application release and rollback
 
-For routine code or dependency releases, use the exact-revision deployment
-command rather than an ad hoc `git pull`/Compose sequence. Before its first use,
-record the independently verified live revision once without changing that
-checkout:
+Use `scripts/deploy_revision.sh` for both, not `git pull` and Compose by hand. It
+makes and verifies a backup, builds images labeled with their revision, tests
+them, runs the production audit against your site, records what is deployed, and
+puts the previous version back if anything fails. It shares a lock with the
+knowledge-base updater. `DEPLOY_DRY_RUN=1` makes it report what it would do
+without changing anything.
 
-```bash
-git fetch --all --tags --prune
-LIVE=<known-currently-deployed-40-character-commit>
-test "$(git rev-parse HEAD)" = "$LIVE"
-git show origin/main:scripts/deploy_revision.sh > /tmp/deploy_revision.sh
-chmod 700 /tmp/deploy_revision.sh
-DEPLOY_BASE_URL=https://harmonize.example.org \
-DEPLOY_REPO_ROOT="$PWD" \
-  /tmp/deploy_revision.sh --record-current "$LIVE"
-rm /tmp/deploy_revision.sh
-git show origin/main:deploy/systemd/metaharmonizer-kb-update.service \
-  > /tmp/metaharmonizer-kb-update.service
-sudo install -m 0644 /tmp/metaharmonizer-kb-update.service /etc/systemd/system/
-rm /tmp/metaharmonizer-kb-update.service
-sudo systemctl daemon-reload
-```
+- **You run a release** (`v0.2.0`, `v0.3.0`, …): follow
+  [docs/upgrading.md](docs/upgrading.md). It lists the supported upgrades, the
+  check to run first, the way back, and when there is none.
+- **You follow `main`**, like the public demonstrator: follow
+  [docs/release-process.md](docs/release-process.md), which also describes the
+  responsibilities of developer, reviewer and operator.
 
-Then use the protected `main` head:
-
-```bash
-git fetch --all --tags --prune
-TARGET=$(git rev-parse origin/main)
-DEPLOY_TOOL="$HOME/.local/state/metaharmonizer/deploy/bin/deploy_revision.sh"
-DEPLOY_BASE_URL=https://harmonize.example.org \
-DEPLOY_REPO_ROOT="$PWD" \
-DEPLOY_DRY_RUN=1 \
-  "$DEPLOY_TOOL" "$TARGET"
-DEPLOY_BASE_URL=https://harmonize.example.org \
-DEPLOY_REPO_ROOT="$PWD" \
-  "$DEPLOY_TOOL" "$TARGET"
-```
-
-It verifies durable live commit/image/database state, shares a lock with the KB
-updater, verifies the encrypted backup, stops application services before
-changing tracked runtime inputs, builds revision-labeled images, rejects
-unreviewed schema changes, preflights dependencies and the engine, runs the
-authenticated production audit, and restores the previous checkout and images
-after a command failure or termination signal. The developer, reviewer, and
-operator responsibilities and the special procedures for migrations,
-configuration, KB updates, and rollback are in
-[`docs/release-process.md`](docs/release-process.md).
-
-### Application rollback
-
-Use an exact tested Git revision, not a moving branch name. The rollback command
-uses the same state-aware, backup-first engine as a forward release. The
-immediately previous release uses its retained exact image IDs; other targets
-must support revision-labeled builds. It republishes the SPA, recreates
-API/worker/Caddy, runs the production audit, and updates the deployment record.
-If validation fails, it restores the revision that was running when the command
-started.
-
-```bash
-git fetch --all --tags --prune
-DEPLOY_TOOL="$HOME/.local/state/metaharmonizer/deploy/bin/deploy_revision.sh"
-DEPLOY_BASE_URL=https://harmonize.example.org \
-DEPLOY_REPO_ROOT="$PWD" \
-DEPLOY_DRY_RUN=1 \
-  "$DEPLOY_TOOL" --rollback <previous-tested-commit>
-```
-
-Run once with `DEPLOY_DRY_RUN=1` to verify the target and live migration are
-compatible without switching revisions. Remove it to execute the rollback.
-
-Rollback never downgrades PostgreSQL automatically. It proceeds only when the
-target revision contains the live Alembic head. If the target predates the live
-schema, the command aborts before changing source or containers. For that case:
-
-1. Create and verify an encrypted backup.
-2. Review every intervening migration downgrade for data loss.
-3. Stop application writes.
-4. Run the explicit Alembic downgrade from the newer source revision.
-5. Run the application rollback and repeat health, login, and critical workflow checks.
-
-Additive schema changes may be backward-compatible, but the presence check is
-deliberately stricter: rollback evidence must establish compatibility rather
-than infer it. Never use `git reset --hard`, delete persistent volumes, or
-restore a production database merely to roll back application code.
-
+Never use `git reset --hard`, delete persistent volumes, or restore a production
+database merely to roll back application code.
 ## 9. Encrypted PostgreSQL backups to S3-compatible storage
 
 Backups use a dedicated S3-compatible bucket and credentials, separate from

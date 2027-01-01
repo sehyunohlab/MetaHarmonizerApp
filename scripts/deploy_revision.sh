@@ -14,6 +14,7 @@ Usage:
   DEPLOY_BASE_URL=https://example.org ./scripts/deploy_revision.sh --schema <git-ref> <from-revision> <to-revision>
   DEPLOY_BASE_URL=https://example.org ./scripts/deploy_revision.sh --record-current <git-ref>
   DEPLOY_BASE_URL=https://example.org ./scripts/deploy_revision.sh --finalize-schema <git-ref> <alembic-revision>
+  DEPLOY_BASE_URL=https://example.org ./scripts/deploy_revision.sh --recover
 
 The first form performs a backup-first deployment of origin/main, or of a
 release tag such as v0.3.0 when docs/upgrading.md lists that upgrade; it then
@@ -23,7 +24,9 @@ an older mainline revision. If that revision does not know the live database
 revision, it needs both Alembic revisions, and undoes the migrations between
 them first. The schema form executes a reviewed migration in a fail-closed
 maintenance window. The record form is a one-time bootstrap for the known live
-revision. The finalize form validates and records a repaired schema release.
+revision. The finalize form validates and records a repaired schema release. The
+recover form brings the recorded version back after a deployment that stopped
+once its migrations had begun; it undoes them first.
 
 Optional environment:
   DEPLOY_DRY_RUN=1
@@ -64,6 +67,10 @@ elif [[ "$1" == "--finalize-schema" ]]; then
   mode="finalize-schema"
   requested_ref="$2"
   expected_schema_revision="$3"
+elif [[ "$1" == "--recover" ]]; then
+  [[ $# -eq 1 ]] || usage
+  mode="recover"
+  requested_ref="HEAD"
 else
   [[ $# -eq 1 ]] || usage
   requested_ref="$1"
@@ -551,7 +558,7 @@ contain_schema_failure() {
   fi
   restore_checkout || containment_failed=1
   printf '[deploy] Application write services and the KB timer remain stopped.\n' >&2
-  printf '[deploy] Use the reviewed downgrade or roll-forward procedure; do not restart traffic first.\n' >&2
+  printf '[deploy] Do not restart them by hand. To undo the migrations and bring the recorded version back, run this tool with --recover.\n' >&2
   return "$containment_failed"
 }
 
@@ -655,11 +662,28 @@ if [[ -n "$untracked_release_inputs" ]]; then
   fail "Untracked or ignored files could enter a release build context"
 fi
 
-current_api_image="$(running_service_image api)"
-current_worker_image="$(running_service_image worker)"
-current_web_image="$(image_id metaharmonizer-web:latest)"
-current_db_revision="$(database_revision)"
-[[ -n "$current_db_revision" ]] ||
+if [[ "$mode" == "recover" ]]; then
+  # Nothing runs, so ask the database itself, whatever migrations the image has.
+  current_db_revision="$("${compose[@]}" run --rm --no-deps -T api python -c '
+import asyncio
+
+from app.db.session import SessionLocal
+from sqlalchemy import text
+
+
+async def revision():
+    async with SessionLocal() as db:
+        return await db.scalar(text("SELECT version_num FROM alembic_version"))
+
+
+print(asyncio.run(revision()))' | tail -n 1)"
+else
+  current_api_image="$(running_service_image api)"
+  current_worker_image="$(running_service_image worker)"
+  current_web_image="$(image_id metaharmonizer-web:latest)"
+  current_db_revision="$(database_revision)"
+fi
+[[ "$current_db_revision" =~ ^[0-9a-f]+$ ]] ||
   fail "Could not read the current Alembic revision"
 
 if [[ "$mode" == "record" ]]; then
@@ -777,6 +801,33 @@ fi
 
 [[ "$original_checkout" == "$deployed_commit" ]] ||
   fail "Checkout revision does not match the recorded deployment state"
+
+if [[ "$mode" == "recover" ]]; then
+  log "Bringing back the recorded version ${deployed_commit}${deployed_release:+ (${deployed_release})}"
+  "${compose[@]}" stop api worker caddy
+  if ! git grep -q -E \
+    "revision(: str)?[[:space:]]*=[[:space:]]*['\"]${current_db_revision}['\"]" \
+    "$deployed_commit" -- backend/alembic/versions; then
+    # A failure from here on leaves the services stopped, as they were.
+    schema_migration_started=1
+    log "Undoing the migrations after ${deployed_db_revision} with the image that ran them"
+    "${compose[@]}" run --rm --no-deps api alembic downgrade "$deployed_db_revision"
+    schema_migration_started=0
+  fi
+  docker tag "$deployed_api_image" metaharmonizer-api:rollback
+  docker tag "$deployed_web_image" metaharmonizer-web:rollback
+  rollback_tags_ready=1
+  runtime_may_have_changed=1
+  if systemctl is-enabled --quiet "$kb_timer"; then
+    kb_timer_was_active=1
+    kb_timer_is_stopped=1
+  fi
+  deployment_succeeded=1
+  recover_deployment || fail "The recorded version did not come back healthy; see docker compose logs api"
+  log "Recovered"
+  exit 0
+fi
+
 [[ "$current_api_image" == "$deployed_api_image" ]] ||
   fail "Running API image does not match the recorded deployment state"
 [[ "$current_worker_image" == "$deployed_api_image" ]] ||

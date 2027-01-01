@@ -4,6 +4,10 @@ This is the complete release path for another developer or operator. Merging a
 pull request does **not** automatically change production. Application releases
 are deliberately operator-triggered after protected checks pass.
 
+It describes a deployment that follows `main`, such as the public demonstrator.
+An institution that runs tagged releases upgrades with
+[upgrading.md](upgrading.md).
+
 ## Roles
 
 | Role | Responsibility | Access required |
@@ -255,11 +259,17 @@ record to bypass a later mismatch; investigate the drift first.
 
 ### Normal release
 
+Deploy the commit of `main`, not a release tag, even where both are the same
+commit: after a deployment by tag, the knowledge-base updater stays with that
+release instead of following `main`.
+
 The routine command accepts the exact `origin/main` commit and refuses:
 
 - a checkout commit different from the recorded live commit;
 - tracked changes or untracked/ignored files in release build inputs;
-- a target other than the current `origin/main`;
+- a target other than the current `origin/main` (or a release, as described in
+  [upgrading.md](upgrading.md));
+- an `.env` without `COMPOSE_FILE`, which names the Compose files of this host;
 - a mismatch between the state record and the running API, SPA, or database;
 - a ref that does not know the live Alembic revision;
 - any release that changes migration-related files;
@@ -359,41 +369,29 @@ instant Alembic starts, failure or termination is fail-closed: API, worker,
 Caddy, and the KB timer remain stopped; the old state record and both image sets
 remain available. The operator must then choose the reviewed path:
 
-- run the reviewed `alembic downgrade "$EXPECTED_FROM"` from the new image
-  before retagging `metaharmonizer-api:rollback` and
-  `metaharmonizer-web:rollback`; or
-- when downgrade is unsafe, repair or roll forward with writes stopped, check
-  image/SPA/database identity and health, then run `--finalize-schema` for the
-  target and expected Alembic revision.
-
-For a reviewed downgrade, the target migration image remains tagged `latest`
-and the old application images remain tagged `rollback`:
+- bring the recorded release back with `--recover`, as shown below; or
+- when undoing the migration is unsafe, repair or roll forward with writes
+  stopped, check image/SPA/database identity and health, then run
+  `--finalize-schema` for the target and expected Alembic revision.
 
 ```bash
-COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
-"${COMPOSE[@]}" run --rm --no-deps api \
-  alembic downgrade "$EXPECTED_FROM"
-docker tag metaharmonizer-api:rollback metaharmonizer-api:latest
-docker tag metaharmonizer-web:rollback metaharmonizer-web:latest
-"${COMPOSE[@]}" run --rm --no-deps --user 0 web-volume-init \
-  sh -c 'rm -f /srv/.release-revision'
-"${COMPOSE[@]}" run --rm web
-"${COMPOSE[@]}" up -d --no-deps --force-recreate api worker caddy
-curl --retry 30 --retry-all-errors --retry-delay 2 \
-  --fail --silent --show-error https://metaharmonizer.online/readyz
-"${COMPOSE[@]}" exec -T api \
-  python -m scripts.production_audit --origin https://metaharmonizer.online
-sudo systemctl start metaharmonizer-kb-update.timer
+DEPLOY_BASE_URL=https://metaharmonizer.online \
+DEPLOY_REPO_ROOT="$PWD" \
+  "$DEPLOY_TOOL" --recover
 ```
 
+It reads the live revision from the database, runs `alembic downgrade` in the
+image that migrated it, starts the retained images of the recorded release, waits
+until the site is ready, and restarts the KB timer. Undoing a migration removes
+what was stored in the columns and tables it added.
 For a repaired roll-forward, keep the services stopped until the target image,
 SPA, and database revision are mutually compatible. Then recreate the services,
 verify readiness, and finalize the durable state before restarting KB updates:
 
 ```bash
 git switch --detach "$TARGET"
-"${COMPOSE[@]}" run --rm web
-"${COMPOSE[@]}" up -d --no-deps --force-recreate api worker caddy
+docker compose run --rm web
+docker compose up -d --no-deps --force-recreate api worker caddy
 curl --retry 30 --retry-all-errors --retry-delay 2 \
   --fail --silent --show-error https://metaharmonizer.online/readyz
 DEPLOY_BASE_URL=https://metaharmonizer.online \
@@ -443,8 +441,16 @@ DEPLOY_REPO_ROOT="$PWD" \
 Remove `DEPLOY_DRY_RUN=1` only after the compatibility check passes.
 Rollback uses the same shared lock, backup, image identity, health, production
 audit, signal recovery, and durable state update as a forward release.
-Application rollback never downgrades PostgreSQL automatically and is refused
-unless the target revision supports the live Alembic revision. The immediately
+A target that does not know the live Alembic revision could not start, so the
+rollback is refused unless you also name both revisions, the live one and the
+target's. The refusal prints that command, and what undoing each migration
+removes:
+
+```bash
+  "$DEPLOY_TOOL" --rollback <previous-commit> <live-revision> <target-revision>
+```
+
+It is refused entirely when one of the migrations cannot be undone. The immediately
 previous release uses its exact retained image IDs, including the first
 rollback to a pre-label release. A successful rollback leaves the checkout
 detached at that revision so tracked runtime inputs remain consistent; the

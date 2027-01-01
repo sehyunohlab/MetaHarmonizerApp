@@ -79,6 +79,10 @@ if [[ "$1" == "compose" ]]; then
     [[ "${!#}" == "head" ]] || printf '%s\n' "${!#}" >"$state/db_revision"
     exit 0
   fi
+  if [[ "$args" == *" run --rm --no-deps -T api python -c "* ]]; then
+    read_state db_revision "$MOCK_DB_REVISION"
+    exit 0
+  fi
   if [[ "$args" == *" scripts.production_audit "* ]]; then
     test "${MOCK_AUDIT_FAIL:-0}" != "1"
     exit
@@ -492,10 +496,24 @@ refused v1.2.0
 says "does not list an upgrade from v1.0.0 to v1.2.0"
 never_ran "compose stop"
 
-check "a listed upgrade runs its migration and stays on its tag"
+check "an upgrade that fails after its migration can be recovered from"
 export MOCK_BUILT_API_IMAGE="sha256:api-1.1" MOCK_BUILT_WEB_IMAGE="sha256:web-1.1"
 MOCK_IMAGE_REVISION="$(git rev-parse v1.1.0)"
 export MOCK_IMAGE_REVISION
+MOCK_AUDIT_FAIL=1 refused v1.1.0
+says "run this tool with --recover"
+grep -Fxq "aaa111" "$MOCK_DOCKER_STATE/db_revision" || die "the migration did not run"
+cp "$state/current.env" "$tmp/recorded.env"
+: >"$MOCK_COMMAND_LOG"
+tool --recover || die "exit $?"
+ran "alembic downgrade def456"
+[[ "$(grep -A1 'alembic downgrade def456' "$MOCK_COMMAND_LOG" | tail -n 1)" == "migration run by sha256:api-1.1" ]] ||
+  die "an image without the migration ran the downgrade"
+grep -Fxq "sha256:api-1.0" "$MOCK_DOCKER_STATE/running_api" || die "v1.0.0 is not running"
+grep -Fxq "unknown" "$MOCK_DOCKER_STATE/served_web_revision" || die "v1.0.0's web files are not served"
+cmp -s "$state/current.env" "$tmp/recorded.env" || die "the record changed"
+
+check "a listed upgrade runs its migration and stays on its tag"
 tool v1.1.0 || die "exit $?"
 ran "alembic upgrade aaa111"
 ran "sudo systemctl start metaharmonizer-backup.service"

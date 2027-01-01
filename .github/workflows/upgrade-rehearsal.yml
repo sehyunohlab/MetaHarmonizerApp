@@ -385,6 +385,33 @@ jobs:
             echo "$FROM runs with its own knowledge base again, ${wanted:0:12} (the update took $SECONDS seconds), and harmonized 2 more studies."
           } | tee -a "$REPORT"
 
+      # What a dropped SSH connection does at the worst moment, after the migrations.
+      - name: An interrupted upgrade can be undone
+        run: |
+          set -euo pipefail
+          cd "$INSTALL"
+          tool=$HOME/.local/state/metaharmonizer/deploy/bin/deploy_revision.sh
+          log=$RUNNER_TEMP/report/interrupted.txt
+          python3 "$DATA" stored "$PRIVATE/uninterrupted.json"
+          setsid "$tool" "$NAME" > "$log" 2>&1 & pid=$!
+          timeout 1800 bash -c "until grep -q 'Verifying live image identity' '$log' || ! kill -0 $pid; do sleep 0.2; done"
+          kill -HUP -- "-$pid"
+          if wait "$pid"; then echo "::error::The interrupted upgrade succeeded"; exit 1; fi
+          cat "$log"
+          # Without a migration the tool puts the old version back by itself.
+          if grep -q 'remain stopped' "$log"; then
+            if curl -fs -o /dev/null -m 5 "$SITE/readyz"; then echo "::error::The site still answers"; exit 1; fi
+            "$tool" --recover 2>&1 | tee -a "$log"
+          fi
+          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "$SITE/readyz"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "$FROM^{commit}")"
+          python3 "$DATA" stored "$PRIVATE/recovered.json"
+          {
+            echo; echo "## An interrupted upgrade"; echo
+            echo "The connection was cut right after the new version had started. \`--recover\` brought $FROM back."; echo
+            python3 "$DATA" compare "$PRIVATE/uninterrupted.json" "$PRIVATE/recovered.json" | tail -1
+          } | tee -a "$REPORT"
+
       - name: Show what the services logged
         if: failure()
         run: |
