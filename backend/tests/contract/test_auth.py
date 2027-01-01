@@ -215,13 +215,13 @@ async def test_login_fails_closed_when_lockout_store_is_unavailable(client, monk
             json={"email": email, "password": "right-pass"},
         )
         monkeypatch.setattr(auth_mod, "get_redis", unavailable_redis)
-        response = await c.post(
-            "/api/v1/auth/login",
-            json={"email": email, "password": "right-pass"},
-        )
+        responses = [await _login(c, email, pw) for pw in ("right-pass", "wrong-pass")]
 
-    assert response.status_code == 429
-    assert response.json()["error"]["code"] == "ACCOUNT_LOCKED"
+    # The same answer for both, so an outage can't be used to test passwords.
+    for response in responses:
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+        assert "set-cookie" not in response.headers
 
 
 async def test_concurrent_wrong_passwords_stop_at_lockout_limit(client):
