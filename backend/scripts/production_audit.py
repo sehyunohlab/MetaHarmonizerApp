@@ -117,10 +117,12 @@ async def close_audit_account(account_id: int) -> None:
 
 async def _clear_account_state(db, account_id: int) -> None:
     # Remembered decisions would otherwise pre-apply to the next run's first
-    # upload, which the audit expects to start clean.
+    # upload, which the audit expects to start clean, and runs left by an audit
+    # that was killed would use up the next one's job quota.
     await db.execute(delete(SessionModel).where(SessionModel.user_id == account_id))
     await db.execute(delete(ApiToken).where(ApiToken.user_id == account_id))
     await db.execute(delete(LearnedDecision).where(LearnedDecision.owner_id == account_id))
+    await db.execute(delete(JobRun).where(JobRun.owner_id == account_id))
 
 
 async def cleanup(

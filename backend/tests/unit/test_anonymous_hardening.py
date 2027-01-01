@@ -159,6 +159,7 @@ async def test_submit_harmonize_enforces_global_anonymous_job_cap(monkeypatch, t
     monkeypatch.setattr(
         harmonize_router.studies_repo, "lock_and_count_active_for_owner", lambda *a: _async(0)
     )
+    monkeypatch.setattr(harmonize_router.settings, "job_quota_per_user", 0)
     monkeypatch.setattr(
         harmonize_router.studies_repo, "find_active_by_content", lambda *a, **kw: _async(None)
     )
@@ -203,6 +204,7 @@ async def test_submit_harmonize_drops_the_upload_when_the_owner_is_gone(monkeypa
     monkeypatch.setattr(
         harmonize_router.studies_repo, "lock_and_count_active_for_owner", lambda *a: _async(0)
     )
+    monkeypatch.setattr(harmonize_router.settings, "job_quota_per_user", 0)
     monkeypatch.setattr(
         harmonize_router.studies_repo, "find_active_by_content", lambda *a, **kw: _async(None)
     )
@@ -283,4 +285,5 @@ def test_retention_defaults_and_hourly_anonymous_cron():
     assert cfg.retention_engine_proposals_days == 30
     assert cfg.anonymous_max_global_active_jobs == 10
     assert cfg.anonymous_sessions_per_ip_per_hour == 20
+    assert (cfg.job_quota_per_user, cfg.job_quota_window_hours) == (20, 24)
     assert any(job.coroutine is anonymous_purge_job for job in WorkerSettings.cron_jobs)
