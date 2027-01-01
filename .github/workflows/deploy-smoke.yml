@@ -14,9 +14,11 @@ on:
     branches: [main]
     tags: ["v*"]
     paths:
-      - "docker-compose.yml"
+      - "docker-compose*.yml"
       - "backend/**"
       - "frontend/**"
+      - "scripts/preflight.py"
+      - "scripts/test_preflight.sh"
       - "scripts/install_backend_cpu.sh"
       - "scripts/deploy_revision.sh"
       - "scripts/rollback_revision.sh"
@@ -50,6 +52,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+
+      # The real script on this runner: correctly configured, then once for each
+      # misconfiguration it must catch. The log shows every message.
+      - name: Check that the preflight script catches every misconfiguration
+        run: |
+          shellcheck scripts/test_preflight.sh
+          bash scripts/test_preflight.sh
 
       - name: Validate release and rollback scripts
         run: |
