@@ -5,9 +5,11 @@
 #   scripts/registration_mode.sh close                       # invite-only
 #   scripts/registration_mode.sh open --domains mskcc.org    # named domains
 #   scripts/registration_mode.sh open --domains '*'          # anyone verified
+#                                                            # (demo profile only)
 #
 # Closing registration does not sign out or disable existing accounts; use admin
-# account deactivation for that.
+# account deactivation for that. The result is checked at APP_BASE_URL's /healthz,
+# or at REGISTRATION_HEALTH_URL if set.
 set -Eeuo pipefail
 
 usage() {
@@ -36,13 +38,20 @@ cd "$repo_root"
 env_file=${REGISTRATION_ENV_FILE:-.env}
 [[ -f "$env_file" ]] || { echo "Missing $env_file" >&2; exit 1; }
 
-# COMPOSE_FILE is not set in a non-interactive shell, so the production overlay
-# must be named explicitly or Compose would apply the dev override.
-compose=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
-
-current_value() {
-  sed -nE 's/^ALLOWED_EMAIL_DOMAINS=(.*)$/\1/p' "$env_file" | tail -1
+# A value of the environment file as Compose reads it: the last line wins, without
+# its inline comment or quotes.
+env_value() {
+  sed -nE "s/^$1=//p" "$env_file" | tail -1 |
+    sed -E "s/[[:space:]]+#.*//; s/^[[:space:]]+//; s/[[:space:]]+$//; s/^\"(.*)\"$/\1/; s/^'(.*)'$/\1/"
 }
+
+# Compose runs with the files listed there, like the operator's own commands.
+if [[ -z "$(env_value COMPOSE_FILE)" ]]; then
+  echo "Set COMPOSE_FILE in $env_file (see DEPLOY.md): without it Docker Compose would load" >&2
+  echo "the development override. Nothing changed." >&2
+  exit 1
+fi
+compose=(docker compose)
 
 describe() {
   local value=$1
@@ -56,7 +65,7 @@ describe() {
 }
 
 if [[ "$command" == "status" ]]; then
-  value=$(current_value)
+  value=$(env_value ALLOWED_EMAIL_DOMAINS)
   echo "ALLOWED_EMAIL_DOMAINS=${value}"
   echo "Registration is $(describe "$value")"
   running=$("${compose[@]}" exec -T api sh -lc 'printf %s "${ALLOWED_EMAIL_DOMAINS-}"' 2>/dev/null || true)
@@ -74,7 +83,24 @@ case $command in
   *) usage ;;
 esac
 
-previous_value=$(current_value)
+if [[ "$new_value" == *'*'* && "$(env_value DEPLOYMENT_PROFILE)" != demo ]]; then
+  echo "Refusing \"$new_value\": a wildcard approves anyone with an email address, and the API" >&2
+  echo "doesn't start with one unless DEPLOYMENT_PROFILE=demo. List the domains. Nothing changed." >&2
+  exit 1
+fi
+
+health_url=${REGISTRATION_HEALTH_URL:-}
+if [[ -z "$health_url" ]]; then
+  base_url=$(env_value APP_BASE_URL)
+  if [[ -z "$base_url" ]]; then
+    echo "Set APP_BASE_URL in $env_file to this deployment's address, or REGISTRATION_HEALTH_URL:" >&2
+    echo "without it the change can't be checked. Nothing changed." >&2
+    exit 1
+  fi
+  health_url="${base_url%/}/healthz"
+fi
+
+previous_value=$(env_value ALLOWED_EMAIL_DOMAINS)
 if [[ "$previous_value" == "$new_value" ]]; then
   echo "Registration is already $(describe "$new_value"); nothing to do."
   exit 0
@@ -111,10 +137,9 @@ if [[ "$applied" != "$new_value" ]]; then
   exit 1
 fi
 
-health_url=${REGISTRATION_HEALTH_URL:-https://metaharmonizer.online/healthz}
 if ! curl -fsS -o /dev/null "$health_url"; then
   restore
-  echo "Public health check failed; previous setting restored." >&2
+  echo "Health check failed at $health_url; previous setting restored." >&2
   exit 1
 fi
 
