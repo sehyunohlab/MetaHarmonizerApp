@@ -71,6 +71,7 @@ jobs:
             [[ "$name" =~ ^v[0-9][0-9A-Za-z.-]*$ ]] || { echo "::error::$name is not a release name"; exit 1; }
           done
           mkdir "$RUNNER_TEMP/report" "$RUNNER_TEMP/private"
+          sudo ss -ltnp
           {
             echo "INSTALL=$HOME/MetaHarmonizerApp"
             echo "ORIGIN=$RUNNER_TEMP/origin.git"
@@ -388,6 +389,7 @@ jobs:
         run: |
           cd "$HOME/MetaHarmonizerApp" || exit 0
           docker compose ps -a || true
+          sudo ss -ltnp || true
           docker compose logs --tail 150 api worker caddy || true
           sudo journalctl -u 'metaharmonizer-*' --no-pager | tail -150 || true
 
