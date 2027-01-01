@@ -33,6 +33,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 import tarfile
@@ -146,8 +147,6 @@ def _hf_schema_model() -> tuple[Path | None, list[Path]]:
     smaller, cross-platform, and never lose ``model.safetensors`` to symlink
     filtering under Python 3.12's ``tarfile.data_filter``.
     """
-    import os
-
     hub_roots: list[Path] = []
     if os.getenv("HF_HOME"):
         hub_roots.append(Path(os.environ["HF_HOME"]) / "hub")
@@ -277,6 +276,8 @@ def main(argv: list[str] | None = None) -> int:
         help="Permit a development-only bundle with missing required assets.",
     )
     args = parser.parse_args(argv)
+    # Where build_kb puts the corpora, not the engine's default.
+    os.environ.setdefault("METAHARMONIZER_DATA_DIR", str(_BACKEND / "data"))
     return build_bundle(
         args.output,
         dry_run=args.dry_run,
