@@ -126,6 +126,38 @@ async def test_the_deploy_check_account_does_not_take_the_first_admin_role(clien
     assert (first.role, first.email_verified) == ("admin", True)
 
 
+@pytest.mark.parametrize("profile", ["production", "demo"])
+@pytest.mark.parametrize(
+    "address", ["https://harmonize.example.org", "http://harmonizer.internal:8080"]
+)
+async def test_sign_up_waits_for_an_administrator_where_others_can_reach_it(
+    client, monkeypatch, address, profile
+):
+    make_client, domain, SessionLocal = client
+    monkeypatch.setattr(settings_mod.settings, "app_base_url", address)
+    monkeypatch.setattr(settings_mod.settings, "deployment_profile", profile)
+    async with SessionLocal() as s:
+        # Left by an earlier deployment's check; it must not count.
+        check = f"admin-1@{users_repo.DEPLOY_CHECK_DOMAIN}"
+        s.add(User(email=check, role="admin", is_active=False))
+        await s.commit()
+
+    async with await make_client() as c:
+        refused = await _register(c, f"stranger@{domain}")
+        assert refused.status_code == 403, refused.text
+        assert "--profile seed run --rm seed" in refused.json()["error"]["message"]
+
+        async with SessionLocal() as s:
+            assert await users_repo.get_by_email(s, f"stranger@{domain}") is None
+            s.add(User(email=f"operator@{domain}", role="admin"))
+            await s.commit()
+        accepted = await _register(c, f"stranger@{domain}")
+        assert accepted.status_code == 201, accepted.text
+    async with SessionLocal() as s:
+        stranger = await users_repo.get_by_email(s, f"stranger@{domain}")
+    assert (stranger.role, stranger.email_verified) == ("curator", False)
+
+
 async def test_nobody_can_register_at_the_deploy_check_domain(client):
     make_client, _, SessionLocal = client
     email = f"Admin-1@{users_repo.DEPLOY_CHECK_DOMAIN.upper()}"

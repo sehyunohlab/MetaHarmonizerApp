@@ -9,9 +9,11 @@ Token model
 
 Policy
   - Argon2id password hashing.
-  - Open signup: the first account is ``admin`` (bootstrap); everyone else is a
-    ``curator``. Trusted-domain (ALLOWED_EMAIL_DOMAINS) accounts are approved
-    automatically; others need an admin to approve them before first sign-in.
+  - Open signup: on a local install the first account is ``admin`` (bootstrap);
+    anywhere else sign-up is refused until the operator has created an admin.
+    Everyone else is a ``curator``. Trusted-domain (ALLOWED_EMAIL_DOMAINS)
+    accounts are approved automatically; others need an admin to approve them
+    before first sign-in.
   - Account lockout after LOGIN_MAX_FAILURES consecutive failed logins.
 """
 
@@ -103,6 +105,11 @@ class AccountLockedError(AppError):
 class WeakPasswordError(AppError):
     code = "WEAK_PASSWORD"
     status_code = 422
+
+
+class NoAdministratorError(AppError):
+    code = "NO_ADMINISTRATOR"
+    status_code = 403
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -261,6 +268,15 @@ async def register(
     body: RegisterRequest,
     db: AsyncSession = Depends(get_db),
 ) -> MessageResponse:
+    # The first account becomes the administrator. Where other people can reach the
+    # instance, that would hand it to whoever signs up first each time its database
+    # is new, emptied or restored, so there the operator creates that account.
+    if not settings.is_local and not await users_repo.has_admin(db):
+        raise NoAdministratorError(
+            "Sign-up is closed until this instance has an administrator. Its operator "
+            "creates one with: docker compose --profile seed run --rm seed (see DEPLOY.md)."
+        )
+
     # The deploy check's domain is reserved, so nobody can plant an account it
     # would adopt or one that hides from the first-admin count.
     if await users_repo.get_by_email(db, body.email) or users_repo.is_deploy_check(body.email):
