@@ -25,7 +25,9 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import time
+from pathlib import Path
 
 from app.engine_adapter.kb_assets import (
     KB_ONTOLOGY_TUPLES,
@@ -149,6 +151,8 @@ def main(argv: list[str] | None = None) -> int:
         help="Build the per-field corpora the target schemas' data dictionaries name.",
     )
     args = parser.parse_args(argv)
+    # Where the app and package_kb read the corpora, not the engine's default.
+    os.environ.setdefault("METAHARMONIZER_DATA_DIR", str(Path(__file__).resolve().parents[1] / "data"))
     if args.fields:
         return _build_fields()
 

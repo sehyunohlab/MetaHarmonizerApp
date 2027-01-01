@@ -62,3 +62,7 @@ def configure_logging(level: str = "info") -> None:
 
     # Quiet noisy libraries; let our app logger speak.
     logging.getLogger("uvicorn.access").handlers.clear()
+    # These two log whole request URLs: part of the password's hash in the breach
+    # check, uploaded values in the engine's NCI lookups.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("urllib3").setLevel(logging.ERROR)

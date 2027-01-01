@@ -3,13 +3,14 @@ from __future__ import annotations
 import functools
 import hashlib
 import http.server
+import os
 import tarfile
 import threading
 from pathlib import Path
 
 import pytest
 
-from scripts import graft_efo, kb_probe, package_kb, seed_kb
+from scripts import build_kb, graft_efo, kb_probe, package_kb, seed_kb
 
 
 def test_package_fails_closed_when_assets_are_incomplete(tmp_path, monkeypatch) -> None:
@@ -49,6 +50,30 @@ def test_package_allows_explicit_development_only_incomplete_bundle(
     )
 
     assert result == 0
+
+
+@pytest.mark.parametrize(
+    ("script", "step", "args"),
+    [
+        (build_kb, "_build_one", ["--only", "bodysite/uberon"]),
+        (build_kb, "_build_fields", ["--fields"]),
+        (package_kb, "build_bundle", ["-o", "bundle.tar.gz"]),
+    ],
+    ids=["build_kb", "build_kb --fields", "package_kb"],
+)
+def test_corpora_are_built_and_packaged_where_the_app_reads_them(monkeypatch, script, step, args) -> None:
+    # The engine's own default is ~/.metaharmonizer/data, where the completeness
+    # check never looks, so a build of several hours ended as incomplete.
+    monkeypatch.setenv("METAHARMONIZER_DATA_DIR", "")
+    monkeypatch.delenv("METAHARMONIZER_DATA_DIR")
+    used = []
+    monkeypatch.setattr(
+        script, step, lambda *_args, **_kwargs: used.append(os.getenv("METAHARMONIZER_DATA_DIR")) or 0
+    )
+    monkeypatch.setattr(build_kb, "installed_kb_issues", lambda **_kwargs: [])
+
+    assert script.main(args) == 0
+    assert used == [str(Path(script.__file__).resolve().parents[1] / "data")]
 
 
 def test_seed_rejects_incomplete_bundle_before_extraction(tmp_path: Path) -> None:

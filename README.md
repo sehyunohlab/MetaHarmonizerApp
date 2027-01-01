@@ -70,7 +70,7 @@ and delegated scaling work.
 
 ## Quick Start
 
-Prerequisites: Docker Engine with Compose, approximately 15 GB free disk, and
+Prerequisites: Docker Engine with Compose, approximately 35 GB free disk, and
 8 GB RAM.
 
 ```bash

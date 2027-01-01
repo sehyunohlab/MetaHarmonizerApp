@@ -52,7 +52,7 @@ services:
 
   api:
     image: metaharmonizer-api
-    build:
+    build: &api_build
       context: ./backend
       dockerfile: Dockerfile
       args:
@@ -218,7 +218,10 @@ services:
   # *and* the corpus CSVs the ontology engine loads at runtime, so a fresh
   # instance never re-downloads ontologies from NCI/OLS.
   kb-import:
+    # Runs before anything else on a new host, so it must be able to build the
+    # image. Compose builds only when the image is missing.
     image: metaharmonizer-api
+    build: *api_build
     profiles: ["kb"]
     environment:
       # Match the api/worker data root so seed_kb installs the corpus where they
@@ -249,9 +252,10 @@ services:
   #   SEED_PASSWORD=… docker compose --profile seed run --rm seed
   # SEED_PASSWORD has no default; SEED_EMAIL / SEED_ROLE override the rest.
   seed:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    # Shares the api image, which upgrades rebuild. An image of its own would
+    # stay at the version it was first built from.
+    image: metaharmonizer-api
+    build: *api_build
     profiles: ["seed"]
     env_file: .env
     environment:

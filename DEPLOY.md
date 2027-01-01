@@ -25,6 +25,7 @@ can read in this repository; the API refuses that secret on an https deployment.
 git clone https://github.com/sehyunohlab/MetaHarmonizerApp.git
 cd MetaHarmonizerApp
 cp .env.example .env
+chmod 600 .env
 ```
 
 Edit `.env` — at minimum set these for production:
@@ -32,16 +33,20 @@ Edit `.env` — at minimum set these for production:
 | Variable                                  | Set to                                                                                |
 | ----------------------------------------- | ------------------------------------------------------------------------------------- |
 | `COMPOSE_FILE`                            | `docker-compose.yml:docker-compose.prod.yml` (add `:docker-compose.external-db.yml` for a managed database) |
-| `JWT_SECRET`                              | a real 32+ byte secret: `python -c "import secrets;print(secrets.token_urlsafe(48))"` |
-| `POSTGRES_PASSWORD`                       | a strong password                                                                     |
+| `DOMAIN`                                  | the host name people will open, without `https://` (e.g. `harmonize.example.org`)     |
+| `ACME_EMAIL`                              | a mailbox you read, for the certificate account. Let's Encrypt refuses `example.org` addresses |
+| `JWT_SECRET`                              | a random secret: `openssl rand -hex 32`                                               |
+| `POSTGRES_PASSWORD`                       | another one from `openssl rand -hex 32`. Use only letters and digits: it becomes part of a connection URL |
 | `JOB_MODE`                                | `queue` (so the worker runs harmonizations)                                           |
 | `ALLOWED_EMAIL_DOMAINS`                   | your org's email domain(s), comma-separated                                           |
 | `CORS_ORIGINS` / `APP_BASE_URL`           | your public URL (e.g. `https://harmonize.example.org`)                                |
 | `HF_HUB_OFFLINE` / `TRANSFORMERS_OFFLINE` | `1` (load models from the seeded cache)                                               |
-| `RESEND_API_KEY`                          | for verification/reset email; without it, delivery is skipped without logging tokens  |
+| `RESEND_API_KEY`                          | a sending key from [Resend](https://resend.com). Everyone except the accounts you create yourself must confirm their address by email before they can sign in (section 7) |
+| `EMAIL_FROM`                              | a sender at a domain you verified in Resend, e.g. `MetaHarmonizer <no-reply@harmonize.example.org>`. The shipped `onboarding@resend.dev` reaches only the owner of the Resend account |
 
-The container DSNs for Postgres/Redis are set by compose — you do **not** edit
-`DATABASE_URL`/`REDIS_URL` for the Docker path.
+Every Compose command below stops with an error until `DOMAIN` and `ACME_EMAIL`
+are set. The container DSNs for Postgres/Redis are set by compose — you do
+**not** edit `DATABASE_URL`/`REDIS_URL` for the Docker path.
 
 ### Decide your exposure before going public
 
@@ -76,21 +81,26 @@ fate, so a single-VM deployment has a recovery point only as recent as the last
 backup. An institution with managed PostgreSQL — point-in-time recovery,
 automated patching, failover — should use it.
 
-Set `EXTERNAL_DATABASE_URL` in `.env` and add the override that leaves the
-bundled `postgres` service out:
+Set these two lines in `.env`. The third file leaves the bundled `postgres`
+service out. Then continue with section 3; every command stays the same.
 
 ```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml:docker-compose.external-db.yml
 EXTERNAL_DATABASE_URL=postgresql+asyncpg://user:password@db.example.org:5432/metaharmonizer
-
-docker compose -f docker-compose.yml -f docker-compose.prod.yml \
-               -f docker-compose.external-db.yml up -d
 ```
+
+Write the URL in this form. The API cannot start with a URL copied from a
+provider's console if it begins with `postgresql://` or ends with
+`?sslmode=require`; use `postgresql+asyncpg://` and `?ssl=require` instead.
 
 No file needs editing. The variable replaces the compose-generated DSN for the
 API, worker, and seed services, and the override assigns `postgres` to a profile
 that is never enabled so it does not start. Migrations still run on API startup,
 so the target database only needs to exist and be reachable, with the role able
 to create tables.
+
+PostgreSQL 17 is the newest version you can use. The image's `pg_dump` is version
+17 and refuses newer servers, so neither a backup nor an upgrade would work.
 
 This path is exercised in CI: the `External Database Deployment` job boots the
 stack against a separate database, asserts the bundled Postgres never starts,
@@ -107,17 +117,32 @@ and SHA-256 in `.env.example` point at the prebuilt `kb-latest` asset. Keep thos
 values in `.env`; the importer downloads the bundle when no local copy exists
 and rejects any checksum mismatch.
 
-Building a new bundle is a maintainer operation that can take several hours on a
-cold machine. Its exact prerequisite order is:
+### Build a bundle yourself
+
+Only maintainers need this. It takes several hours on a Linux machine (x86-64 or
+ARM64) with internet access, Python 3.12 and its `venv` module
+(`sudo apt install python3.12-venv` on Ubuntu). From the repository root, in this
+order:
 
 ```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+bash scripts/install_backend_cpu.sh
+export HF_HUB_OFFLINE=0 TRANSFORMERS_OFFLINE=0
 cd backend
-pip install -r requirements.txt
 python -m scripts.build_kb
 python -m scripts.build_kb --fields
 python -m scripts.warm_schema_cache
 python -m scripts.package_kb -o ../kb/kb_offline_bundle.tar.gz
 ```
+
+`install_backend_cpu.sh` installs the backend's Python dependencies, including
+MetaHarmonizer, FAISS and the CPU build of PyTorch. `pip install -r
+requirements.txt` on its own also downloads several gigabytes of GPU packages
+that nothing here uses.
+
+The `export` line lets the build download the embedding models. The engine also
+reads a `.env` in the repository root, and section 2's turns downloads off.
 
 `build_kb --fields` adds the per-field corpora the target schemas' data
 dictionaries name (for example every NCIt *Disease or Disorder* term for the
@@ -129,33 +154,51 @@ development-only artifact. The maintained quarterly build, resumable checkpoint,
 quality comparison, release upload, and checksum PR are documented in
 `docs/kb-lifecycle.md`.
 
+To install your bundle, create the folder `kb/` in the host's checkout and copy
+the bundle to `kb/kb_offline_bundle.tar.gz` before section 4; the importer then
+uses it instead of downloading one. If `kb/` already exists, Docker created it and
+copying needs `sudo`. Set `KB_BUNDLE_SHA256` in `.env` to the checksum `sha256sum`
+prints for the file: studies record that value as the knowledge base that produced
+them.
+
 ## 4. Seed the KB + models into the stack
 
 ```bash
 docker compose --profile kb run --rm kb-import
 ```
 
-This installs the KB, corpus CSVs, and models into the shared `engine_cache`,
-`corpus_data`, and `hf_cache` volumes so the API/worker load everything from
-disk. The command ends with `scripts.kb_probe` over every launch ontology and
-fails if any required asset is absent. API readiness and upload admission repeat
-the same completeness contract, so the first user task can never start an
-on-demand ontology build.
+The first run also builds the application image. Compose first looks for it in
+the public registry and reports `pull access denied`; that is normal, because the
+image is built here and never published.
+
+The command installs the KB, corpus CSVs, and models into the shared
+`engine_cache`, `corpus_data`, and `hf_cache` volumes so the API/worker load
+everything from disk. It ends with `scripts.kb_probe` over every launch ontology
+and fails if any required asset is absent. If it stops, correct the cause it
+reports and run it again; it replaces what an earlier run installed. API
+readiness and upload admission repeat the same completeness contract, so the
+first user task can never start an on-demand ontology build.
 
 ## 5. Start the stack
 
 ```bash
-docker compose up -d              # postgres, redis, api, worker, caddy, web
-docker compose ps                 # all should be healthy
-docker compose exec api curl -fsS http://localhost:8000/healthz   # 200 when the API is up
-docker compose exec api curl -fsS http://localhost:8000/readyz    # Postgres, Redis, KB all ready
+docker compose up -d --wait api worker
+docker compose exec api curl -sS http://localhost:8000/readyz
 ```
 
-Migrations run automatically on API start (`alembic upgrade head`).
+This starts Postgres, Redis, the API and the worker, and waits until they are
+healthy. Migrations run automatically on API start (`alembic upgrade head`). The
+public web server starts only in section 7, so nobody can reach the site before
+it has an administrator.
+
+If a service does not become healthy, `docker compose logs api worker` shows the
+reason. `/readyz` names the part that is not ready. If that is `ontology_kb`,
+repeat section 4.
 
 ## 6. Create the first admin
 
-Use a strong password of your own: on an https deployment the seed refuses the
+Use your own address: password resets and approval requests go there. Use a
+strong password of your own: on an https deployment the seed refuses the
 passwords published in this repository. Typing it at the prompt keeps it out of
 your shell history:
 
@@ -166,15 +209,103 @@ SEED_EMAIL=admin@example.org SEED_PASSWORD="$SEED_PASSWORD" \
 unset SEED_PASSWORD
 ```
 
-Log in at your domain (or `http://<host>` if no TLS), upload a CSV, and run a
-harmonization to confirm the engine loads offline.
+The command never changes an existing account. If you mistyped the password, run
+it again with another address.
 
 ## 7. TLS / domain
 
-Set `DOMAIN`, `ACME_EMAIL`, `APP_BASE_URL=https://...`, and
-`COOKIE_SECURE=true` in `.env`. `Caddyfile.prod` provisions and renews
-certificates automatically. Point the chosen DNS provider's A/AAAA records at
-the host and allow inbound TCP 80/443.
+Caddy serves the site on ports 80 and 443 and gets the certificate from Let's
+Encrypt, which checks the name by connecting to the host over the internet.
+Before you start Caddy:
+
+1. **DNS.** Create an A record for `DOMAIN` with the host's public IPv4 address.
+   Create an AAAA record only if the host answers on that IPv6 address: Let's
+   Encrypt tries it first. If your domain has CAA records, allow
+   `letsencrypt.org`.
+2. **Firewall.** Allow inbound TCP 80 and 443 from everywhere, both at the cloud
+   provider and on the host, and outbound TCP 443. Let's Encrypt does not publish
+   the addresses it connects from. Leave the ports open afterwards, because
+   renewals need them.
+3. **Host name.** Use a name of its own for the site, not your main domain. The
+   site tells browsers to use only HTTPS for this name and every name below it
+   for a year.
+
+Check the record from a computer outside your network. Every address in the
+answer must be one of this host's:
+
+```bash
+nslookup harmonize.example.org
+```
+
+Then start the web server and follow its log:
+
+```bash
+docker compose up -d
+docker compose logs -f caddy
+```
+
+The certificate is in place when the log says `certificate obtained
+successfully`. Log in at your domain, upload a CSV, and run a harmonization to
+confirm the engine loads offline.
+
+A site that only your own network can reach cannot get this certificate. It
+needs one from your institution and a Caddy configuration that loads it
+([`tls` directive](https://caddyserver.com/docs/caddyfile/directives/tls)), which
+this repository does not include.
+
+### If the certificate is not issued
+
+Caddy logs `could not get certificate from issuer` with the reason. When Let's
+Encrypt fails, Caddy also tries ZeroSSL, so read the line whose `issuer` contains
+`letsencrypt.org`:
+
+| The log says | Do this |
+|---|---|
+| `NXDOMAIN` or `no valid A records found` | Create the A record with the host's public address, not a private one such as `10.0.0.5`, and wait until `nslookup` shows it. |
+| `Timeout during connect` or `Connection refused` | Open ports 80 and 443 at the provider and on the host. Correct or remove an AAAA record the host does not answer on. |
+| `Invalid response`, `unauthorized` or `no application protocol` | Another server answers for this name. Point the record at this host, and let nothing else answer on its ports 80 and 443. |
+| `CAA record` … `prevents issuance` | Add a CAA record that allows `letsencrypt.org`. |
+| `invalidContact` | Set `ACME_EMAIL` to a real mailbox and run `docker compose up -d`. |
+| `too many failed authorizations` | Wait for the time in the message. |
+
+Correct the cause first, then ask for the certificate again:
+
+```bash
+docker compose restart caddy
+```
+
+Caddy also tries again by itself, at growing intervals. Do not restart it
+repeatedly: Let's Encrypt refuses a name after five failed checks in an hour, and
+each start can use two. Keep the `caddy_data` volume, which holds the
+certificate: Let's Encrypt issues at most five for the same name in seven days
+([rate limits](https://letsencrypt.org/docs/rate-limits/)).
+
+### Email
+
+People who register can sign in only after they open the link in a confirmation
+email. An administrator's approval does not replace it.
+
+1. Add a domain at [resend.com/domains](https://resend.com/domains) and create the
+   DNS records it lists.
+2. When Resend shows the domain as verified, create an API key with sending
+   access.
+3. Set `RESEND_API_KEY` and `EMAIL_FROM` in `.env` and run `docker compose up -d`.
+4. Ask a colleague to register, and check that the confirmation email arrives.
+
+If it does not arrive, `docker compose logs api` shows the reason:
+
+| The log says | Do this |
+|---|---|
+| `Email delivery skipped` | Set `RESEND_API_KEY` in `.env` and run `docker compose up -d`. |
+| `Resend delivery failed` with `401` | Replace the key: Resend does not accept it. |
+| `Resend delivery failed` with `403` | Use a sender at a domain that Resend shows as verified. |
+
+The missing email is not sent again by itself. Your colleague gets a new one by
+trying to sign in and then choosing **Resend verification email**.
+
+Without a Resend account, create each account with the command in section 6 and
+add `SEED_ROLE=curator` before `SEED_PASSWORD`. Those accounts need no
+confirmation email.
 
 ## 8. Operations
 
