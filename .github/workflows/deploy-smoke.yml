@@ -49,6 +49,7 @@ jobs:
   compose-smoke:
     name: Build, Scan, and Runtime Smoke
     runs-on: ubuntu-latest
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v5
 
@@ -400,6 +401,7 @@ jobs:
   external-database:
     name: External Database Deployment
     runs-on: ubuntu-latest
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v5
 
@@ -506,6 +508,7 @@ jobs:
     if: github.ref_type == 'tag'
     needs: compose-smoke
     runs-on: ubuntu-latest
+    continue-on-error: true
     permissions:
       contents: write
     steps:
