@@ -501,17 +501,31 @@ deliberately stricter: rollback evidence must establish compatibility rather
 than infer it. Never use `git reset --hard`, delete persistent volumes, or
 restore a production database merely to roll back application code.
 
-## 9. Encrypted PostgreSQL backups to S3-compatible storage
+## 9. Encrypted backups to S3-compatible storage
+
+A backup is two objects with the same timestamp: a PostgreSQL dump
+(`….dump.enc`) and an archive of the files its rows refer to
+(`….files.tar.gz.enc`), which are the uploads, the admin-uploaded schema versions
+and the alias dictionary. Without its upload a restored study cannot be exported.
+The knowledge base is not included, because it is installed again from its
+release. A managed database's own snapshots don't contain these files either.
 
 Backups use a dedicated S3-compatible bucket and credentials, separate from
 application object storage. Cloudflare R2 is the current target, but AWS S3,
 MinIO, and compatible institutional storage use the same endpoint/bucket/key
-interface. Dumps are encrypted on the host with AES-256-GCM before upload. The
-default retention policy keeps every backup from the last 72 hours plus the
+interface. Both objects are encrypted on the host with AES-256-GCM before upload.
+The default retention policy keeps every backup from the last 72 hours plus the
 newest 7 daily, 4 weekly, and 12 monthly restore points, so the backup a
-same-day rollback takes never replaces the one its deployment took first.
+same-day rollback takes never replaces the one its deployment took first. The two
+objects of a backup are kept and deleted together.
 
-Generate the host-only encryption key once:
+With `OBJECT_STORE_URL=s3://…`, uploads are in that bucket and **not** in these
+backups, which then hold only the schema files. Protect that bucket at its
+provider with versioning or replication, or copy it to another account on a
+schedule, for example with [rclone](https://rclone.org/s3/). A bucket lock is no
+substitute, because it also stops the application from deleting a study's file.
+
+Generate the encryption key once:
 
 ```bash
 mkdir -p ~/.config/metaharmonizer
@@ -527,6 +541,9 @@ The application image runs as UID/GID 1000. The final ownership is required so
 the non-root one-shot backup container can read the mode-0600 key. Never loosen
 the key to group/world-readable permissions.
 
+No backup can be read without this key, and so far this host has the only copy.
+[Put one in custody](docs/host-recovery.md#put-the-key-in-custody) now.
+
 Put `BACKUP_R2_ENDPOINT`, `BACKUP_R2_BUCKET`,
 `BACKUP_R2_ACCESS_KEY_ID`, and `BACKUP_R2_SECRET_ACCESS_KEY` in the production
 `.env`. Run and verify one backup manually before enabling the timer:
@@ -537,10 +554,15 @@ docker compose run --rm \
   api python -m scripts.backup_postgres backup
 ```
 
+It prints an `uploaded s3://…` line for each of the two objects. If either part
+fails, the whole run fails and deletes no older backup. Each backup is a full,
+compressed copy, and about 25 are kept. A run needs free disk space for about
+twice the size of its larger object.
+
 Schedule the same one-shot backup command with the host's scheduler only after
 the manual backup and clean restore drill succeed. The repository provides an
-optional systemd adapter for Linux VMs; adjust `User`, `WorkingDirectory`, and
-the key-file host path before installation:
+optional systemd adapter for Linux VMs. Adapt the units to your user and folder
+as section 8 describes, then install this one:
 
 ```bash
 sudo cp deploy/systemd/metaharmonizer-backup.* /etc/systemd/system/
@@ -552,24 +574,31 @@ systemctl list-timers metaharmonizer-backup.timer
 Restore into a newly created, non-production database first:
 
 ```bash
-docker compose exec postgres createdb -U "$POSTGRES_USER" metaharmonizer_restore_test
+docker compose exec postgres createdb -U mh metaharmonizer_restore_test
 docker compose run --rm \
   -v "$HOME/.config/metaharmonizer/backup.key:/run/secrets/metaharmonizer-backup.key:ro" \
   api python -m scripts.backup_postgres restore \
-    --target-database-url "postgresql+asyncpg://mh:<password>@postgres:5432/metaharmonizer_restore_test"
+    --target-database-name metaharmonizer_restore_test
 ```
 
 Then point a temporary API container at that database and run `/healthz` plus
 the production audit. Never use `--allow-production` during a restore drill.
 
-`restore` takes the newest backup. To restore an earlier one, such as the backup
-a deployment took before it changed anything, pass `--object-key` with its key:
-the path after the bucket name in the `uploaded s3://…` lines of
-`journalctl -u metaharmonizer-backup.service`.
+The same command with `list` in place of `restore …` shows every backup, newest
+first. `restore` takes the newest; to restore an earlier one, such as the backup
+a deployment took before it changed anything, pass the first word of its line as
+`--object-key`. `restore` changes only the database. `restore-files` brings a
+backup's files back and keeps every file that is already there, and `verify`
+checks that no file the database refers to is missing.
+
+If the host itself is lost, follow [Recover from a lost host](docs/host-recovery.md).
+It also covers key rotation and the recovery test.
 
 For Kubernetes, Nomad, or a managed scheduler, run the same Compose/API command
-as a scheduled job and mount the encryption key from that platform's secret
-store. The backup format and restore CLI are platform-independent.
+as a scheduled job with the API's three data volumes (`uploads`,
+`schema_versions`, `schema_aliases`), and mount the encryption key from that
+platform's secret store. The backup fails if one of the volumes is not mounted.
+The backup format and restore CLI are platform-independent.
 
 ## 10. cBioPortal validation gate
 

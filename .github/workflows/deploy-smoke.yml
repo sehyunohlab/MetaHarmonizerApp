@@ -234,6 +234,101 @@ jobs:
           docker compose -f docker-compose.yml -f docker-compose.ci.yml exec -T postgres \
             dropdb -U mh metaharmonizer_restore_ci
 
+      # docs/host-recovery.md, rehearsed: destroys the host's containers, volumes
+      # and secrets, then rebuilds it from the backup bucket and the escrowed key
+      # alone. The steps below run on the recovered host.
+      - name: Recover a lost host from its encrypted backup
+        env:
+          S3_IMAGE: versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+        run: |
+          set -euo pipefail
+          api=http://localhost:8000/api/v1
+          keys="$HOME/.config/metaharmonizer"
+          storage_secret=$(openssl rand -hex 24)
+
+          backup_tool() {
+            docker compose run --rm -T \
+              -v "$keys/backup.key:/run/secrets/metaharmonizer-backup.key:ro" \
+              api python -m scripts.backup_postgres "$@"
+          }
+          sign_in() {
+            curl -fsS "$api/auth/login" -H 'Content-Type: application/json' \
+              -d '{"email":"admin@example.com","password":"CiSmoke!2026"}' | jq -er .access_token
+          }
+          # Each of these answers fails or changes if its stored file is missing.
+          read_back() {
+            auth="Authorization: Bearer $(sign_in)"
+            curl -fsS -H "$auth" "$api/export/$study/harmonized"
+            curl -fsS -H "$auth" "$api/admin/schema-versions/diff?from_id=$version&to_id=$version"
+            curl -fsS -H "$auth" "$api/admin/schema-aliases"
+          }
+
+          # The shipped unit, for this user and folder.
+          sed "s|/home/ubuntu/metaHarmonizer|$PWD|g; s|/home/ubuntu|$HOME|g; s|^User=.*|User=$USER|" \
+            deploy/systemd/metaharmonizer-backup.service |
+            sudo tee /etc/systemd/system/metaharmonizer-backup.service
+          sudo systemctl daemon-reload
+          if sudo systemctl start metaharmonizer-backup.service; then
+            echo "The backup ran without COMPOSE_FILE in .env"; exit 1
+          fi
+          sudo journalctl -u metaharmonizer-backup.service --no-pager | grep "Set COMPOSE_FILE in .env"
+          echo COMPOSE_FILE=docker-compose.yml:docker-compose.ci.yml >> .env
+
+          # Outside the Compose project, so the bucket outlives the host.
+          mkdir -p "$RUNNER_TEMP/storage/backups" "$keys"
+          docker run -d --name backup-storage -p 7070:7070 -v "$RUNNER_TEMP/storage:/storage" \
+            -e ROOT_ACCESS_KEY=ci-backup -e ROOT_SECRET_KEY="$storage_secret" \
+            "$S3_IMAGE" posix /storage
+          cat >> .env <<EOF
+          BACKUP_R2_ENDPOINT=http://$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'):7070
+          BACKUP_R2_BUCKET=backups
+          BACKUP_R2_ACCESS_KEY_ID=ci-backup
+          BACKUP_R2_SECRET_ACCESS_KEY=$storage_secret
+          EOF
+          docker compose run --rm -T --user "$(id -u):$(id -g)" -v "$keys:/keys" \
+            api python -m scripts.backup_postgres keygen --key-file /keys/backup.key
+          sudo chown 1000:1000 "$keys/backup.key"
+
+          auth="Authorization: Bearer $(sign_in)"
+          study=$(curl -fsS -H "$auth" -F mode=schema \
+            "$api/samples/cptac_clinical_demo/harmonize" | jq -er .study_id)
+          for _ in $(seq 1 60); do
+            status=$(curl -fsS -H "$auth" "$api/studies/$study" | jq -er .status)
+            if [ "$status" = review ]; then break; fi
+            sleep 1
+          done
+          test "$status" = review
+          printf 'field_name\nbody_site\n' > version.csv
+          version=$(curl -fsS -H "$auth" -F file=@version.csv \
+            "$api/admin/schema-versions?label=ci-recovery&target_schema=omicsmlprepo_cbio" | jq -er .id)
+          printf 'field,aliases\nbody_site,"where,spot"\n' > aliases.csv
+          curl -fsS -H "$auth" -F file=@aliases.csv "$api/admin/schema-aliases"
+          read_back > before.txt
+
+          sudo systemctl start metaharmonizer-backup.service ||
+            { sudo journalctl -u metaharmonizer-backup.service --no-pager; exit 1; }
+          test -f "$HOME/.local/state/metaharmonizer/backup/last-success"
+          docker compose down --volumes
+          test -z "$(docker volume ls -q --filter label=com.docker.compose.project=metaharmonizer)"
+          sed -i "s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" .env
+          echo "POSTGRES_PASSWORD=$(openssl rand -hex 32)" >> .env
+
+          backup_tool list
+          backup=$(backup_tool list | awk 'NR == 1 {print $1}')
+          backup_tool restore --target-database-name metaharmonizer --allow-production \
+            --object-key "$backup"
+          if backup_tool verify; then echo "verify passed without the files"; exit 1; fi
+          backup_tool restore-files --object-key "$backup"
+          backup_tool verify
+          docker compose up -d postgres redis api worker caddy
+          curl -fsS -o /dev/null --retry 60 --retry-delay 2 --retry-all-errors \
+            http://localhost:8000/readyz
+          read_back > after.txt
+          cmp before.txt after.txt
+
+          curl -fsS -H "Authorization: Bearer $(sign_in)" -X DELETE "$api/studies/$study"
+          docker rm -f backup-storage
+
       - name: Smoke — login returns a token
         run: |
           set -e

@@ -225,9 +225,12 @@ Before declaring operational alerting complete, record:
    updater failure, and stale/failed backup.
 5. A quarterly recipient and recovery-access review.
 
-Encrypted off-host backup and clean restore passed on 2026-08-17. Production now
-uses `OPS_REQUIRE_BACKUP=1`, so stale or failed backup state is critical. See
-`docs/backup-restore-drill-2026-08-17.md`.
+Encrypted off-host backup and clean restore of the database passed on 2026-08-17
+(`docs/backup-restore-drill-2026-08-17.md`). Production now uses
+`OPS_REQUIRE_BACKUP=1`, so stale or failed backup state is critical. A backup
+also holds the stored files, and counts as failed if either part fails. If the
+host is lost, follow [Recover from a lost host](host-recovery.md), which also
+covers custody and rotation of the encryption key.
 
 ## Cost and migration interpretation
 
