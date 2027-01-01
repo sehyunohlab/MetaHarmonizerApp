@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import re
+import secrets
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -131,3 +135,19 @@ def test_demo_profile_file_opens_the_instance(no_settings_in_env):
     assert s.allowed_email_domain_list == ["*"]
     assert s.anonymous_access_enabled is True
     assert s.max_upload_rows == 0
+
+
+def test_a_refused_setting_stops_the_kb_probe_without_printing_secrets():
+    """A deployment runs the probe in the new image before its migration."""
+    secret = secrets.token_urlsafe(32)
+    probe = subprocess.run(
+        [sys.executable, "-m", "scripts.kb_probe"],
+        cwd=REPO_ROOT / "backend",
+        env={**os.environ, "JWT_SECRET": secret, "ALLOWED_EMAIL_DOMAINS": "*"},
+        capture_output=True,
+        text=True,
+    )
+    assert probe.returncode != 0
+    assert "ALLOWED_EMAIL_DOMAINS contains a wildcard" in probe.stderr
+    assert secret[:12] not in probe.stdout + probe.stderr
+    assert secret[-12:] not in probe.stdout + probe.stderr
