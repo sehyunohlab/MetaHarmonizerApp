@@ -6,6 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from scripts import backup_postgres as backup
 
@@ -341,6 +343,43 @@ def test_backup_covers_every_folder_the_app_stores_files_in():
         admin.SCHEMA_STORE,
         admin.ALIAS_STORE,
     }
+
+
+async def test_verify_names_every_missing_file_the_database_refers_to(
+    database_url, tmp_path, monkeypatch, capsys
+):
+    from app.core import storage
+    from app.db import session
+    from app.db.models import SchemaVersion, Study
+
+    engine = create_async_engine(database_url, poolclass=sa.pool.NullPool)
+    try:
+        async with engine.connect() as connection:
+            await connection.execute(sa.text("SELECT 1"))
+    except Exception:
+        pytest.skip("dev Postgres not reachable")
+    monkeypatch.setattr(session, "SessionLocal", async_sessionmaker(engine))
+    monkeypatch.setattr(storage, "get_storage", lambda: storage.LocalStorage(tmp_path))
+    schema = tmp_path / "schema.csv"
+    (tmp_path / "kept.csv").touch()
+    async with session.SessionLocal() as db:
+        db.add_all(
+            [
+                Study(id="kept", name="kept", file_path="kept.csv"),
+                Study(id="lost", name="lost", file_path="lost.csv"),
+                SchemaVersion(target_schema="cmd", label="v2", source_path=str(schema)),
+            ]
+        )
+        await db.commit()
+
+    assert not await backup.verify()
+    lines = capsys.readouterr().out.splitlines()
+    assert "studies: 2" in lines
+    assert lines[-3:] == ["missing file: lost.csv", f"missing file: {schema}", "missing files: 2"]
+
+    (tmp_path / "lost.csv").touch()
+    schema.touch()
+    assert await backup.verify()
 
 
 def test_restore_refuses_production_database(monkeypatch):

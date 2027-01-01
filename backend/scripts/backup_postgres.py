@@ -8,6 +8,7 @@ admin-uploaded schema versions and the alias dictionary.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -531,6 +532,32 @@ def restore_files(object_key: str | None) -> str:
     return files_key
 
 
+async def verify() -> bool:
+    """Print what the configured database holds and every file it refers to that
+    is not stored; returns whether all of them are."""
+    from sqlalchemy import func, select
+
+    from app.core.storage import get_storage
+    from app.db.models import AuditEvent, Mapping, SchemaVersion, Study, User
+    from app.db.session import SessionLocal
+
+    async with SessionLocal() as db:
+        for model in (User, Study, Mapping):
+            count = await db.scalar(select(func.count()).select_from(model))
+            print(f"{model.__tablename__}: {count}")
+        print(f"newest event: {await db.scalar(select(func.max(AuditEvent.created_at)))}")
+        uploads = await db.scalars(select(Study.file_path).where(Study.file_path.is_not(None)))
+        schemas = await db.scalars(
+            select(SchemaVersion.source_path).where(SchemaVersion.source_path.is_not(None))
+        )
+    missing = [key for key in uploads if not get_storage().exists(key)]
+    missing += [path for path in schemas if not Path(path).exists()]
+    for name in missing:
+        print(f"missing file: {name}")
+    print(f"missing files: {len(missing)}")
+    return not missing
+
+
 def roundtrip(
     target_database_url: str | None = None,
     target_database_name: str | None = None,
@@ -576,6 +603,9 @@ def main() -> None:
         "restore-files", help="restore a backup's files, keeping those already there"
     )
     restore_files_parser.add_argument("--object-key", help="default: the newest backup")
+    commands.add_parser(
+        "verify", help="count the database's rows and check that every file they refer to is stored"
+    )
     roundtrip_parser = commands.add_parser(
         "roundtrip", help="dump, encrypt, decrypt and restore into a scratch database"
     )
@@ -602,6 +632,8 @@ def main() -> None:
         )
     elif args.command == "restore-files":
         restore_files(args.object_key)
+    elif args.command == "verify":
+        sys.exit(not asyncio.run(verify()))
     else:
         roundtrip(args.target_database_url, args.target_database_name)
 
