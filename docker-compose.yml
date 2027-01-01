@@ -250,9 +250,10 @@ services:
   #   SEED_PASSWORD=… docker compose --profile seed run --rm seed
   # SEED_PASSWORD has no default; SEED_EMAIL / SEED_ROLE override the rest.
   seed:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    # Shares the api image, which upgrades rebuild. An image of its own would
+    # stay at the version it was first built from.
+    image: metaharmonizer-api
+    build: *api_build
     profiles: ["seed"]
     env_file: .env
     environment:
