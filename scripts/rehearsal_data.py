@@ -3,6 +3,8 @@
 
     create   work on an installation like curators do, through its API: upload
              studies made from the public sample metadata, review and export them
+    submit   upload three studies per curator and leave them to the worker
+    finish   wait until the worker is done with the studies of `submit`
     exports  write the SHA-256 of every study's exports to a file
     stored   write every database row and the SHA-256 of every stored file to a file
     sql      run one statement on the installation's database server
@@ -174,6 +176,35 @@ def create(args: argparse.Namespace) -> None:
     admin.call("POST", "/tokens", {"scope": "read"})
 
 
+def submit(args: argparse.Namespace) -> None:
+    accounts = json.loads(args.accounts.read_text())[1:]
+    studies = {}
+    for index, upload in enumerate(sample_studies(3 * len(accounts), args.offset)):
+        account = accounts[index % len(accounts)]
+        answer = Client(args.url, account).call("POST", "/harmonize", form={"mode": "both"}, file=upload)
+        studies[answer["study_id"]] = account["email"]
+    args.studies.write_text(json.dumps(studies))
+
+
+def finish(args: argparse.Namespace) -> None:
+    accounts = {account["email"]: account for account in json.loads(args.accounts.read_text())}
+    studies = json.loads(args.studies.read_text())
+    for study, email in studies.items():
+        wait_for_review(Client(args.url, accounts[email]), study)
+    worker = _run("docker", "compose", "ps", "-q", "worker").strip()
+    start = _run("docker", "inspect", "--format", "{{.State.StartedAt}}", worker).strip()
+    left, again, seconds = query(
+        f"SELECT count(*), count(*) FILTER (WHERE attempt > 1), extract(epoch FROM max(finished_at) - '{start}')::int "
+        f"FROM job_runs WHERE finished_at > '{start}' AND study_id IN ({', '.join(repr(study) for study in studies)})"
+    )[0]
+    if left == "0":
+        raise RuntimeError("Every study was done before the services stopped, so this showed nothing")
+    print(
+        f"Of {len(studies)} studies submitted right before, {left} were waiting or running when the services stopped. "
+        f"All of them were done {seconds} seconds after the worker was back, {again} in a second attempt."
+    )
+
+
 def exports(args: argparse.Namespace) -> None:
     admin = Client(args.url, json.loads(args.accounts.read_text())[0])
     found = {}
@@ -185,6 +216,10 @@ def exports(args: argparse.Namespace) -> None:
             found[f"{study} {kind}"] = hashlib.sha256(content).hexdigest()
     args.out.write_text(json.dumps({"exports": found}))
     print(f"{len(found)} exports of {len(found) // len(EXPORTS)} studies")
+
+
+def _run(*command: str) -> str:
+    return subprocess.run(command, capture_output=True, text=True, check=True).stdout
 
 
 def query(sql: str, database: str | None = None) -> list[list[str]]:
@@ -216,11 +251,10 @@ def stored(args: argparse.Namespace) -> None:
         tables[table] = {json.dumps([row[c] for c in key]): row for row in rows}
     found = {"tables": tables}
     if not args.database:
-        listing = subprocess.run(
-            ["docker", "compose", "exec", "-T", "api", "sh", "-c",
-             "cd /app/data && find uploads schema/versions schema/aliases -type f ! -name .initialized -exec sha256sum {} +"],
-            capture_output=True, text=True, check=True,
-        ).stdout
+        listing = _run(
+            "docker", "compose", "exec", "-T", "api", "sh", "-c",
+            "cd /app/data && find uploads schema/versions schema/aliases -type f ! -name .initialized -exec sha256sum {} +",
+        )
         found["files"] = {line[66:]: line[:64] for line in listing.splitlines()}
     args.out.write_text(json.dumps(found))
     print(f"{sum(map(len, tables.values()))} rows in {len(tables)} tables, {len(found.get('files', {}))} files")
@@ -232,6 +266,8 @@ def _digest(items: dict) -> str:
 
 def compare(args: argparse.Namespace) -> int:
     before, after = (json.loads(path.read_text()) for path in (args.before, args.after))
+    known = {table: set(columns.split(",")) for table, _, columns in (item.partition(":") for item in args.known)}
+    notes = []
     lines = ["| What | Before | After | Missing | Changed | Added | SHA-256 before | SHA-256 after |", "|---|--:|--:|--:|--:|--:|---|---|"]
     problems = []
     groups = [(f"table {name}", rows, after.get("tables", {}).get(name, {})) for name, rows in sorted(before.get("tables", {}).items())]
@@ -252,27 +288,40 @@ def compare(args: argparse.Namespace) -> int:
             f"| `{_digest(old)}` | `{_digest(kept)}` |"
         )
         problems += [f"{name}: {key} is missing" for key in missing[:5]]
-        for key in changed[:5]:
-            what = [c for c in old[key] if old[key][c] != new[key][c]] if isinstance(old[key], dict) else "content"
-            problems.append(f"{name}: {key} changed in {what}")
+        unexpected = []
+        for key in changed:
+            what = {c for c in old[key] if old[key][c] != new[key][c]} if isinstance(old[key], dict) else {"content"}
+            if not what <= known.get(name.removeprefix("table "), set()):
+                unexpected.append(f"{name}: {key} changed in {', '.join(sorted(what))}")
+        problems += unexpected[:5]
+        if len(changed) > len(unexpected):
+            expected = ", ".join(sorted(known[name.removeprefix("table ")]))
+            notes.append(f"{name}: {len(changed) - len(unexpected)} rows changed only in {expected}, as expected")
+        if name == "files":
+            notes += [f"added file: {path}" for path in sorted(new.keys() - old.keys())]
     print("\n".join(lines))
     print()
-    print("\n".join(f"- {problem}" for problem in problems) or "Nothing is missing and nothing changed.")
+    print("\n".join(f"- {line}" for line in [*problems, *notes]))
+    if not problems:
+        print("\nNothing is missing and nothing else changed." if notes else "Nothing is missing and nothing changed.")
     return 1 if problems else 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(required=True)
-    for name, run in (("create", create), ("exports", exports)):
+    for name, run in (("create", create), ("submit", submit), ("finish", finish), ("exports", exports)):
         command = commands.add_parser(name)
         command.add_argument("--url", required=True)
         command.add_argument("--accounts", type=Path, required=True, help="JSON list of email/password, the administrator first")
         command.set_defaults(run=run)
         if name == "create":
             command.add_argument("--studies", type=int, required=True)
+        if name in ("create", "submit"):
             command.add_argument("--offset", type=int, default=0, help="number of the first study")
-        else:
+        if name in ("submit", "finish"):
+            command.add_argument("studies", type=Path, help="the file with the submitted studies")
+        if name == "exports":
             command.add_argument("out", type=Path)
     command = commands.add_parser("stored")
     command.add_argument("--database", help="another database on the same server, without the files")
@@ -285,6 +334,7 @@ def main() -> int:
     command = commands.add_parser("compare")
     command.add_argument("before", type=Path)
     command.add_argument("after", type=Path)
+    command.add_argument("--known", action="append", default=[], metavar="TABLE:COLUMN,...", help="columns that may differ")
     command.set_defaults(run=compare)
     args = parser.parse_args()
     return args.run(args) or 0

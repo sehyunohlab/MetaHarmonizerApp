@@ -81,8 +81,12 @@ if [[ "$1" == "compose" ]]; then
     [[ "${!#}" == "head" ]] || printf '%s\n' "${!#}" >"$state/db_revision"
     exit 0
   fi
-  if [[ "$args" == *" run --rm --no-deps -T api python -c "* ]]; then
+  if [[ "$args" == *"SELECT version_num FROM alembic_version "* ]]; then
     read_state db_revision "$MOCK_DB_REVISION"
+    exit 0
+  fi
+  if [[ "$args" == *"SELECT count(*) FROM job_runs "* ]]; then
+    printf '%s\n' "${MOCK_JOBS:-0}"
     exit 0
   fi
   if [[ "$args" == *" scripts.production_audit "* ]]; then
@@ -488,7 +492,8 @@ never_ran docker
 cp "$tmp/good.env" .env
 
 check "the dry run reports what the upgrade changes"
-DEPLOY_DRY_RUN=1 tool v1.1.0 || die "exit $?"
+MOCK_JOBS=3 DEPLOY_DRY_RUN=1 tool v1.1.0 || die "exit $?"
+says "Harmonizations waiting or running: 3"
 says "Current deployed revision: $(git rev-parse v1.0.0) (v1.0.0)"
 says "Database revision afterwards: aaa111"
 says "add_owner.py: undoing it removes column runs.owner"

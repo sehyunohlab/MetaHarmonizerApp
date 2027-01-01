@@ -264,6 +264,27 @@ database_revision() {
     awk 'NF {print $1; exit}'
 }
 
+# The one value that SQL $1 returns, asked with the API's own connection. The rest
+# is how Compose reaches the API's image: exec, or run while nothing runs.
+database_value() {
+  local sql="$1"
+  shift
+  "${compose[@]}" "$@" -T api python -c '
+import asyncio
+import sys
+
+from app.db.session import SessionLocal
+from sqlalchemy import text
+
+
+async def value():
+    async with SessionLocal() as db:
+        return await db.scalar(text(sys.argv[1]))
+
+
+print(asyncio.run(value()))' "$sql" | tail -n 1
+}
+
 # $1 when it names a release, else nothing.
 release_tag() {
   if [[ "$1" =~ ^v[0-9][0-9A-Za-z.-]*$ ]] &&
@@ -443,6 +464,15 @@ report_backup() {
     problem "The last successful backup is ${hours} hours old; start ${backup_service} and check its result"
   else
     log "Last successful backup: ${hours} hours ago; the deployment makes another before it changes anything"
+  fi
+}
+
+report_running_work() {
+  local jobs
+  jobs="$(database_value \
+    "SELECT count(*) FROM job_runs WHERE state IN ('queued', 'running')" exec)"
+  if [[ "$jobs" != "0" ]]; then
+    log "Harmonizations waiting or running: ${jobs}. They go on after the deployment, but its audit has to wait for them and gives up after 15 minutes"
   fi
 }
 
@@ -699,20 +729,10 @@ if [[ -n "$untracked_release_inputs" ]]; then
 fi
 
 if [[ "$mode" == "recover" ]]; then
-  # Nothing runs, so ask the database itself, whatever migrations the image has.
-  current_db_revision="$("${compose[@]}" run --rm --no-deps -T api python -c '
-import asyncio
-
-from app.db.session import SessionLocal
-from sqlalchemy import text
-
-
-async def revision():
-    async with SessionLocal() as db:
-        return await db.scalar(text("SELECT version_num FROM alembic_version"))
-
-
-print(asyncio.run(revision()))' | tail -n 1)"
+  # The image may not know the revision, which would stop Alembic.
+  current_db_revision="$(
+    database_value "SELECT version_num FROM alembic_version" run --rm --no-deps
+  )"
 else
   current_api_image="$(running_service_image api)"
   current_worker_image="$(running_service_image worker)"
@@ -1023,6 +1043,7 @@ if [[ "$dry_run" == "1" ]]; then
     fail "Current deployment is not publicly ready"
   report_knowledge_base
   [[ "$mode" == "rollback" ]] || report_settings
+  report_running_work
   report_backup
   report_disk
   ((problems == 0)) ||
