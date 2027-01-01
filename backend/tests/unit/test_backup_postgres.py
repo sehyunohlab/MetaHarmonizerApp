@@ -7,7 +7,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from cryptography.exceptions import InvalidTag
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from scripts import backup_postgres as backup
 
@@ -16,7 +17,6 @@ from scripts import backup_postgres as backup
 OLD_BACKUP = bytes.fromhex(
     "4d48424b3100b6e2f5f07a87ec24f05c7ae815e9472dc43b416ca0d3abd8fce9f94c8d6a2296822392bd"
 )
-DATABASE_URL = "postgresql+asyncpg://mh:pw@postgres:5432/metaharmonizer"
 OLD_METADATA = {"sha256": "423a", "encryption": "AES-256-GCM"}
 FILES = {
     "uploads/cohort_1a2b3c4d.csv": b"patient,site\nP1,lung\n" * 100_000,
@@ -45,6 +45,10 @@ class _Bucket:
 
     def download_file(self, _bucket, key, path):
         Path(path).write_bytes(self.objects[key][0])
+
+    def head_object(self, Bucket, Key):
+        # As a server written in Go sends them: Key-Fingerprint.
+        return {"Metadata": {name.title(): value for name, value in self.objects[Key][1].items()}}
 
     def get_paginator(self, _operation):
         return self
@@ -81,13 +85,14 @@ def _files(root: Path) -> dict[str, bytes]:
 def host(tmp_path, monkeypatch):
     """A host with files and a key; its database is the bytes b"dump"."""
     key_file = tmp_path / "backup.key"
-    backup.generate_key(key_file)
-    host = SimpleNamespace(bucket=_Bucket(), url=DATABASE_URL, restored=None)
+    host = SimpleNamespace(
+        bucket=_Bucket(), fingerprint=backup.generate_key(key_file), restored=None
+    )
 
     def restore_dump(dump, target, _temp):
         host.restored = (target.database, dump.read_bytes())
 
-    monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://mh:pw@postgres:5432/metaharmonizer")
     monkeypatch.setenv("BACKUP_R2_BUCKET", "backups")
     monkeypatch.setenv("BACKUP_ENCRYPTION_KEY_FILE", str(key_file))
     monkeypatch.setattr(backup, "DATA_DIR", _data_dir(tmp_path / "lost-host", FILES | CACHES))
@@ -131,7 +136,7 @@ def test_tampered_backup_is_rejected(tmp_path):
     damaged[-backup.TAG_SIZE - 1] ^= 1
     encrypted.write_bytes(damaged)
 
-    with pytest.raises(InvalidTag):
+    with pytest.raises(RuntimeError, match="key does not fit this backup"):
         backup.decrypt_file(encrypted, restored, key)
 
 
@@ -209,7 +214,7 @@ def test_retention_prefers_a_complete_backup_to_a_later_dump_without_files(age):
 
 
 def test_backup_restores_the_database_and_every_file_on_a_new_host(new_host):
-    key = backup.restore(new_host.url, None, allow_production=True)
+    key = backup.restore(None, None, allow_production=True)
     backup.restore_files(None)
 
     assert new_host.restored == ("metaharmonizer", b"dump")
@@ -283,7 +288,7 @@ def test_an_earlier_backup_can_be_chosen(host, tmp_path, monkeypatch):
     backup.backup()
     monkeypatch.setattr(backup, "DATA_DIR", _data_dir(tmp_path / "new-host", {}))
 
-    backup.restore(host.url, earlier, allow_production=True)
+    backup.restore(None, earlier, allow_production=True)
     backup.restore_files(earlier)
 
     assert host.restored == ("metaharmonizer", b"dump")
@@ -310,12 +315,24 @@ def test_objects_the_storage_refuses_to_delete_are_reported(host, monkeypatch, c
     assert "pruned=1" in output.out
 
 
+def test_another_key_is_refused_before_anything_is_downloaded(new_host, tmp_path, monkeypatch):
+    other = backup.generate_key(tmp_path / "other.key")
+    monkeypatch.setenv("BACKUP_ENCRYPTION_KEY_FILE", str(tmp_path / "other.key"))
+    monkeypatch.delattr(_Bucket, "download_file")
+    expected = f"needs the key with fingerprint {new_host.fingerprint}; this key's is {other}"
+
+    with pytest.raises(RuntimeError, match=expected):
+        backup.restore(None, None, allow_production=True)
+    with pytest.raises(RuntimeError, match=expected):
+        backup.restore_files(None)
+
+
 def test_a_damaged_files_archive_restores_nothing(new_host):
     (key,) = [key for key in new_host.bucket.objects if key.endswith(".files.tar.gz.enc")]
     content, metadata = new_host.bucket.objects[key]
     new_host.bucket.objects[key] = (content[:-1] + bytes([content[-1] ^ 1]), metadata)
 
-    with pytest.raises(InvalidTag):
+    with pytest.raises(RuntimeError, match="damaged"):
         backup.restore_files(None)
 
     assert _files(backup.DATA_DIR) == {}
@@ -376,22 +393,31 @@ def test_a_restored_alias_dictionary_is_newer_than_the_cache_it_replaces(new_hos
     assert restored.stat().st_mtime_ns > cache.stat().st_mtime_ns
 
 
-def test_a_backup_made_before_files_were_included_still_restores(host, tmp_path, monkeypatch):
+def test_a_backup_made_before_files_were_included_still_restores(host, tmp_path, monkeypatch, capsys):
     old_key = _name(datetime(2026, 8, 17, tzinfo=timezone.utc))
     host.bucket.objects[old_key] = (OLD_BACKUP, OLD_METADATA)
     (tmp_path / "old.key").write_text(bytes(range(32)).hex())
     (tmp_path / "old.key").chmod(0o600)
     monkeypatch.setenv("BACKUP_ENCRYPTION_KEY_FILE", str(tmp_path / "old.key"))
 
-    backup.restore(host.url, None, allow_production=True)
-    assert host.restored == ("metaharmonizer", b"database")
+    backup.restore(None, None, allow_production=False, target_database_name="scratch")
+    assert host.restored == ("scratch", b"database")
     with pytest.raises(RuntimeError, match="holds only the database"):
         backup.restore_files(None)
+
+    new_key = backup.backup()
+    capsys.readouterr()
+    backup.list_backups()
+    assert capsys.readouterr().out.splitlines() == [
+        # The start of the key's SHA-256, as docs/host-recovery.md computes it.
+        f"{new_key} files=yes key=630dcd2966c43366",
+        f"{old_key} files=no key=not-recorded",
+    ]
 
 
 def test_a_lookup_that_finds_no_backup_says_where_it_looked(host):
     with pytest.raises(RuntimeError, match="no backups found in s3://backups/postgres/metaharmonizer/"):
-        backup.restore_files(None)
+        backup.list_backups()
 
 
 def test_backup_covers_every_folder_the_app_stores_files_in():
@@ -405,12 +431,51 @@ def test_backup_covers_every_folder_the_app_stores_files_in():
     }
 
 
+async def test_verify_names_every_missing_file_the_database_refers_to(
+    database_url, tmp_path, monkeypatch, capsys
+):
+    from app.core import storage
+    from app.db import session
+    from app.db.models import SchemaVersion, Study
+
+    engine = create_async_engine(database_url, poolclass=sa.pool.NullPool)
+    try:
+        async with engine.connect() as connection:
+            await connection.execute(sa.text("SELECT 1"))
+    except Exception:
+        pytest.skip("dev Postgres not reachable")
+    monkeypatch.setattr(session, "SessionLocal", async_sessionmaker(engine))
+    monkeypatch.setattr(storage, "get_storage", lambda: storage.LocalStorage(tmp_path))
+    schema = tmp_path / "schema.csv"
+    (tmp_path / "kept.csv").touch()
+    async with session.SessionLocal() as db:
+        db.add_all(
+            [
+                Study(id="kept", name="kept", file_path="kept.csv"),
+                Study(id="lost", name="lost", file_path="lost.csv"),
+                Study(id="never", name="never", file_path="never-stored.csv", status="failed"),
+                SchemaVersion(target_schema="cmd", label="v2", source_path=str(schema)),
+            ]
+        )
+        await db.commit()
+
+    assert not await backup.verify()
+    lines = capsys.readouterr().out.splitlines()
+    assert "studies: 3" in lines
+    assert lines[-3:] == ["missing file: lost.csv", f"missing file: {schema}", "missing files: 2"]
+
+    (tmp_path / "lost.csv").touch()
+    schema.touch()
+    assert await backup.verify()
+
+
 def test_restore_refuses_production_database(monkeypatch):
     url = "postgresql+asyncpg://mh:secret@postgres:5432/metaharmonizer"
     monkeypatch.setenv("DATABASE_URL", url)
 
-    with pytest.raises(RuntimeError, match="refusing"):
-        backup.restore(url, "postgres/example.dump.enc", allow_production=False)
+    for target in (url, None):
+        with pytest.raises(RuntimeError, match="refusing"):
+            backup.restore(target, "postgres/example.dump.enc", allow_production=False)
 
 
 def test_roundtrip_requires_separate_scratch_database(monkeypatch):

@@ -8,6 +8,7 @@ admin-uploaded schema versions and the alias dictionary.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -24,6 +25,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 import boto3
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from sqlalchemy.engine import URL, make_url
 
@@ -34,6 +36,7 @@ CHUNK_SIZE = 1024 * 1024
 DUMP_SUFFIX = ".dump.enc"
 FILES_SUFFIX = ".files.tar.gz.enc"
 TIMESTAMP_RE = re.compile(r"-(\d{8}T\d{6}Z)\.(?:dump|files\.tar\.gz)\.enc$")
+FINGERPRINT_FIELD = "key-fingerprint"
 # Every backup this recent is kept, so a backup taken by a same-day rollback
 # never prunes the one its deployment took before changing anything.
 KEEP_ALL_WITHIN = timedelta(hours=72)
@@ -55,6 +58,16 @@ def _required_env(name: str) -> str:
 def _database_url(value: str | None = None) -> URL:
     raw = value or _required_env("DATABASE_URL")
     return make_url(raw.replace("postgresql+asyncpg://", "postgresql://", 1))
+
+
+def _target_database(source: URL, url: str | None, name: str | None) -> URL:
+    """The database to restore into: a full URL, another name on the configured
+    server, which keeps its password out of the arguments, or the configured one."""
+    if url and name:
+        raise RuntimeError("set only one of target_database_url and target_database_name")
+    if url:
+        return _database_url(url)
+    return source.set(database=name) if name else source
 
 
 def _safe_name(database: URL) -> str:
@@ -102,12 +115,20 @@ def _configured_key() -> bytes:
     )
 
 
-def generate_key(path: Path) -> None:
+def key_fingerprint(key: bytes) -> str:
+    """Tells keys apart without revealing them: the start of the key's SHA-256."""
+    return hashlib.sha256(key).hexdigest()[:16]
+
+
+def generate_key(path: Path) -> str:
+    """Write a new key to ``path``, which must not exist; returns its fingerprint."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    key = secrets.token_bytes(32)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     fd = os.open(path, flags, 0o600)
     with os.fdopen(fd, "w", encoding="ascii") as handle:
-        handle.write(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii") + "\n")
+        handle.write(base64.urlsafe_b64encode(key).decode("ascii") + "\n")
+    return key_fingerprint(key)
 
 
 def encrypt_file(source: Path, destination: Path, key: bytes) -> str:
@@ -154,7 +175,12 @@ def decrypt_file(source: Path, destination: Path, key: bytes) -> None:
                     raise RuntimeError("encrypted backup is truncated")
                 remaining -= len(chunk)
                 dst.write(decryptor.update(chunk))
-            dst.write(decryptor.finalize())
+            try:
+                dst.write(decryptor.finalize())
+            except InvalidTag as exc:
+                raise RuntimeError(
+                    "the key does not fit this backup, or the backup is damaged"
+                ) from exc
 
 
 def _stored_files() -> Iterator[Path]:
@@ -305,15 +331,33 @@ def _encrypt_and_upload(
         object_key,
         ExtraArgs={
             "ContentType": "application/octet-stream",
-            "Metadata": {"sha256": sha256, "encryption": "AES-256-GCM"},
+            "Metadata": {
+                "sha256": sha256,
+                "encryption": "AES-256-GCM",
+                FINGERPRINT_FIELD: key_fingerprint(encryption_key),
+            },
         },
     )
     encrypted_path.unlink()
 
 
+def _recorded_fingerprint(client, bucket: str, object_key: str) -> str | None:
+    """The fingerprint of the key that encrypted an object; older backups have none."""
+    metadata = client.head_object(Bucket=bucket, Key=object_key)["Metadata"]
+    # Some servers and proxies change the case of header names.
+    return {name.lower(): value for name, value in metadata.items()}.get(FINGERPRINT_FIELD)
+
+
 def _download_and_decrypt(
     client, bucket: str, object_key: str, destination: Path, encryption_key: bytes
 ) -> None:
+    """Download and decrypt an object, unless another key encrypted it."""
+    recorded = _recorded_fingerprint(client, bucket, object_key)
+    fingerprint = key_fingerprint(encryption_key)
+    if recorded not in (None, fingerprint):
+        raise RuntimeError(
+            f"{object_key} needs the key with fingerprint {recorded}; this key's is {fingerprint}"
+        )
     encrypted_path = destination.with_name(f"{destination.name}.enc")
     client.download_file(bucket, object_key, str(encrypted_path))
     decrypt_file(encrypted_path, destination, encryption_key)
@@ -345,13 +389,25 @@ def backup() -> str:
     return object_key
 
 
-def _newest_backup(client, bucket: str) -> str:
+def _find_backups(client, bucket: str) -> list[tuple[str, bool]]:
+    """Each backup of the configured database, newest first: the key of its dump,
+    and whether it has a files archive."""
     database_prefix = _database_prefix(_database_url())
     keys = _list_keys(client, bucket, database_prefix)
     dumps = [key for key in keys if key.endswith(DUMP_SUFFIX) and _timestamp_from_key(key)]
     if not dumps:
         raise RuntimeError(f"no backups found in s3://{bucket}/{database_prefix}")
-    return max(dumps, key=_timestamp_from_key)
+    dumps.sort(key=_timestamp_from_key, reverse=True)
+    return [(key, _files_key(key) in keys) for key in dumps]
+
+
+def list_backups() -> None:
+    """Print each backup, newest first, with the fingerprint of the key it needs."""
+    bucket = _required_env("BACKUP_R2_BUCKET")
+    client = _r2_client()
+    for object_key, has_files in _find_backups(client, bucket):
+        fingerprint = _recorded_fingerprint(client, bucket, object_key) or "not-recorded"
+        print(f"{object_key} files={'yes' if has_files else 'no'} key={fingerprint}")
 
 
 def _same_database(first: URL, second: URL) -> bool:
@@ -428,9 +484,15 @@ def _restore_dump(dump_path: Path, target: URL, temp_dir: Path) -> None:
     )
 
 
-def restore(target_database_url: str, object_key: str | None, allow_production: bool) -> str:
+def restore(
+    target_database_url: str | None,
+    object_key: str | None,
+    allow_production: bool,
+    target_database_name: str | None = None,
+) -> str:
+    """Restore the database of the newest backup, or of ``object_key``."""
     production = _database_url()
-    target = _database_url(target_database_url)
+    target = _target_database(production, target_database_url, target_database_name)
     if _same_database(production, target) and not allow_production:
         raise RuntimeError("refusing to restore over the configured production database")
 
@@ -438,7 +500,7 @@ def restore(target_database_url: str, object_key: str | None, allow_production: 
     bucket = _required_env("BACKUP_R2_BUCKET")
     client = _r2_client()
     if object_key is None:
-        object_key = _newest_backup(client, bucket)
+        object_key, _ = _find_backups(client, bucket)[0]
 
     with tempfile.TemporaryDirectory(prefix="mh-restore-") as temp_dir:
         temp_path = Path(temp_dir)
@@ -456,7 +518,7 @@ def restore_files(object_key: str | None) -> str:
     bucket = _required_env("BACKUP_R2_BUCKET")
     client = _r2_client()
     if object_key is None:
-        object_key = _newest_backup(client, bucket)
+        object_key, _ = _find_backups(client, bucket)[0]
     files_key = _files_key(object_key)
     if files_key not in _list_keys(client, bucket, files_key):
         raise RuntimeError(f"{object_key} has no files archive: it holds only the database")
@@ -469,20 +531,42 @@ def restore_files(object_key: str | None) -> str:
     return files_key
 
 
+async def verify() -> bool:
+    """Print what the configured database holds and every file it refers to that
+    is not stored; returns whether all of them are."""
+    from sqlalchemy import func, select
+
+    from app.core.storage import get_storage
+    from app.db.models import AuditEvent, Mapping, SchemaVersion, Study, User
+    from app.db.session import SessionLocal
+
+    async with SessionLocal() as db:
+        for model in (User, Study, Mapping):
+            count = await db.scalar(select(func.count()).select_from(model))
+            print(f"{model.__tablename__}: {count}")
+        print(f"newest event: {await db.scalar(select(func.max(AuditEvent.created_at)))}")
+        # An upload that could not be stored or queued leaves a failed study
+        # without its file.
+        uploads = await db.scalars(
+            select(Study.file_path).where(Study.file_path.is_not(None), Study.status != "failed")
+        )
+        schemas = await db.scalars(
+            select(SchemaVersion.source_path).where(SchemaVersion.source_path.is_not(None))
+        )
+    missing = [key for key in uploads if not get_storage().exists(key)]
+    missing += [path for path in schemas if not Path(path).exists()]
+    for name in missing:
+        print(f"missing file: {name}")
+    print(f"missing files: {len(missing)}")
+    return not missing
+
+
 def roundtrip(
     target_database_url: str | None = None,
     target_database_name: str | None = None,
 ) -> None:
     source = _database_url()
-    if bool(target_database_url) == bool(target_database_name):
-        raise RuntimeError(
-            "set exactly one of target_database_url or target_database_name"
-        )
-    target = (
-        _database_url(target_database_url)
-        if target_database_url
-        else source.set(database=target_database_name)
-    )
+    target = _target_database(source, target_database_url, target_database_name)
     if _same_database(source, target):
         raise RuntimeError("roundtrip target must be a separate scratch database")
     encryption_key = _configured_key()
@@ -506,15 +590,27 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     keygen = commands.add_parser("keygen", help="create an encryption key")
     keygen.add_argument("--key-file", type=Path, required=True)
+    fingerprint = commands.add_parser(
+        "fingerprint", help="print a key's fingerprint, which does not reveal the key"
+    )
+    fingerprint.add_argument("--key-file", type=Path, help="default: the configured key")
     commands.add_parser("backup", help="back up the database and the stored files")
+    commands.add_parser("list", help="list the backups, newest first")
     restore_parser = commands.add_parser("restore", help="restore a backup's database")
-    restore_parser.add_argument("--target-database-url", required=True)
+    restore_target = restore_parser.add_mutually_exclusive_group()
+    restore_target.add_argument("--target-database-url", help="default: the configured database")
+    restore_target.add_argument("--target-database-name", help="on the configured server")
     restore_parser.add_argument("--object-key", help="default: the newest backup")
-    restore_parser.add_argument("--allow-production", action="store_true")
+    restore_parser.add_argument(
+        "--allow-production", action="store_true", help="allow replacing the configured database"
+    )
     restore_files_parser = commands.add_parser(
         "restore-files", help="restore a backup's files, keeping those already there"
     )
     restore_files_parser.add_argument("--object-key", help="default: the newest backup")
+    commands.add_parser(
+        "verify", help="count the database's rows and check that every file they refer to is stored"
+    )
     roundtrip_parser = commands.add_parser(
         "roundtrip", help="dump, encrypt, decrypt and restore into a scratch database"
     )
@@ -524,17 +620,32 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.command == "keygen":
-        generate_key(args.key_file)
-        print(f"created {args.key_file}")
+        print(f"created {args.key_file} with fingerprint {generate_key(args.key_file)}")
+    elif args.command == "fingerprint":
+        key = _load_key(args.key_file) if args.key_file else _configured_key()
+        print(key_fingerprint(key))
     elif args.command == "backup":
         backup()
+    elif args.command == "list":
+        list_backups()
     elif args.command == "restore":
-        restore(args.target_database_url, args.object_key, args.allow_production)
+        restore(
+            args.target_database_url,
+            args.object_key,
+            args.allow_production,
+            args.target_database_name,
+        )
     elif args.command == "restore-files":
         restore_files(args.object_key)
+    elif args.command == "verify":
+        if not asyncio.run(verify()):
+            sys.exit(1)
     else:
         roundtrip(args.target_database_url, args.target_database_name)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except RuntimeError as exc:
+        sys.exit(f"error: {exc}")
