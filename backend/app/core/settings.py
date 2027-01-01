@@ -211,7 +211,7 @@ class Settings(BaseSettings):
             if v == _PLACEHOLDER_JWT_SECRET:
                 raise ValueError(
                     "JWT_SECRET is still the shipped default — set a strong random value "
-                    "(e.g. `python -c \"import secrets;print(secrets.token_urlsafe(48))\"`)."
+                    "(e.g. `openssl rand -hex 32`)."
                 )
             if len(v.encode("utf-8")) < 32:
                 raise ValueError("JWT_SECRET must be at least 32 bytes when AUTH_MODE=jwt")
@@ -249,7 +249,7 @@ class Settings(BaseSettings):
                 "JWT_SECRET is a value published in the repository, so anyone could sign "
                 "tokens with it. An internet-facing deployment (https APP_BASE_URL / "
                 "COOKIE_SECURE set) needs a strong random value "
-                "(e.g. `python -c \"import secrets;print(secrets.token_urlsafe(48))\"`)."
+                "(e.g. `openssl rand -hex 32`)."
             )
         return self
 
