@@ -17,6 +17,9 @@ def is_deploy_check(email: str | None) -> bool:
     return bool(email) and email.lower().endswith(f"@{DEPLOY_CHECK_DOMAIN}")
 
 
+_IS_REAL_ACCOUNT = ~func.lower(User.email).endswith(f"@{DEPLOY_CHECK_DOMAIN}")
+
+
 async def get_by_email(db: AsyncSession, email: str) -> User | None:
     stmt = select(User).where(func.lower(User.email) == email.lower())
     return await db.scalar(stmt)
@@ -38,14 +41,17 @@ async def is_anonymous(db: AsyncSession, user_id: int | None) -> bool:
 async def count_users(db: AsyncSession, *, include_anonymous: bool = False) -> int:
     """Count accounts, leaving out the deploy check's, which must not stop a
     fresh instance's first sign-up from becoming its admin."""
-    stmt = (
-        select(func.count())
-        .select_from(User)
-        .where(~func.lower(User.email).endswith(f"@{DEPLOY_CHECK_DOMAIN}"))
-    )
+    stmt = select(func.count()).select_from(User).where(_IS_REAL_ACCOUNT)
     if not include_anonymous:
         stmt = stmt.where(User.is_anonymous.is_(False))
     return await db.scalar(stmt) or 0
+
+
+async def has_admin(db: AsyncSession) -> bool:
+    """True once a real administrator exists: the deploy check's can't run the
+    instance, and ``count_users`` leaves it out too."""
+    stmt = select(User.id).where(User.role == "admin", _IS_REAL_ACCOUNT).limit(1)
+    return await db.scalar(stmt) is not None
 
 
 async def list_users(db: AsyncSession, *, include_anonymous: bool = False) -> list[User]:
