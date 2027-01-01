@@ -12,6 +12,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import re
 import shutil
@@ -143,7 +144,6 @@ def _download(url: str, dest: Path, *, sha256: str | None = None) -> None:
     Writes to a ``.part`` file and renames on success, so an interrupted run
     never leaves a half-written bundle that looks complete.
     """
-    import hashlib
     import urllib.request
 
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -304,7 +304,16 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
-
+    elif args.sha256:
+        with open(bundle, "rb") as fh:
+            actual = hashlib.file_digest(fh, "sha256").hexdigest()
+        if actual != args.sha256.strip().lower():
+            print(
+                f"[seed] {bundle} is not the bundle $KB_BUNDLE_SHA256 names: expected {args.sha256}, "
+                f"got {actual}. Delete it to download that one, or set its own checksum.",
+                file=sys.stderr,
+            )
+            return 1
     return seed(bundle, force=args.force, allow_incomplete=args.allow_incomplete)
 
 

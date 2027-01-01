@@ -186,6 +186,20 @@ def test_import_downloads_the_bundle_its_checksum_names(url, sha256, source, tmp
     assert downloads == [(source, sha256)]
 
 
+def test_import_refuses_a_local_bundle_that_is_not_the_pinned_one(tmp_path, monkeypatch) -> None:
+    bundle = tmp_path / "kb_offline_bundle.tar.gz"
+    bundle.write_bytes(b"last quarter's bundle")
+    seeded = []
+    monkeypatch.setattr(seed_kb, "seed", lambda path, **_kwargs: seeded.append(path) or 0)
+
+    assert seed_kb.main([str(bundle), "--sha256", "ab" * 32]) == 1
+    assert seeded == []
+
+    pinned = hashlib.sha256(bundle.read_bytes()).hexdigest().upper()
+    assert seed_kb.main([str(bundle), "--sha256", pinned]) == 0
+    assert seeded == [bundle]
+
+
 def test_package_dereferences_hf_snapshot_symlinks_and_skips_blobs(
     tmp_path, monkeypatch
 ) -> None:
