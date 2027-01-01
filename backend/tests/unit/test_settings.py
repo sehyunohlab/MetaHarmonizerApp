@@ -116,6 +116,23 @@ def test_env_example_ships_the_code_defaults(no_settings_in_env):
     assert shipped.model_dump() == Settings(_env_file=None, jwt_secret="x" * 32).model_dump()
 
 
+def test_env_example_with_the_documented_minimum_is_a_closed_deployment(no_settings_in_env):
+    # DEPLOY.md section 2, "at minimum set these for production".
+    s = Settings(
+        _env_file=REPO_ROOT / ".env.example",
+        jwt_secret="x" * 48,
+        job_mode="queue",
+        allowed_email_domains="example.org",
+        app_base_url="https://harmonize.example.org",
+        cors_origins="https://harmonize.example.org",
+    )
+    assert s.deployment_profile == "production"
+    assert s.anonymous_access_enabled is False
+    assert s.max_upload_rows > 0
+    assert s.sentry_dsn is None
+    assert s.llm_enabled is False
+
+
 @pytest.mark.parametrize("domains", ["*", "@*", "example.org, *", "*.example.org"])
 def test_production_refuses_a_wildcard_email_domain(no_settings_in_env, domains):
     with pytest.raises(ValidationError, match="ALLOWED_EMAIL_DOMAINS contains a wildcard"):
