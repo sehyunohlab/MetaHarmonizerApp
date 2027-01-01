@@ -403,7 +403,7 @@ report_settings() {
 # another one allows. Its settings run in the running image, with its own code
 # mounted over the old one, so nothing has to be built.
 check_env_accepted() {
-  local source output accepted=1
+  local source output reason accepted=1
   source="$(mktemp -d)"
   git archive "$target_commit" backend/app | tar -x -C "$source"
   # The container's user is another one.
@@ -411,10 +411,12 @@ check_env_accepted() {
   output="$("${compose[@]}" run --rm --no-deps -T -v "${source}/backend/app:/app/app:ro" \
     api python -c 'import app.core.settings' 2>&1)" || accepted=0
   rm -rf "$source"
-  [[ "$accepted" == "1" ]] ||
-    problem "${requested_ref} would not start with this .env: $(
-      grep -E 'Error|error' <<<"$output" | tail -n 3
-    )"
+  [[ "$accepted" == "1" ]] && return
+  # Pydantic ends its messages with the refused value, which can be a secret.
+  reason="$(awk '
+    /ValidationError/ {found = 1}
+    found && !/For further information/ {sub(/ \[type=.*/, ""); print}' <<<"$output")"
+  problem "${requested_ref} would not start with this .env: ${reason:-$(tail -n 3 <<<"$output")}"
 }
 
 # The audit of a release before v0.3.0 needs this key on an https site, whether

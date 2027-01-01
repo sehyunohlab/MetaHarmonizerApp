@@ -132,7 +132,9 @@ if [[ "$1" == "compose" ]]; then
     # Run by the running image, with the new version's code mounted.
     source="$(sed -nE 's|.* -v ([^ ]*):/app/app:ro .*|\1|p' <<<"$args")"
     ! grep -q 'refuse GUESTS' "$source/core/settings.py" || ! grep -q '^GUESTS=true' .env || {
-      printf 'Traceback\npydantic ValidationError: 1 validation error\n  Value error, GUESTS must be false\n'
+      printf '%s\n' 'Traceback' 'pydantic ValidationError: 1 validation error for Settings' \
+        "  Value error, GUESTS must be false [type=value_error, input_value='a secret', input_type=str]" \
+        '    For further information visit https://errors.pydantic.dev/2/v/value_error'
       exit 1
     }
     exit 0
@@ -540,6 +542,7 @@ check "a setting that would fail the upgrade stops it while the site is up"
 printf 'GUESTS=true\n' >>.env
 refused v1.1.0
 says "v1.1.0 would not start with this .env"
+! grep -q 'a secret' "$tmp/out" || die "it printed a value from .env"
 sed -i -e '/^GUESTS=/d' -e '/^FEDERATION_PRIVATE_KEY=/d' .env
 refused v1.1.0
 says "Set FEDERATION_PRIVATE_KEY in .env"

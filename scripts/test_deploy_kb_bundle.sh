@@ -26,7 +26,8 @@ cp "$MOCK_RELEASES/$asset" "$out"
 EOF
 # docker stand-in: healthy services on an external database (the bundled postgres
 # service is not running); the API's current snapshot is its KB_BUNDLE_SHA256.
-# MOCK_FAIL=probe|snapshot fails that validation step. MOCK_TERM_ON_SWITCH names
+# MOCK_FAIL=import|disk|probe|snapshot fails that step, import and probe by
+# rejecting the bundle. MOCK_TERM_ON_SWITCH names
 # a marker file: the first api/worker switch then sends SIGTERM to the updater.
 cat >"$mocks/docker" <<'EOF'
 #!/usr/bin/env bash
@@ -39,8 +40,10 @@ case " $* " in
   *" kb-import "*)
     # The command in docker-compose.yml: an archive in ./kb wins.
     [[ ! -f kb/${KB_ARCHIVE:-kb_offline_bundle.tar.gz} ]] || { echo 'imported ./kb instead' >&2; exit 1; }
+    [[ ${MOCK_FAIL:-} != disk ]] || { echo 'OSError: [Errno 28] No space left on device' >&2; exit 1; }
+    [[ ${MOCK_FAIL:-} != import ]] || { echo '[seed] ERROR: missing bundle asset: kb.mhkb.tar.gz' >&2; exit 1; }
     ;;
-  *" scripts.kb_probe "*) [[ ${MOCK_FAIL:-} != probe ]] ;;
+  *" scripts.kb_probe "*) [[ ${MOCK_FAIL:-} != probe ]] || { echo '[kb-probe] ERROR: empty corpus'; exit 1; } ;;
   *" up -d "*)
     printf 'switched to %s\n' "$(sed -n 's/^ENGINE_CACHE_VOLUME=//p' .env | tail -1)" >>"$MOCK_LOG"
     if [[ -n ${MOCK_TERM_ON_SWITCH:-} && ! -e $MOCK_TERM_ON_SWITCH ]]; then
@@ -139,7 +142,7 @@ runs_release ''
 publish refreshed-v2
 v2=$published
 deploy unmerged_refresh_is_not_installed || fail "exit $?"
-has out "KB_ALREADY_CURRENT sha256=$v1"
+has out "KB_ALREADY_CURRENT sha256=$v1, pinned by main of $tmp/origin.git"
 lacks log curl
 
 git clone --quiet "$tmp/origin.git" "$tmp/maintainer"
@@ -150,7 +153,7 @@ merge_pin "$v2"
 # A deployment of v1.0.0 keeps the bundle it was released with, recorded or not.
 runs_release v1.0.0
 deploy release_keeps_its_bundle || fail "exit $?"
-has out "KB_ALREADY_CURRENT sha256=$v1"
+has out "KB_ALREADY_CURRENT sha256=$v1, pinned by release v1.0.0"
 rm "$DEPLOY_STATE_DIR/current.env"
 deploy unrecorded_release_keeps_its_bundle || fail "exit $?"
 has out "KB_ALREADY_CURRENT sha256=$v1"
@@ -212,10 +215,17 @@ has log "switched to metaharmonizer_engine_cache_${v3:0:12}"
 on_v2
 [[ ! -e "$tmp/state/failed.sha256" ]] || fail "an interrupted run marked v3 as failed"
 
-if MOCK_FAIL=probe deploy failed_probe_leaves_production_alone; then fail "installed a bundle that failed its probe"; fi
-lacks log 'switched to'
-live_install | cmp -s - "$tmp/live-v2" || fail "production no longer runs v2"
-grep -qx "$v3" "$tmp/state/failed.sha256" || fail "the failed bundle was not recorded"
+if MOCK_FAIL=disk deploy full_disk_is_not_the_bundles_fault; then fail "succeeded"; fi
+has err "the next run tries it again"
+[[ ! -e "$tmp/state/failed.sha256" ]] || fail "a full disk marked v3 as failed"
+
+for step in import probe; do
+  rm -f "$tmp/state/failed.sha256"
+  if MOCK_FAIL=$step deploy "rejected_by_${step}_leaves_production_alone"; then fail "installed a rejected bundle"; fi
+  lacks log 'switched to'
+  live_install | cmp -s - "$tmp/live-v2" || fail "production no longer runs v2"
+  grep -qx "$v3" "$tmp/state/failed.sha256" || fail "the failed bundle was not recorded"
+done
 
 # The next hourly run neither downloads it again nor passes silently.
 if deploy failed_bundle_is_not_downloaded_again; then fail "succeeded"; fi

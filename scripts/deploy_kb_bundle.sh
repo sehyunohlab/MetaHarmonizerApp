@@ -30,8 +30,13 @@ if [[ -f "$deploy_state" ]]; then
 else
   pin_ref=$(git describe --tags --exact-match --match 'v[0-9]*' 2>/dev/null || true)
 fi
-if [[ -z "$pin_ref" ]]; then
+if [[ -n "$pin_ref" ]]; then
+  pinned_by="pinned by release $pin_ref"
+else
   pin_ref=origin/main
+  # A fork or an old address here would look healthy and never get an update.
+  # The address can hold a token before the @.
+  pinned_by="pinned by main of $(git remote get-url origin | sed -E 's|//[^/@]*@|//|')"
   git fetch --quiet origin main
 fi
 # Install only a checksum reviewed and merged on main: whoever can replace a
@@ -47,7 +52,7 @@ checksum_url=${KB_DEPLOY_CHECKSUM_URL:-${bundle_url%/*}/kb_offline_bundle.sha256
 
 current_sha=$(sed -nE 's/^KB_BUNDLE_SHA256=([0-9a-fA-F]{64}).*/\1/p' .env | tail -1 | tr 'A-F' 'a-f')
 if [[ "$current_sha" == "$target_sha" && "${KB_DEPLOY_FORCE:-0}" != "1" ]]; then
-  echo "KB_ALREADY_CURRENT sha256=$target_sha"
+  echo "KB_ALREADY_CURRENT sha256=$target_sha, $pinned_by"
   exit 0
 fi
 if [[ -f "$failed_marker" && "$(<"$failed_marker")" == "$target_sha" && "${KB_DEPLOY_FORCE:-0}" != "1" ]]; then
@@ -65,7 +70,7 @@ if [[ "$published_sha" != "$target_sha" ]]; then
   exit 1
 fi
 if [[ "${KB_DEPLOY_DRY_RUN:-0}" == "1" ]]; then
-  echo "KB_UPDATE_AVAILABLE current=${current_sha:-none} target=$target_sha"
+  echo "KB_UPDATE_AVAILABLE current=${current_sha:-none} target=$target_sha, $pinned_by"
   exit 0
 fi
 
@@ -112,19 +117,32 @@ restore_env() {
   mv "$replacement" "$destination"
 }
 mark_failed() { printf '%s\n' "$target_sha" > "$failed_marker"; }
+# Run a step of the import. Only a bundle that the import's own checks reject is
+# recorded as failed: a full disk or a lost connection says nothing about it, and
+# trying again does not touch the running site.
+import_step() {
+  local code=0
+  "$@" 2>&1 | tee "$tmp/import.log" || code=$?
+  [[ "$code" != 0 ]] || return 0
+  if grep -qE '^\[(seed|kb-probe)\] ERROR: ' "$tmp/import.log"; then
+    mark_failed
+    echo "KB bundle $target_sha failed validation; nothing changed." >&2
+  else
+    echo "The import of KB bundle $target_sha did not finish; nothing changed, and the next run tries it again." >&2
+  fi
+  exit "$code"
+}
 write_deploy_env "$stage_env" "$target_sha" "$new_engine" "$new_corpus" "$new_hf"
 
 stage_compose=(docker compose --env-file "$stage_env")
-# From here on a failure means the pinned bundle itself does not validate.
-trap mark_failed ERR
 # KB_ARCHIVE makes the import ignore a bundle left in ./kb. Compose puts it into
 # the container's command, so it has to be set for Compose, not with -e.
-KB_ARCHIVE=__staged_candidate_only__ "${stage_compose[@]}" --profile kb run --rm \
+import_step env KB_ARCHIVE=__staged_candidate_only__ "${stage_compose[@]}" --profile kb run --rm \
   -v "$bundle:/tmp/kb_offline_bundle.tar.gz:ro" \
   -e KB_BUNDLE_URL= \
   kb-import
 
-"${stage_compose[@]}" run --rm --no-deps \
+import_step "${stage_compose[@]}" run --rm --no-deps \
   -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 \
   api python -m scripts.kb_probe
 
@@ -146,8 +164,9 @@ rollback() {
   "${compose[@]}" up -d --no-deps --force-recreate api worker || true
   exit "$code"
 }
-# Validation failures and interruptions alike switch back; only the former
-# record the bundle as failed.
+# Failures and interruptions alike switch back. Any failure from here on records
+# the bundle as failed, because trying it again every hour would take the site
+# down every hour.
 trap 'rollback "$?" failed' ERR
 trap 'rollback 130' INT
 trap 'rollback 143' TERM
@@ -212,4 +231,4 @@ if (( ${#release_shas[@]} > keep_releases )); then
   done
 fi
 
-echo "KB_DEPLOY_OK sha256=$target_sha previous=${current_sha:-none}"
+echo "KB_DEPLOY_OK sha256=$target_sha previous=${current_sha:-none}, $pinned_by"

@@ -246,8 +246,13 @@ snapshot SHA, and restores the previous volumes automatically if validation
 fails or the run is interrupted mid-switch. It records a bundle that failed
 validation in `failed.sha256` under its state directory and does not download
 it again: later runs fail with that reason until another bundle is pinned
-(`KB_DEPLOY_FORCE=1` retries it). It keeps two successful KB volume sets by
-default.
+(`KB_DEPLOY_FORCE=1` retries it). A full disk or a lost connection during the
+import is not the bundle's fault, so the next run tries again. It keeps two
+successful KB volume sets by default.
+
+Every run says what it follows: `pinned by release v0.3.0`, or `pinned by main of`
+and the address of `origin`. If that is a fork or an old address, it never gets
+another bundle, and the run still succeeds.
 
 Check without downloading/importing the bundle:
 
