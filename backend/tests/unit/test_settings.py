@@ -110,3 +110,24 @@ def test_env_example_ships_the_code_defaults(no_settings_in_env):
     # nobody chose. The JWT secret it ships is refused, hence the override.
     shipped = Settings(_env_file=REPO_ROOT / ".env.example", jwt_secret="x" * 32)
     assert shipped.model_dump() == Settings(_env_file=None, jwt_secret="x" * 32).model_dump()
+
+
+@pytest.mark.parametrize("domains", ["*", "@*", "example.org, *", "*.example.org"])
+def test_production_refuses_a_wildcard_email_domain(no_settings_in_env, domains):
+    with pytest.raises(ValidationError, match="ALLOWED_EMAIL_DOMAINS contains a wildcard"):
+        Settings(_env_file=None, jwt_secret="x" * 32, allowed_email_domains=domains)
+
+
+def test_production_refuses_guest_access(no_settings_in_env):
+    with pytest.raises(ValidationError, match="ANONYMOUS_ACCESS_ENABLED"):
+        Settings(_env_file=None, jwt_secret="x" * 32, anonymous_access_enabled=True)
+
+
+def test_demo_profile_file_opens_the_instance(no_settings_in_env):
+    s = Settings(
+        _env_file=(REPO_ROOT / ".env.example", REPO_ROOT / ".env.public.example"),
+        jwt_secret="x" * 32,
+    )
+    assert s.allowed_email_domain_list == ["*"]
+    assert s.anonymous_access_enabled is True
+    assert s.max_upload_rows == 0

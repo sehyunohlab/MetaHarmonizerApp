@@ -21,9 +21,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # The value shipped in .env.example — rejected at boot so a real deployment can
 # never run with a publicly-known signing key.
 _PLACEHOLDER_JWT_SECRET = "change-me-in-prod-min-32-bytes-long-string"
-# Every other JWT secret published in this repository (.env.public.example, the
-# dev compose override and run_dashboard.ps1, CI). Anyone could sign tokens with
-# them, so an internet-facing deployment refuses them too.
+# Every other JWT secret published in this repository or its history (the dev
+# compose override and run_dashboard.ps1, CI, an earlier .env.public.example).
+# Anyone could sign tokens with them, so an internet-facing deployment refuses
+# them too.
 _PUBLISHED_JWT_SECRETS = frozenset(
     {
         "CHANGE_ME_AT_LEAST_32_BYTES_LONG_RANDOM",
@@ -104,6 +105,9 @@ class Settings(BaseSettings):
     r2_secret: str | None = None
 
     # ── Auth / security ─────────────────────────────────────────────────────
+    # Its one effect: outside "demo", the app refuses to start when anyone can
+    # get in unapproved, through a "*" email domain or guest access (both below).
+    deployment_profile: Literal["production", "demo"] = "production"
     auth_mode: Literal["jwt", "none"] = "jwt"
     jwt_secret: str = Field(
         default=_PLACEHOLDER_JWT_SECRET,
@@ -111,7 +115,9 @@ class Settings(BaseSettings):
     )
     access_ttl_min: int = 15
     refresh_ttl_days: int = 30
-    allowed_email_domains: str = ""  # comma-separated; "*" auto-approves every verified email
+    # Comma-separated domains whose verified addresses are approved automatically;
+    # empty: an administrator approves every account; "*" (demo): any address.
+    allowed_email_domains: str = ""
     resend_api_key: str | None = None
     # Email sending (verification + password reset). When resend_api_key is unset
     # In a non-production environment, delivery is skipped when this is unset.
@@ -132,8 +138,9 @@ class Settings(BaseSettings):
     hibp_check: bool = True
     # Ephemeral no-login sessions (Bioinformatics Application Notes access):
     # each visitor gets an isolated anonymous principal backed by an httpOnly
-    # cookie with strict upload/row/job caps and automatic TTL purge.
-    anonymous_access_enabled: bool = True
+    # cookie with strict upload/row/job caps and automatic TTL purge. Off unless
+    # a demo deployment turns it on: a guest needs no account at all.
+    anonymous_access_enabled: bool = False
     anonymous_session_ttl_hours: int = 24
     anonymous_max_upload_mb: int = 5
     anonymous_max_upload_rows: int = 500
@@ -242,6 +249,27 @@ class Settings(BaseSettings):
                 "AUTH_MODE=none is not allowed for an internet-facing deployment "
                 "(https APP_BASE_URL / COOKIE_SECURE set). Use AUTH_MODE=jwt in "
                 "production; AUTH_MODE=none is only for local/self-host use."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _open_access_needs_demo_profile(self):
+        if self.deployment_profile == "demo":
+            return self
+        problems = []
+        if any("*" in domain for domain in self.allowed_email_domain_list):
+            problems.append(
+                "ALLOWED_EMAIL_DOMAINS contains a wildcard: list each email domain to approve, "
+                "or leave it empty so an administrator approves every account."
+            )
+        if self.anonymous_access_enabled:
+            problems.append(
+                "ANONYMOUS_ACCESS_ENABLED lets people in without an account: set it to false."
+            )
+        if problems:
+            raise ValueError(
+                " ".join(problems)
+                + " Only a public demonstrator (DEPLOYMENT_PROFILE=demo) may be open to anyone."
             )
         return self
 
