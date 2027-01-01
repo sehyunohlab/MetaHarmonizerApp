@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -305,6 +306,13 @@ class Settings(BaseSettings):
     def is_production_like(self) -> bool:
         """Heuristic: internet-facing deployment (HTTPS base URL or Secure cookie)."""
         return self.cookie_secure or self.app_base_url.lower().startswith("https://")
+
+    @property
+    def is_local(self) -> bool:
+        """Only this machine is meant to reach the instance. Plain http alone doesn't
+        say so: everyone on an internal network reaches http://harmonizer.internal."""
+        host = urlsplit(self.app_base_url).hostname
+        return not self.is_production_like and host in {"localhost", "127.0.0.1", "::1"}
 
     @property
     def llm_enabled(self) -> bool:
