@@ -36,7 +36,10 @@ case " $* " in
   *" ps -q api "*) echo api-container ;;
   *" ps -q worker "*) echo worker-container ;;
   *" inspect "*) echo healthy ;;
-
+  *" kb-import "*)
+    # The command in docker-compose.yml: an archive in ./kb wins.
+    [[ ! -f kb/${KB_ARCHIVE:-kb_offline_bundle.tar.gz} ]] || { echo 'imported ./kb instead' >&2; exit 1; }
+    ;;
   *" scripts.kb_probe "*) [[ ${MOCK_FAIL:-} != probe ]] ;;
   *" up -d "*)
     printf 'switched to %s\n' "$(sed -n 's/^ENGINE_CACHE_VOLUME=//p' .env | tail -1)" >>"$MOCK_LOG"
@@ -119,7 +122,9 @@ git commit --quiet -m base
 git remote add origin "$tmp/origin.git"
 git push --quiet origin main
 printf 'KB_BUNDLE_URL=%s\nKB_BUNDLE_SHA256=%s\n' "$(url_of "$v1")" "$v1" >.env
-
+# Left from a first installation without a download.
+mkdir kb
+touch kb/kb_offline_bundle.tar.gz
 
 # A refresh published v2, but its checksum PR is not merged yet.
 publish refreshed-v2

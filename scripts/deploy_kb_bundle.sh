@@ -102,10 +102,11 @@ write_deploy_env "$stage_env" "$target_sha" "$new_engine" "$new_corpus" "$new_hf
 stage_compose=(docker compose --env-file "$stage_env" -f docker-compose.yml -f docker-compose.prod.yml)
 # From here on a failure means the pinned bundle itself does not validate.
 trap mark_failed ERR
-"${stage_compose[@]}" --profile kb run --rm \
+# KB_ARCHIVE makes the import ignore a bundle left in ./kb. Compose puts it into
+# the container's command, so it has to be set for Compose, not with -e.
+KB_ARCHIVE=__staged_candidate_only__ "${stage_compose[@]}" --profile kb run --rm \
   -v "$bundle:/tmp/kb_offline_bundle.tar.gz:ro" \
   -e KB_BUNDLE_URL= \
-  -e KB_ARCHIVE=__staged_candidate_only__ \
   kb-import
 
 "${stage_compose[@]}" run --rm --no-deps \
