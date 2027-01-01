@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 
 from app.engine_adapter.kb_assets import (
     REQUIRED_ONTOLOGY_TUPLES,
@@ -61,6 +62,13 @@ def verify_field_corpora() -> list[str]:
 
 
 def main() -> int:
+    # Both deploy tools run this in the new release's api container before they
+    # switch to it. Load the settings as well, so a value that release refuses
+    # fails here rather than in its migration. DATABASE_URL is set only there:
+    # kb-import and CI run the probe without the API's settings.
+    if os.getenv("DATABASE_URL"):
+        import app.core.settings  # noqa: F401
+
     issues = installed_kb_issues()
     if issues:
         for issue in issues:

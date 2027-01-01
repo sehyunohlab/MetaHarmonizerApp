@@ -47,6 +47,8 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
+        # A refused value can be a secret, and these errors end up in deploy logs.
+        hide_input_in_errors=True,
     )
 
     # ── Engine ──────────────────────────────────────────────────────────────
