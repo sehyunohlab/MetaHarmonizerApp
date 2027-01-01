@@ -5,11 +5,11 @@ set -Eeuo pipefail
 source_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-repo="$tmp/repo" mocks="$tmp/mocks" release="$tmp/release"
-mkdir -p "$repo/scripts" "$mocks" "$release"
+repo="$tmp/repo" mocks="$tmp/mocks" releases="$tmp/releases"
+mkdir -p "$repo/scripts" "$mocks"
 cp "$source_root/scripts/deploy_kb_bundle.sh" "$repo/scripts/"
 
-# curl stand-in: serves the kb-latest assets in $MOCK_RELEASE by file name.
+# curl stand-in: serves release assets from $MOCK_RELEASES/<tag>/<file>.
 cat >"$mocks/curl" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
@@ -19,9 +19,10 @@ for arg in "$@"; do
   if [[ $arg == https://* ]]; then url=$arg; fi
   previous=$arg
 done
-printf 'curl %s\n' "${url##*/}" >>"${MOCK_LOG:?}"
-[[ -f ${MOCK_RELEASE:?}/${url##*/} ]] || exit 22
-cp "$MOCK_RELEASE/${url##*/}" "$out"
+asset=${url#https://github.com/sehyunohlab/MetaHarmonizerApp/releases/download/}
+printf 'curl %s\n' "$asset" >>"${MOCK_LOG:?}"
+[[ -f ${MOCK_RELEASES:?}/$asset ]] || exit 22
+cp "$MOCK_RELEASES/$asset" "$out"
 EOF
 # docker stand-in: healthy services on an external database (the bundled postgres
 # service is not running); the API's current snapshot is its KB_BUNDLE_SHA256.
@@ -35,6 +36,10 @@ case " $* " in
   *" ps -q api "*) echo api-container ;;
   *" ps -q worker "*) echo worker-container ;;
   *" inspect "*) echo healthy ;;
+  *" kb-import "*)
+    # The command in docker-compose.yml: an archive in ./kb wins.
+    [[ ! -f kb/${KB_ARCHIVE:-kb_offline_bundle.tar.gz} ]] || { echo 'imported ./kb instead' >&2; exit 1; }
+    ;;
   *" scripts.kb_probe "*) [[ ${MOCK_FAIL:-} != probe ]] ;;
   *" up -d "*)
     printf 'switched to %s\n' "$(sed -n 's/^ENGINE_CACHE_VOLUME=//p' .env | tail -1)" >>"$MOCK_LOG"
@@ -52,15 +57,34 @@ EOF
 printf '#!/usr/bin/env bash\n' >"$mocks/flock"
 chmod +x "$mocks"/*
 
-export PATH="$mocks:$PATH" MOCK_RELEASE="$release" MOCK_LOG="$tmp/log"
+export PATH="$mocks:$PATH" MOCK_RELEASES="$releases" MOCK_LOG="$tmp/log"
 export KB_DEPLOY_REPO_ROOT="$repo" KB_DEPLOY_STATE_DIR="$tmp/state" KB_DEPLOY_LOCK_FILE="$tmp/deploy.lock"
+export DEPLOY_STATE_DIR="$tmp/deploy-state"
+mkdir "$DEPLOY_STATE_DIR"
 
 sha_of() { sha256sum "$1" | awk '{print $1}'; }
 pin() { printf 'KB_BUNDLE_SHA256=%s  # integrity check of the current bundle\n' "$1" >.env.example; }
+# put TAG TEXT [SHA]: a release whose bundle is TEXT, in parts, with its checksum
+# or SHA.
+put() {
+  rm -rf "${releases:?}/$1"
+  mkdir -p "$releases/$1"
+  printf '%s\n' "$2" >"$tmp/bundle"
+  printf '%s  kb_offline_bundle.tar.gz\n' "${3:-$(sha_of "$tmp/bundle")}" >"$releases/$1/kb_offline_bundle.sha256"
+  (
+    cd "$releases/$1"
+    split -b 8 -d -a 2 "$tmp/bundle" kb_offline_bundle.tar.gz.part
+    ls kb_offline_bundle.tar.gz.part?? >kb_offline_bundle.tar.gz.parts
+  )
+}
+# What a refresh publishes: the bundle in its own release and in kb-latest.
 publish() {
-  printf '%s\n' "$1" >"$release/kb_offline_bundle.tar.gz"
-  printf '%s  kb_offline_bundle.tar.gz\n' "${2:-$(sha_of "$release/kb_offline_bundle.tar.gz")}" \
-    >"$release/kb_offline_bundle.sha256"
+  put kb-latest "$1"
+  published=$(sha_of "$tmp/bundle")
+  put "kb-${published:0:12}" "$1"
+}
+url_of() {
+  echo "https://github.com/sehyunohlab/MetaHarmonizerApp/releases/download/kb-${1:0:12}/kb_offline_bundle.tar.gz"
 }
 merge_pin() {
   (
@@ -70,6 +94,8 @@ merge_pin() {
     git push --quiet origin main
   )
 }
+# What deploy_revision.sh recorded: a release, or none when following main.
+runs_release() { printf 'commit=recorded\nrelease=%s\n' "$1" >"$DEPLOY_STATE_DIR/current.env"; }
 # What production runs on: its .env and the release record a rollout writes.
 live_install() {
   cat "$repo/.env" "$tmp/state/current.sha256" "$tmp/state/releases" "$tmp/state/previous-volumes"
@@ -89,7 +115,7 @@ lacks() { ! grep -qF -- "$2" "$tmp/$1" || fail "$1 has: $2"; }
 
 git init --quiet --bare --initial-branch=main "$tmp/origin.git"
 publish reviewed-v1
-v1=$(sha_of "$release/kb_offline_bundle.tar.gz")
+v1=$published
 cd "$repo"
 git init --quiet --initial-branch=main
 git config user.name "KB Test"
@@ -97,14 +123,21 @@ git config user.email "kb-test@example.test"
 pin "$v1"
 git add .env.example scripts
 git commit --quiet -m base
+git tag v1.0.0
 git remote add origin "$tmp/origin.git"
 git push --quiet origin main
-printf 'KB_BUNDLE_SHA256=%s\n' "$v1" >.env
+printf 'KB_BUNDLE_URL=%s\nKB_BUNDLE_SHA256=%s\n' "$(url_of "$v1")" "$v1" >.env
+# Left from a first installation without a download.
+mkdir kb
+touch kb/kb_offline_bundle.tar.gz
+if deploy missing_compose_file_is_refused; then fail "succeeded"; fi
+has err "Set COMPOSE_FILE in $repo/.env first"
+printf 'COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml\n' >>.env
+runs_release ''
 
-# A refresh republished kb-latest, but its checksum PR is not merged yet.
+# A refresh published v2, but its checksum PR is not merged yet.
 publish refreshed-v2
-v2=$(sha_of "$release/kb_offline_bundle.tar.gz")
-cp "$release/kb_offline_bundle.tar.gz" "$tmp/v2.tar.gz"
+v2=$published
 deploy unmerged_refresh_is_not_installed || fail "exit $?"
 has out "KB_ALREADY_CURRENT sha256=$v1"
 lacks log curl
@@ -114,31 +147,56 @@ git -C "$tmp/maintainer" config user.name "KB Test"
 git -C "$tmp/maintainer" config user.email "kb-test@example.test"
 merge_pin "$v2"
 
-# The checksum PR merged, but someone replaced kb-latest's bundle and checksum.
-publish swapped
+# A deployment of v1.0.0 keeps the bundle it was released with, recorded or not.
+runs_release v1.0.0
+deploy release_keeps_its_bundle || fail "exit $?"
+has out "KB_ALREADY_CURRENT sha256=$v1"
+rm "$DEPLOY_STATE_DIR/current.env"
+deploy unrecorded_release_keeps_its_bundle || fail "exit $?"
+has out "KB_ALREADY_CURRENT sha256=$v1"
+runs_release ''
+
+# The checksum PR merged, but v2's release is gone.
+v2_release="kb-${v2:0:12}"
+mv "$releases/$v2_release" "$tmp/v2-release"
+if deploy missing_release_changes_nothing; then fail "succeeded"; fi
+has err "($v2) is not available at https://github.com/sehyunohlab/MetaHarmonizerApp/releases/download/$v2_release"
+lacks log kb_offline_bundle.tar.gz
+lacks log docker
+
+# ...or someone replaced its bundle and checksum.
+put "$v2_release" swapped-by-someone
 if deploy replaced_release_is_skipped; then fail "installed a bundle main does not pin"; fi
-has err "kb-latest holds $(sha_of "$release/kb_offline_bundle.tar.gz"), not the KB_BUNDLE_SHA256 merged on main ($v2)"
-lacks log 'curl kb_offline_bundle.tar.gz'
+has err "$v2_release holds $(sha_of "$tmp/bundle"), not the KB_BUNDLE_SHA256 of origin/main ($v2)"
+lacks log kb_offline_bundle.tar.gz
 grep -qx "KB_BUNDLE_SHA256=$v1" .env || fail ".env changed"
 
-# ...or published the reviewed checksum next to a different bundle.
-publish swapped "$v2"
+# ...or left the reviewed checksum next to a different bundle.
+put "$v2_release" swapped-by-someone "$v2"
 if deploy mismatched_bundle_is_rejected; then fail "installed a bundle main does not pin"; fi
-has log 'curl kb_offline_bundle.tar.gz'
+has log "curl $v2_release/kb_offline_bundle.tar.gz.part01"
 lacks log 'volume create'
 grep -qx "KB_BUNDLE_SHA256=$v1" .env || fail ".env changed"
 
-cp "$tmp/v2.tar.gz" "$release/kb_offline_bundle.tar.gz"
+# The pinned bundle stays installable after kb-latest has moved on. An .env
+# without a final newline keeps its last value.
+printf 'LAST=value' >>.env
+rm -r "${releases:?}/$v2_release"
+mv "$tmp/v2-release" "$releases/$v2_release"
+publish newer-unmerged-bundle
 deploy reviewed_bundle_rolls_out || fail "exit $?"
 has out "KB_DEPLOY_OK sha256=$v2 previous=$v1"
+lacks log kb-latest
 grep -qx "KB_BUNDLE_SHA256=$v2" .env || fail ".env lacks the new checksum"
+[[ $(grep '^KB_BUNDLE_URL=' .env) == "KB_BUNDLE_URL=$(url_of "$v2")" ]] || fail ".env still names v1's release"
+grep -qx LAST=value .env || fail ".env lost the end of its last line"
 has log "docker volume create metaharmonizer_engine_cache_${v2:0:12}"
 has log 'exec -T api python'
 
 # v3 is merged next but breaks in each way below; every time production keeps
 # running v2: same .env, same release record, api/worker back on v2's volumes.
 publish candidate-v3
-v3=$(sha_of "$release/kb_offline_bundle.tar.gz")
+v3=$published
 merge_pin "$v3"
 live_install >"$tmp/live-v2"
 on_v2() {
@@ -190,10 +248,15 @@ done
 
 # Once main pins another bundle, it is installed and the failure record cleared.
 publish refreshed-v4
-v4=$(sha_of "$release/kb_offline_bundle.tar.gz")
+v4=$published
 merge_pin "$v4"
 deploy next_pin_rolls_out || fail "exit $?"
 has out "KB_DEPLOY_OK sha256=$v4 previous=$v2"
 [[ ! -e "$tmp/state/failed.sha256" ]] || fail "the failure record outlived a successful rollout"
+
+# Rolled back to v1.0.0, the installation returns to that release's bundle.
+runs_release v1.0.0
+deploy rolled_back_release_gets_its_bundle_back || fail "exit $?"
+has out "KB_DEPLOY_OK sha256=$v1 previous=$v4"
 
 printf 'KB deployment tests passed\n'

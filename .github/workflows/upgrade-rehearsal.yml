@@ -1,0 +1,407 @@
+name: Upgrade Rehearsal
+
+# Upgrades an installation of one release to the next one the way
+# docs/upgrading.md describes it, and rolls it back again: real images, engine
+# and knowledge base, real encrypted backups to an S3 server, and studies created
+# through the API. It compares every database row, stored file and export before
+# and after each change, and shows that the checks notice a lost row, an upgrade
+# nobody rehearsed, and a missing backup.
+#
+# Run it before tagging a release, with the name the release will get. The report
+# is the run's summary and its artifact upgrade-rehearsal.
+
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "Release to upgrade from, such as v0.2.0"
+        required: true
+        type: string
+      to:
+        description: "What to upgrade to: a branch, a commit or a tag"
+        required: true
+        default: main
+        type: string
+      name:
+        description: "The name of the release that is, or will be"
+        required: true
+        type: string
+      studies:
+        description: "Studies to create before the upgrade"
+        required: true
+        default: 50
+        type: number
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    name: Upgrade and Roll Back
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      FROM: ${{ inputs.from }}
+      TO: ${{ inputs.to }}
+      NAME: ${{ inputs.name }}
+      STUDIES: ${{ inputs.studies }}
+      # Caddy signs a certificate for a name under .internal itself.
+      SITE: https://metaharmonizer.internal
+      S3_IMAGE: versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Prepare
+        run: |
+          set -euo pipefail
+          for name in "$FROM" "$NAME"; do
+            [[ "$name" =~ ^v[0-9][0-9A-Za-z.-]*$ ]] || { echo "::error::$name is not a release name"; exit 1; }
+          done
+          mkdir "$RUNNER_TEMP/report" "$RUNNER_TEMP/private"
+          {
+            echo "INSTALL=$HOME/MetaHarmonizerApp"
+            echo "ORIGIN=$RUNNER_TEMP/origin.git"
+            echo "REPORT=$RUNNER_TEMP/report/report.md"
+            echo "PRIVATE=$RUNNER_TEMP/private"
+            echo "DATA=$GITHUB_WORKSPACE/scripts/rehearsal_data.py"
+            echo "TOOL=$RUNNER_TEMP/deploy_revision.sh"
+            echo "DEPLOY_BASE_URL=$SITE"
+            echo "DEPLOY_REPO_ROOT=$HOME/MetaHarmonizerApp"
+          } >> "$GITHUB_ENV"
+          # A stand-in for GitHub in which main is the version to rehearse and has
+          # its release tag. v99.0.0 is a release nobody rehearsed.
+          git clone --quiet --bare "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/origin.git"
+          cd "$RUNNER_TEMP/origin.git"
+          target=$(git rev-parse --verify "$TO^{commit}")
+          git update-ref refs/heads/main "$target"
+          if existing=$(git rev-parse --verify --quiet "refs/tags/$NAME^{commit}"); then
+            [ "$existing" = "$target" ] || { echo "::error::$NAME is already released from $existing"; exit 1; }
+          else
+            git tag "$NAME" "$target"
+          fi
+          git tag v99.0.0 "$target"
+          {
+            echo "# Upgrade rehearsal: $FROM to $NAME and back"
+            echo
+            echo "- From: $FROM, \`$(git rev-parse "$FROM^{commit}")\`"
+            echo "- To: $NAME, \`$target\`"
+            echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID, $(date -u +%F)"
+            echo "- Host: $(nproc) CPUs, $(free -g | awk '/^Mem/ {print $2}') GB memory, $(docker --version | cut -d, -f1), $(docker compose version)"
+          } > "$RUNNER_TEMP/report/report.md"
+
+      # DEPLOY.md sections 2 to 6 of the old release, with what its release notes add.
+      - name: Install the old release by its guide
+        run: |
+          set -euo pipefail
+          git clone --quiet "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$INSTALL"
+          cd "$INSTALL"
+          git remote set-url origin "$ORIGIN"
+          git fetch --quiet --prune --tags origin
+          git switch --quiet --detach "$FROM"
+          cp .env.example .env
+          chmod 600 .env
+          # Only for this runner: the site's name inside the Compose network, and
+          # its certificate authority for the audit that runs in the API container.
+          sudo mkdir -p /etc/metaharmonizer
+          sudo tee /etc/metaharmonizer/rehearsal.yml > /dev/null <<'EOF'
+          services:
+            api:
+              environment:
+                SSL_CERT_FILE: /caddy-data/caddy/pki/authorities/local/root.crt
+              volumes:
+                - caddy_data:/caddy-data:ro
+            caddy:
+              networks:
+                default:
+                  aliases: [metaharmonizer.internal]
+          EOF
+          echo "127.0.0.1 ${SITE#https://}" | sudo tee -a /etc/hosts > /dev/null
+          kb=$(sed -nE 's/^KB_BUNDLE_SHA256=([0-9a-f]{12}).*/\1/p' .env)
+          set_value() {
+            sed -i "s|^$1=.*|$1=$2|" .env
+            grep -q "^$1=" .env || printf '%s=%s\n' "$1" "$2" >> .env
+          }
+          set_value COMPOSE_FILE docker-compose.yml:docker-compose.prod.yml:/etc/metaharmonizer/rehearsal.yml
+          set_value DOMAIN "${SITE#https://}"
+          set_value ACME_EMAIL operations@metaharmonizer.internal
+          set_value APP_BASE_URL "$SITE"
+          set_value CORS_ORIGINS "$SITE"
+          set_value COOKIE_SECURE true
+          set_value JOB_MODE queue
+          set_value ALLOWED_EMAIL_DOMAINS example.org
+          set_value JWT_SECRET "$(openssl rand -hex 32)"
+          set_value POSTGRES_PASSWORD "$(openssl rand -hex 32)"
+          set_value FEDERATION_PRIVATE_KEY "$(openssl rand -hex 32)"
+          set_value KB_BUNDLE_URL "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/kb-$kb/kb_offline_bundle.tar.gz"
+          docker compose build --quiet api
+          docker compose --profile kb run --rm kb-import | grep -v '%)'
+          docker compose up -d --quiet-pull
+          timeout 300 bash -c 'until [ "$(docker inspect --format "{{.State.Health.Status}}" metaharmonizer-api-1)" = healthy ]; do sleep 2; done'
+          # One administrator, and the curators who will work on the studies.
+          umask 077
+          python3 -c '
+          import json, secrets
+          names = ["admin", *(f"curator{n}" for n in range(1, 9))]
+          print(json.dumps([{"email": f"{n}@example.org", "password": secrets.token_urlsafe(24)} for n in names]))
+          ' > "$PRIVATE/accounts.json"
+          jq -r '.[] | [.email, .password] | @tsv' "$PRIVATE/accounts.json" | while IFS=$'\t' read -r email password; do
+            case "$email" in admin@*) role="admin" ;; *) role="curator" ;; esac
+            SEED_EMAIL=$email SEED_PASSWORD=$password SEED_ROLE=$role \
+              docker compose --profile seed run --rm seed < /dev/null
+          done
+          docker compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt |
+            sudo tee /usr/local/share/ca-certificates/rehearsal.crt > /dev/null
+          sudo update-ca-certificates
+          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "$SITE/readyz"
+
+      - name: Work on it like curators do
+        run: |
+          set -euo pipefail
+          cd "$INSTALL"
+          SECONDS=0
+          python3 "$DATA" create --url "$SITE" --accounts "$PRIVATE/accounts.json" --studies "$STUDIES"
+          {
+            echo "- Data: $STUDIES studies created, reviewed and exported through the API in $((SECONDS / 60)) minutes by 8 curators"
+            echo "- Database: $(docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT pg_size_pretty(pg_database_size(current_database()))"')"
+          } >> "$REPORT"
+
+      # DEPLOY.md sections 8 and 9: the shipped units for this user and folder, and
+      # a backup to an S3 server.
+      - name: Set up the services and the backup
+        run: |
+          set -euo pipefail
+          cd "$INSTALL"
+          for unit in deploy/systemd/*; do
+            sed "s|/home/ubuntu/metaHarmonizer|$PWD|g; s|/home/ubuntu|$HOME|g; s|^User=ubuntu$|User=$USER|" "$unit" |
+              sudo tee "/etc/systemd/system/${unit##*/}" > /dev/null
+          done
+          sudo systemctl daemon-reload
+          mkdir -p "$RUNNER_TEMP/storage/backups" "$HOME/.config/metaharmonizer"
+          secret=$(openssl rand -hex 24)
+          docker run -d --name backup-storage --network metaharmonizer_default \
+            -v "$RUNNER_TEMP/storage:/storage" -e ROOT_ACCESS_KEY=rehearsal -e ROOT_SECRET_KEY="$secret" \
+            "$S3_IMAGE" posix /storage
+          cat >> .env <<EOF
+          BACKUP_R2_ENDPOINT=http://backup-storage:7070
+          BACKUP_R2_BUCKET=backups
+          BACKUP_R2_ACCESS_KEY_ID=rehearsal
+          BACKUP_R2_SECRET_ACCESS_KEY=$secret
+          EOF
+          docker compose run --rm -T --user "$(id -u):$(id -g)" -v "$HOME/.config/metaharmonizer:/keys" \
+            api python -m scripts.backup_postgres keygen --key-file /keys/backup.key
+          sudo chown 1000:1000 "$HOME/.config/metaharmonizer/backup.key"
+
+      - name: The check stops an unrehearsed upgrade and a missing backup
+        run: |
+          set -euo pipefail
+          cd "$INSTALL"
+          git show "$NAME:scripts/deploy_revision.sh" > "$TOOL"
+          chmod 700 "$TOOL"
+          "$TOOL" --record-current "$FROM"
+          # must_fail TEXT COMMAND...: it fails, and says why.
+          must_fail() {
+            local text=$1 output
+            shift
+            if output=$("$@" 2>&1); then
+              printf '%s\n' "$output"
+              echo "::error::This had to fail: $*"
+              exit 1
+            fi
+            printf '%s\n' "$output"
+            grep -qF -- "$text" <<< "$output" || { echo "::error::It failed for another reason"; exit 1; }
+          }
+          export DEPLOY_DRY_RUN=1
+          must_fail "does not list an upgrade from $FROM to v99.0.0" "$TOOL" v99.0.0
+          must_fail "No successful backup is on record" "$TOOL" "$NAME"
+          export DEPLOY_DRY_RUN=0
+          must_fail "does not list an upgrade from $FROM to v99.0.0" "$TOOL" v99.0.0
+          # The upgrade makes its own backup first. Without one it changes nothing.
+          docker stop backup-storage > /dev/null
+          must_fail "Creating and remotely verifying the required pre-deployment backup" "$TOOL" "$NAME"
+          docker start backup-storage > /dev/null
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "$FROM^{commit}")"
+          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "$SITE/readyz"
+          cat >> "$REPORT" <<EOF
+
+          ## What the checks stop
+
+          Each of these was tried and refused, and $FROM kept running:
+
+          - an upgrade that docs/upgrading.md does not list ($FROM to v99.0.0);
+          - the check before an upgrade while no backup was on record;
+          - an upgrade whose backup failed because the storage was down.
+          EOF
+
+      - name: Check before the upgrade
+        run: |
+          set -euo pipefail
+          cd "$INSTALL"
+          sudo systemctl start metaharmonizer-backup.service
+          DEPLOY_DRY_RUN=1 "$TOOL" "$NAME" 2>&1 | tee "$RUNNER_TEMP/report/check.txt"
+          { echo; echo "## The check before the upgrade"; echo; echo '```'; cat "$RUNNER_TEMP/report/check.txt"; echo '```'; } >> "$REPORT"
+
+      - name: Upgrade
+        run: |
+          set -euo pipefail
+          cd "$INSTALL"
+          python3 "$DATA" exports --url "$SITE" --accounts "$PRIVATE/accounts.json" "$PRIVATE/before-exports.json"
+          python3 "$DATA" stored "$PRIVATE/before.json"
+          probe() { while :; do printf '%s %s\n' "$(date +%s)" "$(curl -s -o /dev/null -m 2 -w '%{http_code}' "$SITE/readyz" || true)"; sleep 1; done; }
+          probe > "$PRIVATE/upgrade.probe" & probe_pid=$!
+          SECONDS=0
+          "$TOOL" "$NAME" 2>&1 | tee "$RUNNER_TEMP/report/upgrade.txt"
+          kill "$probe_pid"
+          down=$(awk '$2 != 200 {if (!first) first = $1; last = $1} END {print first ? last - first : 0}' "$PRIVATE/upgrade.probe")
+          { echo; echo "## The upgrade"; echo; echo "It took $SECONDS seconds. The site was down for $down of them."; } >> "$REPORT"
+
+      - name: Everything is still there after the upgrade
+        run: |
+          set -euo pipefail
+          cd "$INSTALL"
+          python3 "$DATA" stored "$PRIVATE/after.json"
+          python3 "$DATA" exports --url "$SITE" --accounts "$PRIVATE/accounts.json" "$PRIVATE/after-exports.json"
+          {
+            echo; echo "### Before and after the upgrade"; echo
+            python3 "$DATA" compare "$PRIVATE/before.json" "$PRIVATE/after.json"
+            echo
+            python3 "$DATA" compare "$PRIVATE/before-exports.json" "$PRIVATE/after-exports.json"
+          } | tee -a "$REPORT"
+
+      # The backup the upgrade made holds the same data, and the comparison would
+      # have noticed a single lost row.
+      - name: The upgrade's backup is complete, and a lost row is noticed
+        run: |
+          set -euo pipefail
+          cd "$INSTALL"
+          psql() { docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -v ON_ERROR_STOP=1 -qAt "$@"' psql "$@"; }
+          psql -d postgres -c 'CREATE DATABASE rehearsal_restore'
+          user=$(sed -n 's/^POSTGRES_USER=//p' .env) password=$(sed -n 's/^POSTGRES_PASSWORD=//p' .env)
+          docker compose run --rm -T -v "$HOME/.config/metaharmonizer/backup.key:/run/secrets/metaharmonizer-backup.key:ro" \
+            api python -m scripts.backup_postgres restore \
+            --target-database-url "postgresql+asyncpg://$user:$password@postgres:5432/rehearsal_restore" > "$PRIVATE/restore.log" 2>&1 ||
+            { grep -v "$password" "$PRIVATE/restore.log" | tail -20; exit 1; }
+          python3 "$DATA" stored --database rehearsal_restore "$PRIVATE/restored.json"
+          python3 "$DATA" compare "$PRIVATE/before.json" "$PRIVATE/restored.json"
+          psql -d rehearsal_restore -c 'DELETE FROM mappings WHERE id = (SELECT max(id) FROM mappings)'
+          python3 "$DATA" stored --database rehearsal_restore "$PRIVATE/lost-row.json"
+          if python3 "$DATA" compare "$PRIVATE/before.json" "$PRIVATE/lost-row.json" > "$PRIVATE/lost-row.txt"; then
+            echo "::error::The comparison did not notice a lost row"
+            exit 1
+          fi
+          grep '^- table mappings: .* is missing$' "$PRIVATE/lost-row.txt"
+          psql -d postgres -c 'DROP DATABASE rehearsal_restore'
+          cat >> "$REPORT" <<EOF
+
+          The backup the upgrade made first was restored into an empty database and
+          holds every row of the table above. With one row deleted from that copy, the
+          comparison failed: \`$(grep -m1 '^- table mappings' "$PRIVATE/lost-row.txt" | cut -c3-)\`.
+          EOF
+
+      - name: Install the new release's units and knowledge base
+        run: |
+          set -euo pipefail
+          cd "$INSTALL"
+          for unit in deploy/systemd/*; do
+            sed "s|/home/ubuntu/metaHarmonizer|$PWD|g; s|/home/ubuntu|$HOME|g; s|^User=ubuntu$|User=$USER|" "$unit" |
+              sudo tee "/etc/systemd/system/${unit##*/}" > /dev/null
+          done
+          sudo systemctl daemon-reload
+          old=$(sed -n 's/^KB_BUNDLE_SHA256=//p' .env | cut -c1-12)
+          wanted=$(git show "$NAME:.env.example" | sed -nE 's/^KB_BUNDLE_SHA256=([0-9a-f]{64}).*/\1/p')
+          SECONDS=0
+          sudo systemctl start metaharmonizer-kb-update.service ||
+            { sudo journalctl -u metaharmonizer-kb-update.service --no-pager | tail -40; exit 1; }
+          sudo journalctl -u metaharmonizer-kb-update.service --no-pager -o cat | grep -E 'KB_ALREADY_CURRENT|KB_DEPLOY_OK'
+          grep -q "^KB_BUNDLE_SHA256=$wanted" .env
+          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "$SITE/readyz"
+          python3 "$DATA" stored "$PRIVATE/after-kb.json"
+          {
+            echo; echo "## The knowledge base"; echo
+            echo "$old before the upgrade, ${wanted:0:12} afterwards. The update took $SECONDS seconds."; echo
+            python3 "$DATA" compare "$PRIVATE/after.json" "$PRIVATE/after-kb.json" | tail -1
+          } | tee -a "$REPORT"
+
+      - name: Work on the new release
+        run: |
+          set -euo pipefail
+          cd "$INSTALL"
+          python3 "$DATA" create --url "$SITE" --accounts "$PRIVATE/accounts.json" --studies 8 --offset "$STUDIES"
+          python3 "$DATA" exports --url "$SITE" --accounts "$PRIVATE/accounts.json" "$PRIVATE/new-exports.json"
+          python3 "$DATA" stored "$PRIVATE/new.json"
+
+      - name: Roll back
+        run: |
+          set -euo pipefail
+          cd "$INSTALL"
+          tool=$HOME/.local/state/metaharmonizer/deploy/bin/deploy_revision.sh
+          # Without revisions it names the command that also undoes the migrations.
+          read -ra rollback <<< "--rollback $FROM"
+          if ! DEPLOY_DRY_RUN=1 "$tool" "${rollback[@]}" > "$PRIVATE/rollback-check.txt" 2>&1; then
+            command=$(sed -nE 's/.* run: (--rollback .*)$/\1/p' "$PRIVATE/rollback-check.txt")
+            [ -n "$command" ] || { cat "$PRIVATE/rollback-check.txt"; exit 1; }
+            read -ra rollback <<< "$command"
+          fi
+          DEPLOY_DRY_RUN=1 "$tool" "${rollback[@]}" 2>&1 | tee "$RUNNER_TEMP/report/rollback-check.txt"
+          probe() { while :; do printf '%s %s\n' "$(date +%s)" "$(curl -s -o /dev/null -m 2 -w '%{http_code}' "$SITE/readyz" || true)"; sleep 1; done; }
+          probe > "$PRIVATE/rollback.probe" & probe_pid=$!
+          SECONDS=0
+          "$tool" "${rollback[@]}" 2>&1 | tee "$RUNNER_TEMP/report/rollback.txt"
+          kill "$probe_pid"
+          down=$(awk '$2 != 200 {if (!first) first = $1; last = $1} END {print first ? last - first : 0}' "$PRIVATE/rollback.probe")
+          {
+            echo; echo "## The rollback"; echo
+            echo "After 8 more studies on $NAME, \`${rollback[*]}\` took $SECONDS seconds. The site was down for $down of them."
+            echo; echo '```'; cat "$RUNNER_TEMP/report/rollback-check.txt"; echo '```'
+          } >> "$REPORT"
+
+      - name: Everything is still there after the rollback
+        run: |
+          set -euo pipefail
+          cd "$INSTALL"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "$FROM^{commit}")"
+          python3 "$DATA" stored "$PRIVATE/back.json"
+          python3 "$DATA" exports --url "$SITE" --accounts "$PRIVATE/accounts.json" "$PRIVATE/back-exports.json"
+          {
+            echo; echo "### Before and after the rollback"; echo
+            python3 "$DATA" compare "$PRIVATE/new.json" "$PRIVATE/back.json"
+            echo
+            python3 "$DATA" compare "$PRIVATE/new-exports.json" "$PRIVATE/back-exports.json"
+          } | tee -a "$REPORT"
+          wanted=$(git show "$FROM:.env.example" | sed -nE 's/^KB_BUNDLE_SHA256=([0-9a-f]{64}).*/\1/p')
+          SECONDS=0
+          sudo systemctl start metaharmonizer-kb-update.service ||
+            { sudo journalctl -u metaharmonizer-kb-update.service --no-pager | tail -40; exit 1; }
+          grep -q "^KB_BUNDLE_SHA256=$wanted" .env
+          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "$SITE/readyz"
+          # The old release still does its work.
+          python3 "$DATA" create --url "$SITE" --accounts "$PRIVATE/accounts.json" --studies 2 --offset "$((STUDIES + 8))"
+          {
+            echo
+            echo "$FROM runs with its own knowledge base again, ${wanted:0:12} (the update took $SECONDS seconds), and harmonized 2 more studies."
+          } | tee -a "$REPORT"
+
+      - name: Show what the services logged
+        if: failure()
+        run: |
+          cd "$HOME/MetaHarmonizerApp" || exit 0
+          docker compose ps -a || true
+          docker compose logs --tail 150 api worker caddy || true
+          sudo journalctl -u 'metaharmonizer-*' --no-pager | tail -150 || true
+
+      - name: Publish the report
+        if: always()
+        run: cat "$RUNNER_TEMP/report/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: upgrade-rehearsal
+          path: ${{ runner.temp }}/report
+          if-no-files-found: error
+          retention-days: 90
