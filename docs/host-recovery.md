@@ -49,12 +49,13 @@ anyone who has the old server's disk:
 
 ## Recover
 
-> **For a test,** use a new server with a host name of its own, and leave
-> `RESEND_API_KEY` empty so that nobody gets mail from it. Keep the read-only
-> storage key and don't install the backup timer: a test's backups must not land
-> among the real ones. With `OBJECT_STORE_URL=s3://…`, use a copy of the bucket,
-> because deleting a study deletes its file there. Afterwards destroy the server
-> and its disks, which hold everyone's data and the key.
+> **For a test,** use a new server with a host name of its own in `DOMAIN`,
+> `APP_BASE_URL` and `CORS_ORIGINS`. Leave `RESEND_API_KEY` empty so that nobody
+> gets mail from it. Keep the read-only storage key and don't install the backup
+> timer: a test's backups must not land among the real ones. With
+> `OBJECT_STORE_URL=s3://…`, use a copy of the bucket, because deleting a study
+> deletes its file there. Afterwards destroy the server and its disks, which hold
+> everyone's data and the key.
 
 **1. Open custody.** Have the key, the storage values and the settings at hand.
 
@@ -113,7 +114,9 @@ sed -i "s|^KB_BUNDLE_URL=.*|KB_BUNDLE_URL=$url|" .env
 docker compose --profile kb run --rm kb-import
 ```
 
-*Check:* the last line is `[kb-probe] complete offline KB verified`.
+*Check:* the last line is `[kb-probe] complete offline KB verified`. If the
+download isn't found, this release is older than the permanent bundles: start
+again from step 3 with the current `main`.
 
 **6. Restore the database.** The list shows the newest backup first. Its line must
 say `files=yes` and the fingerprint from step 4. To go further back, set `backup`

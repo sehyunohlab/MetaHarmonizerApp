@@ -302,6 +302,7 @@ def test_a_damaged_files_archive_restores_nothing(new_host):
         ("/evil", tarfile.REGTYPE),
         ("corpus/evil", tarfile.REGTYPE),
         ("uploads/../../evil", tarfile.REGTYPE),
+        ("uploads/../../backup.key", tarfile.REGTYPE),  # exists
         ("uploads/../schema/evil", tarfile.REGTYPE),
         ("uploads/evil", tarfile.SYMTYPE),
         ("uploads/evil", tarfile.LNKTYPE),
@@ -355,7 +356,8 @@ def test_a_backup_made_before_files_were_included_still_restores(host, tmp_path,
     capsys.readouterr()
     backup.list_backups()
     assert capsys.readouterr().out.splitlines() == [
-        f"{new_key} files=yes key={backup.key_fingerprint(bytes(range(32)))}",
+        # The start of the key's SHA-256, as docs/host-recovery.md computes it.
+        f"{new_key} files=yes key=630dcd2966c43366",
         f"{old_key} files=no key=not-recorded",
     ]
 
