@@ -43,7 +43,7 @@ institutional instance is commissioned with its own, as Part 2 sets out.
 | OCI tenancy/instance | Production VM and block storage | Least-privilege group plus tested console recovery | Sign in with MFA, inspect instance, run read-only health check | Second administrator added 2026-08-20; activation pending |
 | SSH host access | Host operations | Named Ed25519 key per operator; no shared private key | Independent login, read-only health command, revocation test | Pending |
 | Domain/DNS registrar | `metaharmonizer.online` | Manager or delegated DNS role, with renewal visibility | Sign in, read DNS records, confirm recovery contact | Pending |
-| Cloudflare R2 | Encrypted database backups | Bucket-scoped management; encryption key recovery held separately | List backup metadata; scratch restore with approved key access | Pending |
+| Cloudflare R2 | Encrypted backups of the database and stored files | Bucket-scoped management; encryption key recovery held separately | List backup metadata; scratch restore with approved key access | Pending |
 | Slack | Operational alerts | Primary and secondary recipients plus workspace recovery owner | Synthetic alert matrix received and acknowledged | Complete |
 | Resend | Verification/reset email | Domain/app collaborator with sender recovery ownership | Send a non-sensitive test email, inspect delivery status | Pending |
 | Production database | Application state | Access only through audited host/backup procedures; no public endpoint | Restore latest backup to scratch, compare aggregate counts | Complete |
@@ -105,11 +105,22 @@ access. Preserve one tested break-glass path under institutional control.
 - Separate SSH public key.
 - Slack alert receipt (completed for the secondary operator).
 - Confirmation of who owns R2, Resend, domain/DNS, billing, and recovery.
-- Backup encryption-key custody plan with no key material in Git.
+- Backup encryption key in the shared vault, checked by both people (below).
 
-### Reading the backup encryption key
+### Custody of the backup encryption key
 
-The key lives at `/home/ubuntu/.config/metaharmonizer/backup.key`. It is owned by
+Losing this key makes every backup permanently unreadable. Its second copy goes
+into a shared password-manager vault that two people can open, next to the storage
+values and settings that a recovery needs. [Recover from a lost
+host](host-recovery.md) lists them, and describes how to store, check and rotate
+the key. Record each check here:
+
+| Date | Key fingerprint | Checked by |
+|---|---|---|
+| Not stored yet | | |
+
+On the host, the key lives at
+`/home/ubuntu/.config/metaharmonizer/backup.key`. It is owned by
 `opc` with mode `0600`, so the `ubuntu` account cannot read it directly and
 `cat` fails with "Permission denied". Backups still work because the systemd
 unit bind-mounts the file into the container as root.
@@ -120,11 +131,6 @@ sudo cat /home/ubuntu/.config/metaharmonizer/backup.key
 
 Use `sudo cat` rather than a redirect: in `sudo wc -c < key` the shell opens the
 file as `ubuntu` before `sudo` runs, so it fails for the same reason.
-
-Losing this key makes every backup in R2 permanently undecryptable, so a copy
-belongs in institutional key custody. Verify a stored copy with
-`sudo cat … | sha256sum` against a hash of the escrowed value; a trailing
-newline added by an editor is the usual cause of a mismatch.
 
 ## Part 2 — Commissioning an institutional instance
 
