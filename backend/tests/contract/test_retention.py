@@ -81,17 +81,23 @@ async def test_purge_revoked_sessions(database_url):
             user_id=user.id, refresh_jti=uuid.uuid4().hex,
             revoked_at=sa.func.now(),
         ))
+        # Nobody signed out of these; they expired 100 and 80 days ago.
+        for days in (100, 80):
+            s.add(SessionModel(
+                user_id=user.id, refresh_jti=uuid.uuid4().hex,
+                created_at=datetime.now(timezone.utc) - timedelta(days=settings.refresh_ttl_days + days),
+            ))
         await s.commit()
         uid = user.id
 
     purged = await _purge_revoked_sessions(90, dry_run=False)
-    assert purged >= 1  # the 100-day-old one is gone
+    assert purged >= 2  # both that ended 100 days ago are gone
 
     async with db_session.SessionLocal() as s:
         remaining = await s.scalar(
             sa.select(sa.func.count()).select_from(SessionModel).where(SessionModel.user_id == uid)
         )
-        assert remaining == 1  # recent revoked session survives
+        assert remaining == 2  # both that ended within 90 days survive
         # cleanup
         await s.execute(sa.delete(SessionModel).where(SessionModel.user_id == uid))
         await s.execute(sa.delete(User).where(User.id == uid))

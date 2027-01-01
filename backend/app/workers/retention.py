@@ -6,7 +6,8 @@ long-lived instance's storage/DB stay bounded:
   - files in the local upload folder that no study references (failed deletes,
     aborted uploads, s3:// staging leftovers) older than RETENTION_UPLOADS_DAYS
     (default 90; 0 = never)
-  - revoked sessions older than RETENTION_REVOKED_SESSIONS_DAYS (default 90)
+  - sessions that ended, by sign-out or expiry, more than
+    RETENTION_REVOKED_SESSIONS_DAYS ago (default 90)
   - idle (never-completed) studies older than RETENTION_IDLE_STUDY_DAYS
     (default 7) — rows, cascade children, AND their uploaded files
   - audit/activity events older than RETENTION_AUDIT_DAYS (default 365;
@@ -33,7 +34,7 @@ from collections.abc import Awaitable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sqlalchemy import delete, text
+from sqlalchemy import delete, func, text
 
 from app.core.settings import settings
 from app.core.storage import LocalStorage, delete_keys
@@ -94,12 +95,13 @@ async def _purge_orphan_uploads(older_than_days: int, *, dry_run: bool) -> int:
 
 async def _purge_revoked_sessions(older_than_days: int, *, dry_run: bool) -> int:
     cutoff = datetime.now(timezone.utc) - timedelta(days=older_than_days)
+    # A session nobody signed out of ends when its refresh token expires.
+    ended = func.coalesce(
+        SessionModel.revoked_at,
+        SessionModel.created_at + timedelta(days=settings.refresh_ttl_days),
+    )
     async with SessionLocal() as db:
-        stmt = delete(SessionModel).where(
-            SessionModel.revoked_at.is_not(None),
-            SessionModel.revoked_at < cutoff,
-        )
-        result = await db.execute(stmt)
+        result = await db.execute(delete(SessionModel).where(ended < cutoff))
         if dry_run:
             await db.rollback()
         else:
