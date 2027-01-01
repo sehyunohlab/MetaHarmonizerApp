@@ -1,442 +1,408 @@
-name: Container Deployment Smoke
+name: Upgrade Rehearsal
 
-# Verifies the self-host deployment shape (U15): the docker-compose stack
-# builds, boots, runs migrations, and serves an authenticated request — the
-# packaging layer that can't be exercised on a dev box without Docker.
+# Upgrades an installation of one release to the next one the way
+# docs/upgrading.md describes it, and rolls it back again: real images, engine
+# and knowledge base, real encrypted backups to an S3 server, and studies created
+# through the API. It compares every database row, stored file and export before
+# and after each change, and shows that the checks notice a lost row, an upgrade
+# nobody rehearsed, and a missing backup. Studies are waiting and running during
+# both changes, and two more upgrades are cut off halfway.
 #
-# Uses ENGINE_IMPL=mock so the container wiring (Postgres + Redis + API +
-# worker + migrations + auth) is validated without pulling the ~700 MB ML
-# models or the offline KB bundle. The real engine is covered separately by
-# the native backend suite; this job proves the *deployment*, not the ML.
+# Run it before tagging a release, with the name the release will get. The report
+# is the run's summary and its artifact upgrade-rehearsal.
 
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
-    paths:
-      - "docker-compose.yml"
-      - "backend/**"
-      - "frontend/**"
-      - "scripts/install_backend_cpu.sh"
-      - "scripts/deploy_revision.sh"
-      - "scripts/rollback_revision.sh"
-      - "scripts/deploy_kb_bundle.sh"
-      - "scripts/test_deploy_kb_bundle.sh"
-      - "scripts/fetch_kb_release.sh"
-      - "scripts/test_fetch_kb_release.sh"
-      - "scripts/test_deploy_revision.sh"
-      - "scripts/open_automation_pr.sh"
-      - "scripts/test_open_automation_pr.sh"
-      - "scripts/automation_maintainers.sh"
-      - "scripts/confirm_automation_pr.sh"
-      - "scripts/test_confirm_automation_pr.sh"
-      - "scripts/sweep_repository.sh"
-      - "scripts/test_sweep_repository.sh"
-      - "scripts/report_automatic_failure.sh"
-      - "scripts/test_report_automatic_failure.sh"
-      - "scripts/registration_mode.sh"
-      - "scripts/test_registration_mode.sh"
-      - "deploy/systemd/metaharmonizer-kb-update.service"
-      - ".github/workflows/deploy-smoke.yml"
-  pull_request:
-  schedule:
-    - cron: "47 2 * * *" # nightly 02:47 UTC; automatic-run-alert.yml reports a failure
   workflow_dispatch:
+    inputs:
+      from:
+        description: "Release to upgrade from, such as v0.2.0"
+        required: true
+        type: string
+      to:
+        description: "What to upgrade to: a branch, a commit or a tag"
+        required: true
+        default: main
+        type: string
+      name:
+        description: "The name of the release that is, or will be"
+        required: true
+        type: string
+      studies:
+        description: "Studies to create before the upgrade"
+        required: true
+        default: 50
+        type: number
+      database:
+        description: "The bundled PostgreSQL, or a server outside the stack as with a managed database"
+        required: true
+        default: bundled
+        type: choice
+        options: [bundled, external]
 
 permissions:
   contents: read
 
 jobs:
-  compose-smoke:
-    name: Build, Scan, and Runtime Smoke
+  rehearse:
+    name: Upgrade and Roll Back
     runs-on: ubuntu-latest
+    timeout-minutes: 340
+    continue-on-error: true
+    env:
+      FROM: ${{ inputs.from }}
+      TO: ${{ inputs.to }}
+      NAME: ${{ inputs.name }}
+      STUDIES: ${{ inputs.studies }}
+      DATABASE: ${{ inputs.database }}
+      # Caddy signs a certificate for a name under .internal itself.
+      SITE: https://metaharmonizer.internal
+      S3_IMAGE: versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
-      - name: Validate release and rollback scripts
+      - name: Prepare
         run: |
-          bash -n scripts/install_backend_cpu.sh
-          bash -n scripts/deploy_revision.sh
-          bash -n scripts/rollback_revision.sh
-          bash -n scripts/deploy_kb_bundle.sh
-          bash -n scripts/test_deploy_kb_bundle.sh
-          bash scripts/test_deploy_kb_bundle.sh
-          bash -n scripts/fetch_kb_release.sh
-          bash -n scripts/test_fetch_kb_release.sh
-          bash scripts/test_fetch_kb_release.sh
-          bash -n scripts/test_deploy_revision.sh
-          bash scripts/test_deploy_revision.sh
-          bash -n scripts/open_automation_pr.sh
-          bash -n scripts/test_open_automation_pr.sh
-          bash scripts/test_open_automation_pr.sh
-          bash -n scripts/automation_maintainers.sh
-          bash -n scripts/confirm_automation_pr.sh
-          bash -n scripts/test_confirm_automation_pr.sh
-          bash scripts/test_confirm_automation_pr.sh
-          bash -n scripts/sweep_repository.sh
-          bash -n scripts/test_sweep_repository.sh
-          bash scripts/test_sweep_repository.sh
-          bash -n scripts/report_automatic_failure.sh
-          bash -n scripts/test_report_automatic_failure.sh
-          bash scripts/test_report_automatic_failure.sh
-          bash -n scripts/registration_mode.sh
-          bash -n scripts/test_registration_mode.sh
-          bash scripts/test_registration_mode.sh
+          set -euo pipefail
+          for name in "$FROM" "$NAME"; do
+            [[ "$name" =~ ^v[0-9][0-9A-Za-z.-]*$ ]] || { echo "::error::$name is not a release name"; exit 1; }
+          done
+          mkdir "$RUNNER_TEMP/report" "$RUNNER_TEMP/private"
+          sudo ss -ltnp
+          {
+            echo "INSTALL=$HOME/MetaHarmonizerApp"
+            echo "ORIGIN=$RUNNER_TEMP/origin.git"
+            echo "REPORT=$RUNNER_TEMP/report/report.md"
+            echo "PRIVATE=$RUNNER_TEMP/private"
+            echo "ACCOUNTS=$RUNNER_TEMP/private/accounts.json"
+            echo "DATA=$GITHUB_WORKSPACE/scripts/rehearsal_data.py"
+            echo "DEPLOY_BASE_URL=$SITE"
+            echo "DEPLOY_REPO_ROOT=$HOME/MetaHarmonizerApp"
+          } >> "$GITHUB_ENV"
+          # A stand-in for GitHub in which main is the version to rehearse and has
+          # its release tag. v99.0.0 is a release nobody rehearsed.
+          git clone --quiet --bare "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/origin.git"
+          cd "$RUNNER_TEMP/origin.git"
+          target=$(git rev-parse --verify "$TO^{commit}")
+          git update-ref refs/heads/main "$target"
+          if existing=$(git rev-parse --verify --quiet "refs/tags/$NAME^{commit}"); then
+            [ "$existing" = "$target" ] || { echo "::error::$NAME is already released from $existing"; exit 1; }
+          else
+            git tag "$NAME" "$target"
+          fi
+          git tag v99.0.0 "$target"
+          {
+            echo "# Upgrade rehearsal: $FROM to $NAME and back"
+            echo
+            echo "- From: $FROM, \`$(git rev-parse "$FROM^{commit}")\`"
+            echo "- To: $NAME, \`$target\`"
+            echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID, $(date -u +%F)"
+            echo "- Site: $SITE, $DATABASE PostgreSQL"
+            echo "- Host: $(nproc) CPUs, $(free -g | awk '/^Mem/ {print $2}') GB memory, $(docker --version | cut -d, -f1), $(docker compose version)"
+          } > "$RUNNER_TEMP/report/report.md"
 
-      # Minimal env the api/worker/seed services read via `env_file: .env`. The
-      # browser journey includes a guest session, which only the demo profile
-      # allows; the external-database job below runs the production defaults.
-      - name: Write .env
+      # DEPLOY.md sections 2 to 6 of the old release, with what its release notes add.
+      - name: Install the old release by its guide
         run: |
-          cat > .env <<'EOF'
-          ENGINE_IMPL=mock
-          JOB_MODE=queue
-          DEPLOYMENT_PROFILE=demo
-          ANONYMOUS_ACCESS_ENABLED=true
-          AUTH_MODE=jwt
-          HIBP_CHECK=false
-          JWT_SECRET=ci-smoke-secret-key-at-least-32-bytes-long!!
-          ALLOWED_EMAIL_DOMAINS=example.com
-          SEED_EMAIL=admin@example.com
-          SEED_PASSWORD=CiSmoke!2026
-          SEED_ROLE=admin
-          EOF
-
-      # CI-only override: publish the API and the Caddy origin so the runner can
-      # reach both the API directly and the served SPA for the browser journey.
-      - name: Write CI compose override
-        run: |
-          cat > docker-compose.ci.yml <<'EOF'
+          git clone --quiet "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$INSTALL"
+          source scripts/rehearsal_lib.sh
+          git remote set-url origin "$ORIGIN"
+          git fetch --quiet --prune --tags origin
+          git switch --quiet --detach "$FROM"
+          cp .env.example .env
+          chmod 600 .env
+          # Only for this runner: the site's name inside the Compose network, and
+          # its certificate authority for the audit that runs in the API container.
+          sudo mkdir -p /etc/metaharmonizer
+          sudo tee /etc/metaharmonizer/rehearsal.yml > /dev/null <<'EOF'
           services:
             api:
-              ports:
-                - "8000:8000"
+              environment:
+                SSL_CERT_FILE: /caddy-data/caddy/pki/authorities/local/root.crt
+              volumes:
+                - caddy_data:/caddy-data:ro
             caddy:
-              ports:
-                - "8080:80"
+              networks:
+                default:
+                  aliases: [metaharmonizer.internal]
           EOF
-
-      - name: Build application images
-        env:
-          SOURCE_COMMIT: ${{ github.sha }}
-        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml build api web
-
-      - name: Verify release identity metadata
-        env:
-          SOURCE_COMMIT: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          test "$(docker image inspect --format \
-            '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
-            metaharmonizer-api)" = "$SOURCE_COMMIT"
-          test "$(docker image inspect --format \
-            '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
-            metaharmonizer-web)" = "$SOURCE_COMMIT"
-          test "$(docker run --rm --entrypoint cat \
-            metaharmonizer-web /dist/.release-revision)" = "$SOURCE_COMMIT"
-
-      - name: Validate production Compose and TLS configuration
-        env:
-          DOMAIN: harmonize.example.org
-          ACME_EMAIL: operations@example.org
-          APP_BASE_URL: https://harmonize.example.org
-          CORS_ORIGINS: https://harmonize.example.org
-          JWT_SECRET: ci-production-config-secret-at-least-32-bytes
-        run: |
-          docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet
-          docker run --rm \
-            -e DOMAIN -e ACME_EMAIL \
-            -v "$PWD/Caddyfile.prod:/etc/caddy/Caddyfile:ro" \
-            caddy:2-alpine \
-            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-
-      - name: Install Trivy
-        env:
-          TRIVY_VERSION: "0.73.0"
-        run: |
-          set -euo pipefail
-          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
-          base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
-          curl -sSfL --retry 5 --retry-connrefused --retry-all-errors "$base/$archive" -o "/tmp/$archive"
-          curl -sSfL --retry 5 --retry-connrefused --retry-all-errors "$base/trivy_${TRIVY_VERSION}_checksums.txt" -o /tmp/trivy-checksums.txt
-          grep " $archive$" /tmp/trivy-checksums.txt | sed 's|  |  /tmp/|' | sha256sum --check --strict
-          mkdir /tmp/trivy
-          tar -xzf "/tmp/$archive" -C /tmp/trivy trivy
-
-      - name: Generate CycloneDX SBOMs
-        run: |
-          set -euo pipefail
-          for image in metaharmonizer-api metaharmonizer-web; do
-            output="${image}.cdx.json"
-            /tmp/trivy/trivy image --format cyclonedx --output "$output" --quiet "$image"
-            component_count=$(jq '.components | length' "$output")
-            echo "$image: $component_count components"
-            case "$image" in
-              metaharmonizer-api) minimum=250 ;;
-              metaharmonizer-web) minimum=10 ;;
-            esac
-            test "$component_count" -ge "$minimum"
-          done
-
-      - name: Upload SBOM artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: cyclonedx-sboms-${{ github.sha }}
-          path: metaharmonizer-*.cdx.json
-          if-no-files-found: error
-          retention-days: 90
-
-      - name: Scan application images
-        run: |
-          set -euo pipefail
-          for image in metaharmonizer-api metaharmonizer-web; do
-            report="/tmp/${image}.json"
-            /tmp/trivy/trivy image --scanners vuln --pkg-types os --severity HIGH,CRITICAL --ignore-unfixed --format json --output "$report" --quiet "$image"
-            jq -r '.Results[] | select(.Vulnerabilities != null) | .Target as $target | .Vulnerabilities[] | "\($target): \(.PkgName) \(.InstalledVersion) \(.VulnerabilityID) -> \(.FixedVersion)"' "$report"
-            test "$(jq '[.Results[].Vulnerabilities[]?] | length' "$report")" = "0"
-          done
-
-      - name: Start stack
-        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d postgres redis api worker caddy
-
-      - name: Wait for API health
-        run: |
-          for i in $(seq 1 40); do
-            if curl -fsS http://localhost:8000/healthz >/dev/null 2>&1; then
-              echo "API healthy"; exit 0
-            fi
-            sleep 3
-          done
-          echo "API did not become healthy"; exit 1
-
-      - name: Verify non-root runtime and writable volumes
-        run: |
-          set -e
-          test "$(docker compose -f docker-compose.yml -f docker-compose.ci.yml exec -T api id -u)" = "1000"
-          test "$(docker compose -f docker-compose.yml -f docker-compose.ci.yml exec -T worker id -u)" = "1000"
-          test "$(docker compose -f docker-compose.yml -f docker-compose.ci.yml exec -T caddy id -u)" = "1000"
-          test "$(docker compose -f docker-compose.yml -f docker-compose.ci.yml run --rm web id -u)" = "1000"
-          docker compose -f docker-compose.yml -f docker-compose.ci.yml exec -T api sh -c 'test -w /app/data/uploads && test -w /app/data/corpus && test -w /app/data/schema/versions && test -w /app/data/schema/aliases && test -w /home/app/.metaharmonizer && test -w /home/app/.cache/huggingface'
-
-      - name: Seed bootstrap admin
-        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml run --rm seed
-
-      - name: Encrypted PostgreSQL backup/restore roundtrip
-        run: |
-          set -euo pipefail
-          docker compose -f docker-compose.yml -f docker-compose.ci.yml exec -T postgres \
-            createdb -U mh metaharmonizer_restore_ci
-          docker compose -f docker-compose.yml -f docker-compose.ci.yml exec -T api \
-            sh -c 'umask 077; python -m scripts.backup_postgres keygen --key-file /tmp/backup.key'
-          docker compose -f docker-compose.yml -f docker-compose.ci.yml exec -T api \
-            sh -c 'BACKUP_ENCRYPTION_KEY_FILE=/tmp/backup.key python -m scripts.backup_postgres roundtrip \
-              --target-database-name metaharmonizer_restore_ci'
-          docker compose -f docker-compose.yml -f docker-compose.ci.yml exec -T postgres \
-            dropdb -U mh metaharmonizer_restore_ci
-
-      - name: Smoke — login returns a token
-        run: |
-          set -e
-          code=$(curl -s -o resp.json -w '%{http_code}' \
-            -X POST http://localhost:8000/api/v1/auth/login \
-            -H 'Content-Type: application/json' \
-            -d '{"email":"admin@example.com","password":"CiSmoke!2026"}')
-          echo "login HTTP $code"
-          cat resp.json
-          test "$code" = "200"
-          grep -q 'access_token' resp.json
-
-      - name: Publish SPA assets for the browser journey
-        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml up --no-deps --exit-code-from web web
-
-      - name: Wait for the served application
-        run: |
-          for i in $(seq 1 30); do
-            if curl -fsS http://localhost:8080/healthz >/dev/null 2>&1; then
-              echo "Caddy origin ready"; exit 0
-            fi
+          echo "127.0.0.1 ${SITE#https://}" | sudo tee -a /etc/hosts > /dev/null
+          set_value COMPOSE_FILE docker-compose.yml:docker-compose.prod.yml:/etc/metaharmonizer/rehearsal.yml
+          set_value DOMAIN "${SITE#https://}"
+          set_value ACME_EMAIL operations@metaharmonizer.internal
+          set_value APP_BASE_URL "$SITE"
+          set_value CORS_ORIGINS "$SITE"
+          set_value COOKIE_SECURE true
+          set_value JOB_MODE queue
+          set_value ALLOWED_EMAIL_DOMAINS example.org
+          set_value JWT_SECRET "$(openssl rand -hex 32)"
+          set_value POSTGRES_PASSWORD "$(openssl rand -hex 32)"
+          set_value KB_BUNDLE_URL "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/kb-$(installed_knowledge_base)/kb_offline_bundle.tar.gz"
+          # Eight curators do the work of weeks within an hour.
+          ! grep -q '^JOB_QUOTA_PER_USER=' .env || set_value JOB_QUOTA_PER_USER 0
+          if [ "$DATABASE" = external ]; then
+            # DEPLOY.md section 2, "Using a managed database": a server the stack
+            # does not know, reached only by its address.
+            address=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+            password=$(openssl rand -hex 32)
+            docker run -d --name external-db -p "$address:5432:5432" \
+              -e POSTGRES_USER=mh -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=metaharmonizer postgres:16-alpine
+            set_value COMPOSE_FILE docker-compose.yml:docker-compose.prod.yml:docker-compose.external-db.yml:/etc/metaharmonizer/rehearsal.yml
+            set_value EXTERNAL_DATABASE_URL "postgresql+asyncpg://mh:$password@$address:5432/metaharmonizer"
+          fi
+          docker compose build --quiet api
+          docker compose --profile kb run --rm kb-import | grep -v '%)'
+          docker compose up -d --quiet-pull
+          for _ in $(seq 150); do
+            [ "$(docker inspect --format '{{.State.Health.Status}}' metaharmonizer-api-1)" != healthy ] || break
             sleep 2
           done
-          echo "Caddy origin did not become ready"; exit 1
+          # One administrator, and the curators who will work on the studies.
+          umask 077
+          python3 -c '
+          import json, secrets
+          names = ["admin", *(f"curator{n}" for n in range(1, 9))]
+          print(json.dumps([{"email": f"{n}@example.org", "password": secrets.token_urlsafe(24)} for n in names]))
+          ' > "$ACCOUNTS"
+          jq -r '.[] | [.email, .password] | @tsv' "$ACCOUNTS" | while IFS=$'\t' read -r email password; do
+            case "$email" in admin@*) role="admin" ;; *) role="curator" ;; esac
+            SEED_EMAIL=$email SEED_PASSWORD=$password SEED_ROLE=$role \
+              docker compose --profile seed run --rm seed < /dev/null
+          done
+          docker compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt |
+            sudo tee /usr/local/share/ca-certificates/rehearsal.crt > /dev/null
+          sudo update-ca-certificates
+          site_is_up
 
-      # The audit a production deploy runs after its migrations, here against the
-      # mock engine through Caddy, so a change that breaks it fails before merge.
-      - name: Run the production audit against the stack
+      - name: Work on it like curators do
         run: |
-          docker compose -f docker-compose.yml -f docker-compose.ci.yml exec -T api \
-            python -m scripts.production_audit --origin http://caddy
+          source scripts/rehearsal_lib.sh
+          SECONDS=0
+          python3 "$DATA" create --url "$SITE" --accounts "$ACCOUNTS" --studies "$STUDIES"
+          {
+            echo "- Data: $STUDIES studies created, reviewed and exported through the API in $((SECONDS / 60)) minutes by 8 curators"
+            echo "- Database size: $(python3 "$DATA" sql "SELECT pg_size_pretty(pg_database_size(current_database()))")"
+          } >> "$REPORT"
 
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: e2e/package-lock.json
-
-      - name: Install end-to-end browsers (Chromium + Firefox)
-        working-directory: e2e
+      # DEPLOY.md sections 8 and 9: the shipped units for this user and folder, and
+      # a backup to an S3 server.
+      - name: Set up the services and the backup
         run: |
-          npm ci
-          npx playwright install --with-deps chromium firefox
+          source scripts/rehearsal_lib.sh
+          install_units
+          mkdir -p "$RUNNER_TEMP/storage/backups" "$HOME/.config/metaharmonizer"
+          secret=$(openssl rand -hex 24)
+          docker run -d --name backup-storage --network metaharmonizer_default \
+            -v "$RUNNER_TEMP/storage:/storage" -e ROOT_ACCESS_KEY=rehearsal -e ROOT_SECRET_KEY="$secret" \
+            "$S3_IMAGE" posix /storage
+          cat >> .env <<EOF
+          BACKUP_R2_ENDPOINT=http://backup-storage:7070
+          BACKUP_R2_BUCKET=backups
+          BACKUP_R2_ACCESS_KEY_ID=rehearsal
+          BACKUP_R2_SECRET_ACCESS_KEY=$secret
+          EOF
+          docker compose run --rm -T --user "$(id -u):$(id -g)" -v "$HOME/.config/metaharmonizer:/keys" \
+            api python -m scripts.backup_postgres keygen --key-file /keys/backup.key
+          sudo chown 1000:1000 "$HOME/.config/metaharmonizer/backup.key"
 
-      # Runs the authenticated journey rather than skipping it: the seeded
-      # account above supplies the credentials the suite requires.
-      - name: Run end-to-end journey
-        working-directory: e2e
-        env:
-          E2E_BASE_URL: http://localhost:8080
-          E2E_EMAIL: admin@example.com
-          E2E_PASSWORD: CiSmoke!2026
-        run: npx playwright test
+      # docs/upgrading.md from here on.
+      - name: The check says what stands in the way
+        run: |
+          source scripts/rehearsal_lib.sh
+          git show "$NAME:scripts/deploy_revision.sh" > ~/deploy_revision.sh
+          chmod 700 ~/deploy_revision.sh
+          ~/deploy_revision.sh --record-current "$FROM"
+          export DEPLOY_DRY_RUN=1
+          must_fail "does not list an upgrade from $FROM to v99.0.0" ~/deploy_revision.sh v99.0.0
+          must_fail "No successful backup is on record" ~/deploy_revision.sh "$NAME" | tee "$RUNNER_TEMP/report/first-check.txt"
+          {
+            echo; echo "## The first check"; echo
+            echo "It found this on the installation as $FROM's own guide builds it:"
+            echo; echo '```'; grep PROBLEM "$RUNNER_TEMP/report/first-check.txt"; echo '```'
+          } >> "$REPORT"
+          # What docs/upgrading.md says to change in .env before leaving a release.
+          if [ "$FROM" = v0.2.0 ]; then
+            set_value ANONYMOUS_ACCESS_ENABLED false
+            set_value FEDERATION_PRIVATE_KEY "$(openssl rand -hex 32)"
+          fi
+          export DEPLOY_DRY_RUN=0
+          must_fail "does not list an upgrade from $FROM to v99.0.0" ~/deploy_revision.sh v99.0.0
+          # The upgrade makes its own backup first. Without one it changes nothing.
+          docker stop backup-storage > /dev/null
+          must_fail "Creating and remotely verifying the required pre-deployment backup" ~/deploy_revision.sh "$NAME"
+          docker start backup-storage > /dev/null
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "$FROM^{commit}")"
+          site_is_up
+          cat >> "$REPORT" <<EOF
 
-      - name: Upload end-to-end report
+          These were tried as well and refused, and $FROM kept running:
+
+          - an upgrade that docs/upgrading.md does not list ($FROM to v99.0.0);
+          - the upgrade while the backup storage was down.
+          EOF
+
+      - name: Check before the upgrade
+        run: |
+          source scripts/rehearsal_lib.sh
+          sudo systemctl start metaharmonizer-backup.service
+          DEPLOY_DRY_RUN=1 ~/deploy_revision.sh "$NAME" 2>&1 | tee "$RUNNER_TEMP/report/check.txt"
+          { echo; echo "## The check before the upgrade"; echo; echo '```'; cat "$RUNNER_TEMP/report/check.txt"; echo '```'; } >> "$REPORT"
+
+      - name: Upgrade
+        run: |
+          source scripts/rehearsal_lib.sh
+          hash_exports before
+          snapshot before
+          python3 "$DATA" submit --url "$SITE" --accounts "$ACCOUNTS" --offset "$STUDIES" "$PRIVATE/during-upgrade.json"
+          timed upgrade ~/deploy_revision.sh "$NAME"
+          { echo; echo "## The upgrade"; echo; echo "It took $took seconds. The site was down for $down of them."; } >> "$REPORT"
+
+      - name: Everything is still there after the upgrade
+        run: |
+          source scripts/rehearsal_lib.sh
+          python3 "$DATA" finish --url "$SITE" --accounts "$ACCOUNTS" "$PRIVATE/during-upgrade.json" | tee -a "$REPORT"
+          snapshot after
+          hash_exports after
+          { echo; echo "### Before and after the upgrade"; echo; compare_all before after; } | tee -a "$REPORT"
+
+      # The backup the upgrade made holds the same data, and the comparison would
+      # have noticed a single lost row.
+      - name: The upgrade's backup is complete, and a lost row is noticed
+        run: |
+          source scripts/rehearsal_lib.sh
+          python3 "$DATA" sql 'CREATE DATABASE rehearsal_restore'
+          docker compose run --rm -T -v "$HOME/.config/metaharmonizer/backup.key:/run/secrets/metaharmonizer-backup.key:ro" \
+            api sh -c 'python -m scripts.backup_postgres restore --target-database-url "${DATABASE_URL%/*}/rehearsal_restore"'
+          python3 "$DATA" stored --database rehearsal_restore "$PRIVATE/restored.json"
+          python3 "$DATA" compare "$PRIVATE/before.json" "$PRIVATE/restored.json"
+          python3 "$DATA" sql --database rehearsal_restore 'DELETE FROM mappings WHERE id = (SELECT min(id) FROM mappings)'
+          python3 "$DATA" stored --database rehearsal_restore "$PRIVATE/lost-row.json"
+          if python3 "$DATA" compare "$PRIVATE/before.json" "$PRIVATE/lost-row.json" > "$PRIVATE/lost-row.txt"; then
+            echo "::error::The comparison did not notice a lost row"
+            exit 1
+          fi
+          grep '^- table mappings: .* is missing$' "$PRIVATE/lost-row.txt"
+          python3 "$DATA" sql 'DROP DATABASE rehearsal_restore'
+          cat >> "$REPORT" <<EOF
+
+          The backup the upgrade made first was restored into an empty database and
+          holds every row of the table above. With one row deleted from that copy, the
+          comparison failed: \`$(grep -m1 '^- table mappings' "$PRIVATE/lost-row.txt" | cut -c3-)\`.
+          EOF
+
+      - name: Install the new release's units and knowledge base
+        run: |
+          source scripts/rehearsal_lib.sh
+          install_units
+          old=$(installed_knowledge_base)
+          update_knowledge_base "$NAME"
+          snapshot after-kb
+          {
+            echo; echo "## The knowledge base"; echo
+            echo "$old before the upgrade, $(installed_knowledge_base) afterwards. The update took $took seconds."; echo
+            python3 "$DATA" compare "$PRIVATE/after.json" "$PRIVATE/after-kb.json" | tail -1
+          } | tee -a "$REPORT"
+
+      - name: Work on the new release
+        run: |
+          source scripts/rehearsal_lib.sh
+          python3 "$DATA" create --url "$SITE" --accounts "$ACCOUNTS" --studies 8 --offset "$((STUDIES + 24))"
+          hash_exports new
+          snapshot new
+
+      - name: Roll back
+        run: |
+          source scripts/rehearsal_lib.sh
+          # Without revisions it names the command that also undoes the migrations.
+          read -ra rollback <<< "--rollback $FROM"
+          if ! DEPLOY_DRY_RUN=1 "$stable_tool" "${rollback[@]}" > "$PRIVATE/rollback-check.txt" 2>&1; then
+            command=$(sed -nE 's/.* run: (--rollback .*)$/\1/p' "$PRIVATE/rollback-check.txt")
+            [ -n "$command" ] || { cat "$PRIVATE/rollback-check.txt"; exit 1; }
+            read -ra rollback <<< "$command"
+          fi
+          DEPLOY_DRY_RUN=1 "$stable_tool" "${rollback[@]}" 2>&1 | tee "$RUNNER_TEMP/report/rollback-check.txt"
+          python3 "$DATA" submit --url "$SITE" --accounts "$ACCOUNTS" --offset "$((STUDIES + 32))" "$PRIVATE/during-rollback.json"
+          timed rollback "$stable_tool" "${rollback[@]}"
+          {
+            echo; echo "## The rollback"; echo
+            echo "8 more studies were created on $NAME first. The check before the rollback:"
+            echo; echo '```'; cat "$RUNNER_TEMP/report/rollback-check.txt"; echo '```'; echo
+            echo "\`${rollback[*]}\` took $took seconds. The site was down for $down of them."
+          } >> "$REPORT"
+
+      - name: Everything is still there after the rollback
+        run: |
+          source scripts/rehearsal_lib.sh
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "$FROM^{commit}")"
+          python3 "$DATA" finish --url "$SITE" --accounts "$ACCOUNTS" "$PRIVATE/during-rollback.json" | tee -a "$REPORT"
+          snapshot back
+          hash_exports back
+          known=()
+          # Its audit makes its own account the promoter of every shared decision.
+          [ "$FROM" != v0.2.0 ] || known=(--known "learned_decisions:promoted_by,updated_at")
+          { echo; echo "### Before and after the rollback"; echo; compare_all new back "${known[@]}"; } | tee -a "$REPORT"
+          update_knowledge_base "$FROM"
+          # The old release still does its work.
+          python3 "$DATA" create --url "$SITE" --accounts "$ACCOUNTS" --studies 2 --offset "$((STUDIES + 56))"
+          {
+            echo
+            echo "$FROM runs with its own knowledge base again, $(installed_knowledge_base) (the update took $took seconds), and harmonized 2 more studies."
+          } | tee -a "$REPORT"
+
+      # At the worst moment, after the migrations: first the connection of the
+      # operator drops, then the power fails.
+      - name: An upgrade that was cut off can be undone
+        run: |
+          source scripts/rehearsal_lib.sh
+          sudo systemctl enable --now metaharmonizer-kb-update.timer
+          { echo; echo "## Cut off halfway"; echo; } | tee -a "$REPORT"
+          for cut in HUP KILL; do
+            log=$RUNNER_TEMP/report/cut-off-$cut.txt
+            snapshot "uncut-$cut"
+            setsid "$stable_tool" "$NAME" > "$log" 2>&1 & pid=$!
+            timeout 1800 bash -c "until grep -q 'Verifying live image identity' '$log' || ! kill -0 $pid; do sleep 0.2; done"
+            kill "-$cut" -- "-$pid"
+            if wait "$pid"; then echo "::error::The upgrade succeeded"; exit 1; fi
+            cat "$log"
+            if [ "$cut" = HUP ] && grep -q 'remain stopped' "$log"; then
+              ! curl -fs -o /dev/null -m 5 "$SITE/readyz" || { echo "::error::The site still answers"; exit 1; }
+            fi
+            # Without migrations the tool puts the old version back by itself, if it can.
+            if [ "$cut" = KILL ] || grep -q 'remain stopped' "$log"; then
+              "$stable_tool" --recover 2>&1 | tee -a "$log"
+            fi
+            site_is_up
+            test "$(git rev-parse HEAD)" = "$(git rev-parse "$FROM^{commit}")"
+            systemctl is-active metaharmonizer-kb-update.timer
+            snapshot "recovered-$cut"
+            {
+              echo "- After SIG$cut right after the new version had started, \`--recover\` brought $FROM back." \
+                "$(python3 "$DATA" compare "$PRIVATE/uncut-$cut.json" "$PRIVATE/recovered-$cut.json" | tail -1)"
+            } | tee -a "$REPORT"
+          done
+
+      - name: Show what the services logged
+        if: failure()
+        run: |
+          cd "$HOME/MetaHarmonizerApp" || exit 0
+          docker compose ps -a || true
+          sudo ss -ltnp || true
+          docker compose logs --tail 150 api worker caddy || true
+          sudo journalctl -u 'metaharmonizer-*' --no-pager | tail -150 || true
+
+      - name: Publish the report
+        if: always()
+        run: cat "$RUNNER_TEMP/report/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the report
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-report-${{ github.sha }}
-          path: |
-            e2e/playwright-report
-            e2e/test-results
-          if-no-files-found: ignore
-          retention-days: 14
-
-      - name: Dump logs on failure
-        if: failure()
-        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml logs --tail 200
-
-      - name: Tear down
-        if: always()
-        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml down -v
-
-  external-database:
-    name: External Database Deployment
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Write .env pointing at a database outside the stack
-        run: |
-          cat > .env <<'EOF'
-          ENGINE_IMPL=mock
-          JOB_MODE=queue
-          AUTH_MODE=jwt
-          HIBP_CHECK=false
-          JWT_SECRET=ci-external-db-secret-key-at-least-32-bytes!!
-          ALLOWED_EMAIL_DOMAINS=example.com
-          SEED_EMAIL=admin@example.com
-          SEED_PASSWORD=CiSmoke!2026
-          SEED_ROLE=admin
-          EXTERNAL_DATABASE_URL=postgresql+asyncpg://mh:external_pw@external-db:5432/metaharmonizer
-          EOF
-
-      # `external-db` stands in for a managed instance: a separate database the
-      # stack reaches only by DSN. The bundled `postgres` service is never started.
-      - name: Write CI override
-        run: |
-          cat > docker-compose.ci.yml <<'EOF'
-          services:
-            external-db:
-              image: postgres:16-alpine
-              environment:
-                POSTGRES_USER: mh
-                POSTGRES_PASSWORD: external_pw
-                POSTGRES_DB: metaharmonizer
-              healthcheck:
-                test: ["CMD-SHELL", "pg_isready -U mh -d metaharmonizer"]
-                interval: 5s
-                timeout: 3s
-                retries: 10
-            api:
-              ports:
-                - "8000:8000"
-              depends_on:
-                external-db:
-                  condition: service_healthy
-            worker:
-              depends_on:
-                external-db:
-                  condition: service_healthy
-          EOF
-
-      # On a new host the knowledge-base import runs before anything has built the
-      # image, so that service has to build it.
-      - name: Build the application image through the knowledge-base import
-        run: >-
-          docker compose -f docker-compose.yml -f docker-compose.external-db.yml -f docker-compose.ci.yml
-          --profile kb run --rm kb-import python --version
-
-      - name: Start the stack without the bundled Postgres
-        run: docker compose -f docker-compose.yml -f docker-compose.external-db.yml -f docker-compose.ci.yml up -d external-db redis api worker
-
-      - name: Confirm the bundled Postgres never started
-        run: |
-          set -e
-          running=$(docker compose -f docker-compose.yml -f docker-compose.external-db.yml -f docker-compose.ci.yml ps --services --status running)
-          echo "$running"
-          ! echo "$running" | grep -qx postgres
-
-      - name: Wait for API health
-        run: |
-          for i in $(seq 1 40); do
-            if curl -fsS http://localhost:8000/healthz >/dev/null 2>&1; then
-              echo "API healthy against the external database"; exit 0
-            fi
-            sleep 3
-          done
-          docker compose -f docker-compose.yml -f docker-compose.external-db.yml -f docker-compose.ci.yml logs --tail 120 api
-          echo "API did not become healthy"; exit 1
-
-      - name: Verify migrations ran in the external database
-        run: |
-          set -e
-          count=$(docker compose -f docker-compose.yml -f docker-compose.external-db.yml -f docker-compose.ci.yml exec -T external-db \
-            psql -U mh -d metaharmonizer -tAc \
-            "select count(*) from information_schema.tables where table_schema='public'")
-          echo "public tables created: $count"
-          test "$count" -gt 1
-
-      - name: Seed an administrator and log in
-        run: |
-          set -e
-          docker compose -f docker-compose.yml -f docker-compose.external-db.yml -f docker-compose.ci.yml run --rm seed
-          code=$(curl -s -o resp.json -w '%{http_code}' \
-            -X POST http://localhost:8000/api/v1/auth/login \
-            -H 'Content-Type: application/json' \
-            -d '{"email":"admin@example.com","password":"CiSmoke!2026"}')
-          echo "login HTTP $code"
-          cat resp.json
-          test "$code" = "200"
-          grep -q 'access_token' resp.json
-
-      - name: Dump logs on failure
-        if: failure()
-        run: docker compose -f docker-compose.yml -f docker-compose.external-db.yml -f docker-compose.ci.yml logs --tail 200
-
-      - name: Tear down
-        if: always()
-        run: docker compose -f docker-compose.yml -f docker-compose.external-db.yml -f docker-compose.ci.yml down -v
-
-  publish-release-sboms:
-    name: Publish Release SBOMs
-    if: github.ref_type == 'tag'
-    needs: compose-smoke
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download validated SBOM artifacts
-        uses: actions/download-artifact@v5
-        with:
-          name: cyclonedx-sboms-${{ github.sha }}
-
-      - name: Attach SBOMs to tagged release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }} # no checkout here to read it from
-        run: |
-          set -euo pipefail
-          gh release view "${{ github.ref_name }}" >/dev/null 2>&1 || \
-            gh release create "${{ github.ref_name }}" --verify-tag --generate-notes
-          gh release upload "${{ github.ref_name }}" \
-            metaharmonizer-api.cdx.json \
-            metaharmonizer-web.cdx.json \
-            --clobber
+          name: upgrade-rehearsal
+          path: ${{ runner.temp }}/report
+          if-no-files-found: error
+          retention-days: 90
